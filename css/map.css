@@ -1,6 +1,6 @@
 :root {
   --bg: #05060a;
-  --panel: rgba(8, 11, 18, 0.82);
+  --panel: rgba(8, 11, 18, 0.92); /* no backdrop blur: it was recomputed every frame over the animated map */
   --panel-border: rgba(120, 160, 255, 0.18);
   --text: #d9e2f2;
   --muted: #8a96ad;
@@ -23,7 +23,10 @@ html, body {
 
 #app { position: fixed; inset: 0; }
 
-#stars, #map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#stars, #map, #map-bg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* the two SVGs are separate compositor layers: animations in #map never repaint the static #map-bg */
+#map, #map-bg { will-change: transform; }
+#map-bg { pointer-events: none; --fs: 9px; }
 
 #map {
   touch-action: none;
@@ -48,8 +51,9 @@ html, body {
 .terr-fill { opacity: .09; transition: opacity .25s; }
 .terr-line { fill: none; stroke-width: 4.2; stroke-linejoin: round; opacity: .95; transition: opacity .25s; }
 .terr-gap { fill: none; stroke: var(--bg); stroke-width: 1.6; stroke-linejoin: round; }
-.terr.dashed .terr-line { stroke-dasharray: 2 3; stroke-width: 2; }
-.terr.dashed .terr-gap { display: none; }
+/* dotted double line, like the Forbidden area on Baymap.png: square dots in two rows split by the gap line */
+.terr.dashed .terr-line { stroke-dasharray: 2.4 2.4; stroke-width: 4.6; stroke-linejoin: miter; opacity: 1; }
+.terr.dashed .terr-gap { stroke-width: 1.4; }
 .terr.zone .terr-fill { opacity: .05; }
 .terr a, a.terr-link { cursor: pointer; }
 .terr:hover .terr-fill, .terr.hl .terr-fill { opacity: .2; }
@@ -58,8 +62,8 @@ html, body {
 #map[data-focus] .node:not(.focus) { opacity: .25; }
 #map[data-focus] .gw-g { opacity: .35; }
 /* other factions' flags and the background glows step back, so the highlighted one carries the eye */
-#map[data-focus] .flag-wrap:not(.focus) { opacity: .1; }
-#map[data-focus] .nebulae { opacity: .35; }
+#map-bg[data-focus] .flag-wrap:not(.focus) { opacity: .1; }
+#map-bg[data-focus] .nebulae { opacity: .35; }
 .flag-wrap, .nebulae { transition: opacity .3s; }
 .terr, .node { transition: opacity .3s; }
 
@@ -67,13 +71,14 @@ html, body {
 .gw-working { stroke: #6a3cff; stroke-dasharray: 2 3; }
 .gw-closed { stroke: #ff2f3a; stroke-dasharray: 2 3; opacity: .9; }
 .gw-unstable { stroke: #ffa502; stroke-dasharray: 2 4; opacity: .5; }
-.anim .gw-working { animation: flow 3.2s linear infinite; }
-.anim .gw-unstable { animation: drift 14s linear infinite; }
+/* gateway dashes flow only up close: long animated lines across the overview kept the map repainting */
+.anim.near .gw-working { animation: flow 3.2s linear infinite; }
+.anim.near .gw-unstable { animation: drift 14s linear infinite; }
 .gw-stub { opacity: .28; }
 .gw-noise { opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
 .near .gw-noise { opacity: 1; visibility: visible; transition: opacity .6s; }
 .gw-note { fill: #ffa502; font-size: calc(var(--fs) * 1.2); opacity: .55; }
-.anim .gw-note { animation: noise 12s ease-in-out infinite; }
+.anim.near .gw-note { animation: noise 12s ease-in-out infinite; }
 /* each offset must be a whole number of dash periods (working 2+3, unstable 2+4), or the loop jumps */
 @keyframes flow { to { stroke-dashoffset: -10; } }
 @keyframes drift { to { stroke-dashoffset: -12; } }
@@ -86,13 +91,15 @@ html, body {
 
 .node { cursor: pointer; outline: none; }
 .node .s { transform: scale(var(--inv)); }
-.node .lb { transform: scale(var(--ls, 1)); }
+.node .lb, .node .mk-z { transform: scale(var(--ls, 1)); }
 .deco-fixed { text-transform: uppercase; pointer-events: none; }
 .node .hit { fill: transparent; }
 .lbl { letter-spacing: .02em; text-transform: uppercase; paint-order: stroke; stroke: rgba(0,0,0,.85); stroke-width: 2.5px; }
 .uline { stroke-width: 1; }
 #map.no-labels .lbl, #map.no-labels .uline, #map.no-labels .aff { display: none; }
 #map.no-gateways .gw-g { display: none; }
+/* «разметка»: grid, axes, distance rings with their scale labels, corner letters and the background plate with its glows */
+#map-bg.no-markup :is(.plate, .nebulae, .grid-minor, .grid-major, .axis, .rings, .corners), #map.no-markup .scale-labels { display: none; }
 #map.no-territories .terr-line, #map.no-territories .terr-gap, #map.no-territories .terr-fill { display: none; }
 .rank-2 .lbl, .rank-2 .uline { transition: opacity .2s; }
 #map[data-detail="0"] .rank-2 .lbl, #map[data-detail="0"] .rank-2 .uline,
@@ -111,12 +118,11 @@ html, body {
 .anim .spin { animation: spin 14s linear infinite; transform-box: fill-box; transform-origin: center; }
 .anim .spin-fast { animation: spin 4s linear infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.anim .swirl { animation: swirl 2.6s linear infinite; }
-@keyframes swirl { to { stroke-dashoffset: -9; } } /* two dash periods (1.5 + 3), so the loop is seamless */
+.ring-orbit { transform-box: fill-box; transform-origin: center; animation: spin 600s linear infinite; }
 .anim .throb { animation: throb 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes throb { 50% { transform: scale(1.25); opacity: .7; } }
-.anim .twinkle { animation: twinkle 4s ease-in-out infinite; }
-@keyframes twinkle { 50% { opacity: .55; } }
+/* animated markers out of view are paused (see apply() in map.js) */
+.node.off * { animation-play-state: paused !important; }
 
 .emblem { pointer-events: none; }
 .flag { transform: scale(var(--flag-s, 1)); transform-box: fill-box; transform-origin: center; }
@@ -134,13 +140,11 @@ html, body {
   background: var(--panel);
   border: 1px solid var(--panel-border);
   border-radius: 10px;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 8px 30px rgba(0,0,0,.45);
 }
-.top { top: 12px; left: 12px; right: 12px; display: flex; align-items: center; gap: 16px; padding: 10px 14px; pointer-events: none; background: none; border: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.top { top: 12px; left: 12px; right: 12px; display: flex; align-items: center; gap: 16px; padding: 10px 14px; pointer-events: none; background: none; border: none; box-shadow: none; }
 .top > * { pointer-events: auto; }
-.title { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px; padding: 8px 14px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.title { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px; padding: 8px 14px; }
 h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 h1 span { color: var(--accent); }
 .sub { margin: 0; color: var(--muted); font-size: 12px; }
@@ -154,17 +158,20 @@ h1 span { color: var(--accent); }
   color: var(--text);
   font: inherit;
   outline: none;
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 .search input:focus { border-color: rgba(255,216,0,.6); }
 .search input.nf { border-color: #ff2f3a; }
 
-.legend { left: 12px; bottom: 12px; width: 236px; max-height: calc(100% - 110px); overflow: auto; padding: 10px 12px 12px; font-size: 12px; }
+.legend { left: 12px; bottom: 12px; width: 236px; max-height: calc(100% - 110px); padding: 10px 12px 10px; font-size: 12px;
+  /* the toggle stays at the bottom and the legend opens upwards, so it closes where it was opened */
+  display: flex; flex-direction: column-reverse; }
+#legend-body { overflow: auto; min-height: 0; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--panel-border); }
+#legend-body[hidden] { display: none; }
+#legend-body > h2:first-child { margin-top: 0; }
 .legend h2 { margin: 10px 0 5px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; font-weight: 600; }
 .legend ul { list-style: none; margin: 0; padding: 0; }
 .legend-toggle { all: unset; cursor: pointer; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; font-size: 12px; display: block; width: 100%; }
-.legend-toggle::after { content: " ▾"; color: var(--muted); }
+.legend-toggle::after { content: " ▴"; color: var(--muted); }
 .legend-toggle[aria-expanded="false"]::after { content: " ▸"; }
 .legend-toggle:focus-visible { outline: 1px solid var(--accent); }
 .lg-factions li button {
@@ -219,7 +226,19 @@ h1 span { color: var(--accent); }
 .tip .t-desc { margin: 0 0 6px; color: #c7d0e0; }
 .tip .t-foot { color: var(--muted); font-size: 11px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 5px; }
 .tip .t-foot b { color: var(--accent); font-weight: 600; }
-.tip a.t-open { display: inline-block; margin-top: 6px; color: #05060a; background: var(--accent); padding: 5px 10px; border-radius: 6px; text-decoration: none; font-weight: 700; }
+.tip a.t-wiki { color: var(--accent); font-weight: 700; text-decoration: none; }
+.tip a.t-wiki:hover, .tip a.t-wiki:focus-visible { text-decoration: underline; outline: none; }
+.tip .t-copy {
+  position: absolute; top: 7px; right: 7px; width: 26px; height: 26px; padding: 0;
+  display: grid; place-items: center; cursor: pointer;
+  color: var(--muted); background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); border-radius: 5px;
+  transition: color .15s, background-color .15s, border-color .15s;
+}
+.tip .t-copy:hover, .tip .t-copy:focus-visible { color: #fff; background: rgba(255,255,255,.12); outline: none; border-color: rgba(255,255,255,.25); }
+.tip .t-copy.ok { color: #54ff65; border-color: rgba(84,255,101,.45); }
+.tip .t-copy.fail { color: #ff3b3b; border-color: rgba(255,59,59,.45); }
+.tip .t-copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tip .t-copy + .t-name { padding-right: 30px; }
 
 dialog {
   max-width: 520px; background: #0b0f18; color: var(--text); border: 1px solid var(--panel-border); border-radius: 12px; padding: 18px 20px; font-size: 13px;

@@ -6,6 +6,9 @@
   const NS = 'http://www.w3.org/2000/svg';
   const W = D.size[0], H = D.size[1];
   const svg = document.getElementById('map');
+  // static decoration (background, grid, rings, flags) lives in a second SVG under the map, on its own
+  // compositor layer: the animated markers and gateways above then never force it to be repainted
+  const bg = document.getElementById('map-bg');
   const tip = document.getElementById('tip');
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
@@ -49,7 +52,7 @@
   const polyD = pts => 'M' + pts.map(p => (p[0] + 0.5) + ' ' + (p[1] + 0.5)).join('L') + 'Z';
 
   // ---------- static layers ----------
-  const defs = el('defs', null, svg);
+  const defs = el('defs', null, bg);
   function radial(id, stops) {
     const g = el('radialGradient', { id }, defs);
     stops.forEach(([o, c, a]) => el('stop', { offset: o, 'stop-color': c, 'stop-opacity': a }, g));
@@ -62,11 +65,12 @@
   radial('g-neb-pur', [[0, '#7a3cff', 0.10], [1, '#7a3cff', 0]]);
   radial('g-dion', [[0, '#6fbf5a', 0.45], [1, '#6fbf5a', 0]]);
 
+  const base = el('g', { id: 'base' }, bg);
   const world = el('g', { id: 'world' }, svg);
-  el('rect', { x: 0, y: 0, width: W, height: H, fill: '#06070c', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, world);
+  el('rect', { class: 'plate', x: 0, y: 0, width: W, height: H, fill: '#06070c', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, base);
 
   // nebulae
-  const neb = el('g', { class: 'emblem nebulae' }, world);
+  const neb = el('g', { class: 'emblem nebulae' }, base);
   [[790, 640, 260, 'g-neb-red'], [600, 600, 330, 'g-neb-org'], [220, 560, 230, 'g-neb-teal'], [1000, 230, 300, 'g-neb-yel'],
    [910, 470, 120, 'g-neb-pur'], [430, 800, 120, 'g-neb-org']]
     .forEach(([cx, cy, r, f]) => el('circle', { cx, cy, r, fill: `url(#${f})` }, neb));
@@ -77,18 +81,20 @@
     if (v % 100 === 0) { if (v !== 600) major += `M${v} 0V${H}M0 ${v}H${W}`; }
     else minor += `M${v} 0V${H}M0 ${v}H${W}`;
   }
-  el('path', { class: 'grid-minor', d: minor }, world);
-  el('path', { class: 'grid-major', d: major }, world);
-  el('path', { class: 'axis', d: `M600 0V${H}M0 600H${W}` }, world);
+  el('path', { class: 'grid-minor', d: minor }, base);
+  el('path', { class: 'grid-major', d: major }, base);
+  el('path', { class: 'axis', d: `M600 0V${H}M0 600H${W}` }, base);
 
   // distance rings + scale
-  const rings = el('g', null, world);
-  [100, 300, 500].forEach(r => el('circle', { class: 'ring', cx: 600, cy: 600, r }, rings));
+  const rings = el('g', { class: 'rings' }, base);
+  // the rings turn very slowly about Sol, neighbours in opposite directions (see .ring-orbit)
+  [100, 300, 500].forEach((r, i) => el('circle', { class: 'ring ring-orbit', cx: 600, cy: 600, r, style: `animation-duration:${420 + i * 190}s;animation-direction:${i % 2 ? 'reverse' : 'normal'}` }, rings));
   el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.75' }, rings);
   const ringLabels = []; // drawn later, above borders
   [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']].forEach(([x, a, t]) => ringLabels.push([x, a, t]));
+  const corners = el('g', { class: 'corners' }, base);
   [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']].forEach(([x, y, t, a]) => {
-    const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, world); tx.textContent = t;
+    const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, corners); tx.textContent = t;
   });
 
   // territories
@@ -109,12 +115,41 @@
     g._t = t; g._url = url;
     terrEls.push(g);
   });
+  // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards the map edge,
+  // so they read as going on beyond it instead of ending at a hard line
+  (function edgeFade() {
+    // wide enough to read as a soft fade at overview zoom too; the right side is narrower so Rezomi
+    // (only ~140 wide) keeps most of its border
+    const FT = 110, FR = 75, FL = 75, FB = 75;
+    const fd = el('defs', null, svg);
+    const grad = (id, x1, y1, x2, y2) => {
+      const g = el('linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, fd);
+      // smoothstep: fully transparent at the edge, easing in and out, so the fade has no visible start or end
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 8, s = t * t * (3 - 2 * t);
+        el('stop', { offset: t, 'stop-color': '#000', 'stop-opacity': (1 - s).toFixed(3) }, g);
+      }
+    };
+    grad('fade-t', 0, 0, 0, FT); grad('fade-b', 0, H, 0, H - FB);
+    grad('fade-l', 0, 0, FL, 0); grad('fade-r', W, 0, W - FR, 0);
+    const m = el('mask', { id: 'edge-fade', maskUnits: 'userSpaceOnUse', x: -20, y: -20, width: W + 40, height: H + 40 }, fd);
+    el('rect', { x: -20, y: -20, width: W + 40, height: H + 40, fill: '#fff' }, m);
+    el('rect', { x: -20, y: -20, width: W + 40, height: FT + 20, fill: 'url(#fade-t)' }, m);
+    el('rect', { x: -20, y: H - FB, width: W + 40, height: FB + 20, fill: 'url(#fade-b)' }, m);
+    el('rect', { x: -20, y: -20, width: FL + 20, height: H + 40, fill: 'url(#fade-l)' }, m);
+    el('rect', { x: W - FR, y: -20, width: FR + 20, height: H + 40, fill: 'url(#fade-r)' }, m);
+    terrEls.forEach(g => {
+      const p = g._t.points;
+      if (p.some(([x, y]) => x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2)) g.setAttribute('mask', 'url(#edge-fade)');
+    });
+  })();
 
   // emblems (decoration)
-  const emb = el('g', { class: 'emblem' }, world);
+  // (in the background SVG, so drawn under the territories)
+  const emb = el('g', { class: 'emblem' }, base);
   // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
   // and the whole layer shrinks a little and fades out as the map is zoomed in (see apply()).
-  const flagLayer = el('g', { class: 'emblem flags' }, world);
+  const flagLayer = el('g', { class: 'emblem flags' }, base);
   const clipOf = {};
   D.territories.forEach(t => {
     if (t.zone || t.faction === 'independent') return;
@@ -125,19 +160,21 @@
     const outer = el('g', { class: 'flag-wrap', 'data-f': fid, 'clip-path': clipOf[fid] ? `url(#clip-${fid})` : null }, flagLayer);
     return el('g', Object.assign({ class: 'flag' }, attrs || {}), outer);
   }
+  // left branch of the SCG laurel wreath, traced leaf by leaf from the SCG flag (sun centred on 600 600)
+  const LAUREL_L = 'M554.1 549L554.7 549L554.7 549.6L554.1 550.2L553.5 555L550.5 561.6L546.9 565.2L543.3 567L540.9 567L539.7 567.6L539.7 562.2L540.3 561.6L540.3 560.4L541.5 558L546.3 553.2L548.1 552.6L549.3 551.4ZM532.5 553.8L534.3 556.8L534.3 558L536.1 561.6L536.1 563.4L536.7 564L536.7 570L536.1 570.6L536.1 571.8L534.9 574.2L531.9 577.2L530.1 575.4L528.3 571.8L528.3 570L527.7 569.4L527.7 565.2L528.3 564.6L528.3 562.8L528.9 562.2L529.5 559.2L530.7 557.4L530.7 556.2ZM549.9 567.6L551.7 567.6L551.1 568.2L550.5 571.2L548.7 574.2L548.7 575.4L547.5 576.6L546.3 579L542.1 582.6L540.9 582.6L538.5 583.8L534.9 583.8L534.9 580.2L535.5 579.6L535.5 578.4L536.7 576L540.9 571.8L541.5 571.8L542.7 570.6L545.1 569.4L546.3 569.4L548.1 568.2L549.3 568.2ZM522.3 573L522.9 573L522.9 573.6L524.7 575.4L524.7 576L527.1 579L528.3 581.4L528.3 582.6L529.5 584.4L529.5 591L527.1 595.8L525.9 595.8L522.9 592.8L522.9 592.2L521.7 591L521.7 589.8L520.5 587.4L520.5 579.6L521.1 579L521.1 576.6L521.7 576L521.7 574.2ZM541.5 585L542.1 585L542.1 589.2L541.5 589.8L541.5 593.4L540.9 594L539.7 598.8L536.1 603L535.5 603L533.1 604.8L530.1 605.4L529.5 604.2L529.5 599.4L530.1 598.8L530.1 597L531.3 594.6L532.5 593.4L532.5 592.8L537.3 588L537.9 588ZM515.1 594L516.9 594.6L518.1 595.8L520.5 597L525.9 602.4L527.7 606L527.7 608.4L528.3 609L528.3 610.2L527.7 610.8L527.7 613.8L525.9 613.8L522.3 612L518.7 608.4L516.9 604.8L516.9 603.6L516.3 603L516.3 601.2L515.7 600.6L515.7 597.6L515.1 597ZM540.9 601.8L541.5 601.8L541.5 603.6L542.1 604.2L542.1 607.8L542.7 608.4L542.1 615.6L541.5 616.2L541.5 617.4L540.3 619.8L537.3 622.8L536.7 622.8L535.5 624L534.3 624L533.1 622.2L533.1 620.4L532.5 619.8L532.5 615L533.1 614.4L533.7 611.4L534.9 610.2L535.5 608.4ZM513.3 613.8L520.5 615L527.7 618.6L528.9 619.8L531.3 624L531.9 627.6L530.7 628.2L528.3 628.2L527.7 627.6L525.3 627.6L521.7 625.8L515.7 619.2ZM544.5 619.2L545.1 619.2L545.7 620.4L545.7 622.2L546.3 622.8L546.3 624.6L546.9 625.2L546.9 628.8L547.5 629.4L547.5 631.8L546.9 632.4L546.9 634.8L545.1 638.4L541.5 642L540.3 642L539.1 640.2L539.1 639L537.9 636.6L537.9 631.8L538.5 631.2L539.1 628.2L541.5 623.4L544.5 619.8ZM516.3 629.4L524.7 630L525.3 630.6L526.5 630.6L527.1 631.2L528.3 631.2L530.7 632.4L533.7 634.8L536.7 640.8L536.1 641.4L531.3 642L530.7 641.4L528.3 641.4L524.7 639.6L518.7 633.6L518.7 633L516.9 631.2ZM552.3 630L552.9 630L555.9 636L556.5 639.6L557.1 640.2L557.1 646.8L556.5 647.4L555.9 649.8L552.9 653.4L551.7 652.8L551.7 652.2L549.3 649.2L549.3 648L548.7 647.4L548.7 644.4L548.1 643.8L548.7 642.6L548.7 639L549.3 638.4L550.5 633.6ZM561.3 639.6L566.7 645L566.7 645.6L567.9 646.8L570.3 651L570.3 652.8L570.9 653.4L570.9 657L570.3 657.6L570.3 659.4L569.1 661.8L566.7 661.2L563.1 657.6L561.3 654L561.3 651.6L560.7 651L560.7 642L561.3 641.4ZM530.7 644.4L535.5 644.4L536.1 645L539.1 645L539.7 645.6L540.9 645.6L543.3 647.4L543.9 647.4L545.7 649.2L547.5 652.8L545.7 654L543.9 654L543.3 654.6L539.1 654.6L538.5 654L536.7 654L531.3 651L525.3 645.6L525.9 645L530.1 645ZM573.3 652.2L577.5 652.8L578.1 653.4L581.1 654L585.9 656.4L589.5 660L590.7 662.4L590.7 663.6L591.3 664.2L591.3 667.2L585.9 667.2L582.3 665.4L578.1 661.2L578.1 660.6L575.7 657.6L574.5 655.2L574.5 654ZM547.5 656.4L552.3 656.4L552.9 657L554.7 657L558.9 659.4L561.3 662.4L560.1 663.6L557.7 664.8L556.5 664.8L555.9 665.4L549.9 665.4L549.3 664.8L547.5 664.8L544.5 663L543.3 663L542.1 661.8L540.3 661.2L538.5 659.4L537.9 659.4L538.5 658.8L539.7 658.8L542.1 657.6L546.9 657ZM564.3 665.4L571.5 665.4L572.1 666L574.5 666.6L576.9 668.4L573.3 672L569.7 673.8L567.3 673.8L566.7 674.4L559.5 673.8L558.9 673.2L557.1 673.2L556.5 672.6L553.5 672L553.5 671.4L554.1 671.4L557.7 668.4ZM585.3 670.8L591.3 672L593.7 673.8L590.1 678L586.5 679.8L585.3 679.8L584.7 680.4L576.3 680.4L575.7 679.8L570.9 679.2L570.9 678.6L572.7 676.8L573.3 676.8L576.9 673.8L580.5 672L581.7 672L582.3 671.4L584.7 671.4Z';
   (function drawEmblems() {
-    // SCG: gold sun disk inside a white laurel wreath (the SCG flag)
+    // SCG, traced from the SCG flag: gold sun disk inside a white laurel wreath of separate leaves, with a
+    // small dot where the branches meet. LAUREL_L is the left branch; the right one is its mirror image
     const scg = flag('scg');
-    el('circle', { cx: 600, cy: 600, r: 56, fill: 'url(#g-sun)' }, scg);
-    el('circle', { cx: 600, cy: 600, r: 42, fill: '#ffc000', opacity: 0.2 }, scg);
-    el('path', { d: laurel(600, 600, 62), fill: '#e8eef8', opacity: 0.3 }, scg);
-    el('circle', { cx: 600, cy: 666, r: 2.4, fill: '#e8eef8', opacity: 0.3 }, scg);
-    // GCC: red diamond split in four, black 8-point star cut out of the middle (the GCC flag)
-    const gcc = flag('gcc', { opacity: 0.4 });
-    const m = el('mask', { id: 'm-gcc', maskUnits: 'userSpaceOnUse', x: 700, y: 530, width: 170, height: 180 }, defs);
-    el('rect', { x: 700, y: 530, width: 170, height: 180, fill: '#fff' }, m);
-    el('path', { d: star(785, 620, 8, 30, 13, -90), fill: '#000', stroke: '#000', 'stroke-width': 5, 'stroke-linejoin': 'round' }, m);
-    el('path', { d: gccDiamond(785, 620, 58, 3.5), fill: '#ff1040', mask: 'url(#m-gcc)' }, gcc);
+    el('circle', { cx: 600, cy: 600, r: 52.8, fill: 'url(#g-sun)' }, scg);
+    el('circle', { cx: 600, cy: 600, r: 40, fill: '#ffc000', opacity: 0.2 }, scg);
+    const wreath = el('g', { fill: '#e8eef8', opacity: 0.3 }, scg);
+    el('path', { d: LAUREL_L }, wreath);
+    el('path', { d: LAUREL_L, transform: 'translate(1200 0) scale(-1 1)' }, wreath);
+    el('circle', { cx: 600, cy: 671.4, r: 3 }, wreath);
+    // GCC, traced from the GCC flag: a red diamond cut into four quarters along its diagonals; each quarter
+    // has a notch at the centre, and together the cuts leave a black eight-pointed star with sharp tips
+    el('path', { d: gccFlag(785, 620, 60 / 88), fill: '#ff1040' }, flag('gcc', { opacity: 0.4 }));
     // PU: isometric cube of three faces (teal top, blue left, rust right) with a pale hexagonal core
     const cube = el('g', { opacity: 0.5, stroke: '#06070c', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }, flag('pu'));
     const hex = (cx, cy, r) => [0, 1, 2, 3, 4, 5].map(i => {
@@ -145,15 +182,22 @@
       return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
     });
     const pd = pts => 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
-    const [cT, cUR, cLR, cB, cLL, cUL] = hex(568, 262, 38), cC = [568, 262];
+    const [cT, cUR, cLR, cB, cLL, cUL] = hex(567, 272, 38), cC = [567, 272];
     el('path', { d: pd([cT, cUR, cC, cUL]), fill: '#2f8a8c' }, cube);
     el('path', { d: pd([cUL, cC, cB, cLL]), fill: '#34509a' }, cube);
     el('path', { d: pd([cUR, cLR, cB, cC]), fill: '#b4563a' }, cube);
-    el('path', { d: pd(hex(568, 262, 15)), fill: '#cfc8ec', 'stroke-width': 3.5 }, cube);
-    // Frontier Alliance: blue sector + 8-point star
+    el('path', { d: pd(hex(567, 272, 15)), fill: '#cfc8ec', 'stroke-width': 3.5 }, cube);
+    // Frontier Alliance, after its flag: a disc in a dark rim, cut through the centre by a line rising 29 degrees
+    // from right to left, blue above it and black below, with a thin white eight-pointed star in the middle
+    // (long points on the axes, short ones on the diagonals, a small round core). The flag's 66 px radius is
+    // drawn at 92 map units
     const fa = flag('alliance');
-    el('path', { d: arcSector(210, 524, 92, 200, 395), fill: '#56b6e6', opacity: 0.32 }, fa);
-    el('path', { d: star8(210, 525, [138, 60], [0, 45]), fill: '#9b8b8b', opacity: 0.6 }, fa);
+    const fk = 92 / 66;
+    el('circle', { cx: 210, cy: 524, r: 64 * fk, fill: '#232323', stroke: '#2d2d2d', 'stroke-width': 4 * fk, opacity: 0.6 }, fa);
+    el('path', { d: arcSector(210, 524, 62 * fk, 209.3, 389.3), fill: '#3c8bac', opacity: 0.4 }, fa);
+    const fs = el('g', { fill: '#fff', opacity: 0.7 }, fa);
+    el('path', { d: star8(210, 524, [40 * fk, 25 * fk], 6 * fk), fill: '#fff' }, fs);
+    el('circle', { cx: 210, cy: 524, r: 6.5 * fk }, fs);
     // Skrell: serif "U" (heavy left stroke, hairline right) wrapped by a tilted green orbit ring;
     // the ring's far half is drawn behind the letter, its near half in front
     const sk = flag('skrell');
@@ -197,8 +241,16 @@
     el('path', { d: 'M1151 399Q1151 392.5 1157 392.5H1188L1184 395L1176 397.5L1171 401L1169 405L1166 409L1162 413.5L1160 410L1156 406Q1151 404.5 1151 399Z', fill: '#b9b9c0' }, rz);
     el('path', { d: 'M1154 402V396.5Q1154 394 1157 394Q1160 394 1160 396.5V402Z', fill: '#06070c' }, rz);
     el('path', { d: 'M1157 396V401.5', stroke: '#8a8a92', 'stroke-width': 0.9 }, rz);
-    // Vox
-    el('path', { d: 'M412 810H448L414 844H450', fill: 'none', stroke: '#ff7a1a', 'stroke-width': 6, opacity: 0.25 }, flag('vox'));
+    // Vox: two right triangles (upper one with its right angle top-left, lower one bottom-right, the shape
+    // turned half a circle about the centre), a slanted line parallel to their long sides between them,
+    // and a heavy vertical bar through the middle. Drawn in a 185x274 box, then scaled onto Parslevist
+    const vx = el('g', {
+      transform: 'translate(430 816) scale(.33) translate(-140 -184)',
+      fill: 'none', stroke: '#d8402c', opacity: 0.4, 'stroke-linejoin': 'miter',
+    }, flag('vox'));
+    el('path', { d: 'M47 47H233L47 185Z M233 321H47L233 183Z', 'stroke-width': 7 }, vx);
+    el('path', { d: 'M70 237L210 131', 'stroke-width': 7, 'stroke-linecap': 'round' }, vx);
+    el('path', { d: 'M140 118V250', 'stroke-width': 14 }, vx);
 
     const deco = (x, y, txt, color, size, extra) => {
       const t = el('text', Object.assign({ x, y, fill: color, 'font-size': size, 'text-anchor': 'middle', class: 'deco-fixed' }, extra || {}), emb);
@@ -207,9 +259,9 @@
     };
     deco(940, 24, 'Born into darkness to wander amongst the dark void between the light of stars without end', '#7fae6a', 7.2,
       { textLength: 474, lengthAdjust: 'spacingAndGlyphs', 'letter-spacing': '.04em' });
-    deco(534, 28, 'FORBIDDEN', '#a3262f', 13, { 'font-weight': 700 });
-    deco(534, 44, 'AREA', '#a3262f', 13, { 'font-weight': 700 });
-    deco(534, 62, '!', '#a3262f', 15, { 'font-weight': 700 });
+    deco(541, 28, 'FORBIDDEN', '#a3262f', 13, { 'font-weight': 700 });
+    deco(541, 44, 'AREA', '#a3262f', 13, { 'font-weight': 700 });
+    deco(541, 62, '!', '#a3262f', 15, { 'font-weight': 700 });
   })();
 
   function arcSector(cx, cy, r, a0, a1) {
@@ -217,64 +269,28 @@
     const [x0, y0] = p(a0), [x1, y1] = p(a1);
     return `M${cx} ${cy}L${x0.toFixed(1)} ${y0.toFixed(1)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}Z`;
   }
-  function star8(cx, cy, [long, short], [rot0, rot1]) {
+  // eight-pointed star: long points on the axes, short ones on the diagonals, inner corners at radius r
+  function star8(cx, cy, [long, short], r) {
     const pts = [];
     for (let i = 0; i < 16; i++) {
       const a = (i * 22.5 - 90) * Math.PI / 180;
-      const r = i % 2 ? 9 : (i % 4 === 0 ? long : short);
-      pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+      const rr = i % 2 ? r : (i % 4 === 0 ? long : short);
+      pts.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]);
     }
     return 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
   }
   function f1(v) { return v.toFixed(1); }
-  function star(cx, cy, n, R, r, rot) {
-    const pts = [];
-    for (let i = 0; i < 2 * n; i++) {
-      const a = (rot + i * 180 / n) * Math.PI / 180, rr = i % 2 ? r : R;
-      pts.push(f1(cx + rr * Math.cos(a)) + ' ' + f1(cy + rr * Math.sin(a)));
+  // the GCC flag in its own pixel units (half-diagonal 88), scaled by k about (cx, cy): the top quarter is
+  // outlined once and turned a quarter-circle at a time for the other three
+  function gccFlag(cx, cy, k) {
+    const top = [[0, -88], [42.5, -45.5], [15, -18], [15, -46], [0, -31], [-15, -46], [-15, -18], [-42.5, -45.5]];
+    let d = '';
+    for (let q = 0; q < 4; q++) {
+      d += 'M' + top.map(([x, y]) => {
+        for (let i = 0; i < q; i++) [x, y] = [-y, x];
+        return f1(cx + x * k) + ' ' + f1(cy + y * k);
+      }).join('L') + 'Z';
     }
-    return 'M' + pts.join('L') + 'Z';
-  }
-  // diamond of half-diagonal R split into four smaller diamonds separated by `gap`
-  function gccDiamond(cx, cy, R, gap) {
-    const s = R * Math.SQRT2 / 2, g = gap / 2;
-    const P = (u, v) => f1(cx + (u - v) / Math.SQRT2) + ' ' + f1(cy + (u + v) / Math.SQRT2);
-    let d = '';
-    [[g, s], [-s, -g]].forEach(([u0, u1]) => [[g, s], [-s, -g]].forEach(([v0, v1]) => {
-      d += `M${P(u0, v0)}L${P(u1, v0)}L${P(u1, v1)}L${P(u0, v1)}Z`;
-    }));
-    return d;
-  }
-  // two laurel branches rising from the bottom of a circle of radius R, open at the top
-  function laurel(cx, cy, R) {
-    const n = 12, a0 = 84, a1 = -56;
-    let d = '';
-    const leaf = (bx, by, ax, ay, L) => {
-      const px = -ay, py = ax, w = L * 0.5, mx = bx + ax * L / 2, my = by + ay * L / 2;
-      return `M${f1(bx)} ${f1(by)}Q${f1(mx + px * w)} ${f1(my + py * w)} ${f1(bx + ax * L)} ${f1(by + ay * L)}` +
-        `Q${f1(mx - px * w)} ${f1(my - py * w)} ${f1(bx)} ${f1(by)}Z`;
-    };
-    [1, -1].forEach(side => {
-      const X = x => cx + side * (x - cx); // mirror for the left branch
-      const at = (deg, out, L) => {
-        const a = deg * Math.PI / 180;
-        const bx = cx + R * Math.cos(a), by = cy + R * Math.sin(a);
-        const tx = Math.sin(a), ty = -Math.cos(a); // growth direction (towards the top)
-        const nx = Math.cos(a), ny = Math.sin(a); // outward normal
-        const k = out * 0.5;
-        let ax = tx + nx * k, ay = ty + ny * k;
-        const l = Math.hypot(ax, ay); ax /= l; ay /= l;
-        const bx2 = X(bx), ax2 = side * ax;
-        d += leaf(bx2, by, ax2, ay, L);
-      };
-      for (let i = 0; i < n; i++) {
-        const t = i / (n - 1), L = R * 0.27 * (1 - 0.3 * t);
-        const deg = a0 + (a1 - a0) * t;
-        at(deg, 1, L);
-        at(deg - (a0 - a1) / (n - 1) / 2, -1, L * 0.92);
-      }
-      at(a1 - 6, 0, R * 0.2);
-    });
     return d;
   }
 
@@ -334,31 +350,25 @@
       el('path', { d, stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }, sp);
       el('circle', { r: 2.6, fill: color }, mk);
     } else if (n.type === 'blackhole') {
-      // seen from just above the disk, as in the well-known renders: the far side of the accretion disk is
-      // bent by lensing into an arch over the shadow that flows into the disk's ends, a fainter arc hugs the
-      // shadow from below, and the near side of the disk cuts across the lower half of the shadow
-      el('circle', { r: 10, fill: color, opacity: 0.1 }, mk);
-      // lensed arch and disk are filled crescents that taper to points at the disk's ends
-      el('path', { d: 'M-15 0.8C-11 0.4 -9.2 -0.5 -8.9 -3C-8.4 -6.8 -5 -8.9 0 -8.9C5 -8.9 8.4 -6.8 8.9 -3C9.2 -0.5 11 0.4 15 0.8C11 0.7 8.6 0.3 7.7 -2.4C6.9 -5.4 4.4 -7.3 0 -7.3C-4.4 -7.3 -6.9 -5.4 -7.7 -2.4C-8.6 0.3 -11 0.7 -15 0.8Z', fill: color }, mk);
-      el('path', { d: 'M-15 0.8C-7 -1.4 7 -1.4 15 0.8C7 -0.6 -7 -0.6 -15 0.8Z', fill: color, opacity: 0.5 }, mk);
-      el('circle', { r: 5.6, fill: '#000' }, mk);
-      el('circle', { r: 6.3, fill: 'none', stroke: color, 'stroke-width': 0.8, opacity: 0.85 }, mk); // photon ring
-      el('path', { d: 'M-5.6 4.6A7.3 7.3 0 0 0 5.6 4.6', fill: 'none', stroke: color, 'stroke-width': 0.9, opacity: 0.6 }, mk);
-      el('path', { d: 'M-15 0.8C-7 4.6 7 4.6 15 0.8C7 2.6 -7 2.6 -15 0.8Z', fill: color }, mk);
-      el('path', { class: 'swirl', d: 'M-11 2.1C-5 3.8 5 3.8 11 2.1', fill: 'none', stroke: '#ffd6c4', 'stroke-width': 0.7, 'stroke-dasharray': '1.5 3', opacity: 0.8 }, mk);
+      el('circle', { r: 6.5, fill: '#000', stroke: color, 'stroke-width': 1.2 }, mk);
+      const sp = el('g', { class: 'spin-fast' }, mk);
+      el('path', { d: 'M-5 0A5 5 0 0 1 5 0M5 0A2.5 2.5 0 0 1 0 0M-5 0A2.5 2.5 0 0 0 0 0', fill: 'none', stroke: color, 'stroke-width': 1.3 }, sp);
     } else if (n.type === 'gestalt') {
-      el('path', { class: 'throb', d: 'M0 -5L5 0L0 5L-5 0Z', fill: color }, mk);
-      el('path', { d: 'M0 -7.5L7.5 0L0 7.5L-7.5 0Z', fill: 'none', stroke: color, 'stroke-width': 1 }, mk);
+      // kept small: the Procyon gestalt sits among SCG systems and must not cover them
+      el('path', { class: 'throb', d: 'M0 -3L3 0L0 3L-3 0Z', fill: color }, mk);
+      el('path', { d: 'M0 -4.6L4.6 0L0 4.6L-4.6 0Z', fill: 'none', stroke: color, 'stroke-width': 0.9 }, mk);
     } else if (n.type === 'unknown-capital') {
-      el('circle', { class: 'spin', r: 7, fill: 'none', stroke: color, 'stroke-width': 1.2, 'stroke-dasharray': '2 2.5' }, mk);
-      const q = el('text', { 'text-anchor': 'middle', y: 3.5, fill: color, 'font-size': 10, 'font-weight': 700 }, mk);
+      // smaller than the other capitals and shrinks with the labels when zoomed out (see .mk-z)
+      const z = el('g', { class: 'mk-z' }, mk);
+      el('circle', { class: 'spin', r: 5, fill: 'none', stroke: color, 'stroke-width': 1, 'stroke-dasharray': '1.6 2' }, z);
+      const q = el('text', { 'text-anchor': 'middle', y: 2.6, fill: color, 'font-size': 7.5, 'font-weight': 700 }, z);
       q.textContent = '?';
     } else {
       const pos = n.mult === 3 ? [[-2.9, 1.8], [2.9, 1.8], [0, -2.6]] : n.mult === 2 ? [[-2.9, 0], [2.9, 0]] : [[0, 0]];
-      const tw = el('g', { class: 'twinkle', style: `animation-delay:${(Math.random() * 4).toFixed(2)}s` }, mk);
-      pos.forEach(([x, y]) => plus(tw, x, y, color));
+      // ordinary systems stay still: 130 twinkling markers kept the whole map repainting every frame
+      pos.forEach(([x, y]) => plus(mk, x, y, color));
     }
-    el('circle', { class: 'ring-hover', r: n.kind === 'system' ? 7.5 : 10 }, parent);
+    el('circle', { class: 'ring-hover', r: n.kind === 'system' || n.type === 'gestalt' ? 7.5 : 10 }, parent);
   }
   function label(parent, n) {
     const color = n.faction === 'independent' ? '#ffffff' : facColor(n.faction);
@@ -374,8 +384,11 @@
     toMeasure.push([t, ul, lY, below]);
     if (n.aff || n.id === 'aneech' || n.id === 'parslevist') {
       const aff = n.id === 'aneech' ? ['UNKNOWN', 'HOLY SIRISAIAN', 'EMPIRE'] : n.id === 'parslevist' ? ['VOX OCCUPIED'] : [n.aff];
+      // A'Neech's three lines go above its name: below the marker they ran into Gaunt's label
+      const up = n.id === 'aneech' && !below;
       aff.forEach((s, i) => {
-        const a = el('text', { class: 'lbl aff', x: 0, y: off + 11 + i * 11, 'text-anchor': 'middle', fill: n.id === 'parslevist' ? '#ff7a1a' : color, 'font-size': 9.5 }, lb);
+        const y = up ? tY - 12 - (aff.length - 1 - i) * 10.5 : off + 11 + i * 11;
+        const a = el('text', { class: 'lbl aff', x: 0, y, 'text-anchor': 'middle', fill: n.id === 'parslevist' ? '#ff7a1a' : color, 'font-size': 9.5 }, lb);
         a.textContent = s;
       });
     }
@@ -385,6 +398,7 @@
     return n.desc ? 1 : 2;
   }
 
+  const animNodes = []; // nodes with animated markers: paused while out of view (see apply())
   sorted.forEach(n => {
     const url = wikiUrl(n.wiki);
     const a = el('a', {
@@ -395,11 +409,12 @@
     if (url) { a.setAttribute('href', url); a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
     const g = el('g', { transform: `translate(${n.x + 0.5} ${n.y + 0.5})` }, a);
     const s = el('g', { class: 's' }, g);
-    el('circle', { class: 'hit', r: n.kind === 'system' ? 9 : 12 }, s);
+    el('circle', { class: 'hit', r: n.kind === 'system' || n.type === 'gestalt' ? 9 : 12 }, s);
     marker(s, n);
     if (!n.nolabel) label(s, n);
     a._n = n; a._url = url;
     nodeEls.set(n.id, a);
+    if (n.type !== 'populated' && n.type !== 'empty' && n.type !== 'known' && n.type !== 'dead') animNodes.push(a);
   });
 
   // underline widths need real text metrics
@@ -442,16 +457,28 @@
   function apply() {
     clampView();
     const vw = rect.width / view.k, vh = rect.height / view.k;
-    svg.setAttribute('viewBox', `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`);
+    const x0 = view.x - vw / 2, y0 = view.y - vh / 2;
+    const vb = `${x0.toFixed(2)} ${y0.toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
+    svg.setAttribute('viewBox', vb);
+    bg.setAttribute('viewBox', vb);
     stars.dirty = true;
     if (pinned || hovered) positionTipAtNode(pinned || hovered);
+    // animated markers out of view are paused: a running animation keeps the map repainting
+    const m = 20 / view.k;
+    for (const a of animNodes) {
+      const n = a._n;
+      const off = n.x < x0 - m || n.x > x0 + vw + m || n.y < y0 - m || n.y > y0 + vh + m;
+      if (a._off !== off) { a._off = off; a.classList.toggle('off', off); }
+    }
     const k = view.k;
     if (k === lastK) return; // pure pan: nothing zoom-dependent to update
     lastK = k;
+    // each variable is set on the smallest layer that uses it: a change restyles that layer's subtree only
     const ls = clamp(0.5 + 0.42 * k, 0.78, 1.2);
-    setVar(svg, '--inv', (1 / k).toFixed(5));
-    setVar(svg, '--fs', (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px');
-    setVar(document.documentElement, '--ls', ls.toFixed(3));
+    setVar(nodeLayer, '--inv', (1 / k).toFixed(5));
+    setVar(nodeLayer, '--ls', ls.toFixed(3));
+    const fs = (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px';
+    [scaleLayer, gwLayer, corners].forEach(g => setVar(g, '--fs', fs));
     // flags: full size at overview, then shrink slightly and dissolve while zooming in
     const rel = k / fitK;
     const fo = clamp(1 - (rel - 1.4) / 2.2, 0, 1);
@@ -463,7 +490,7 @@
     });
     const near = rel > 2.2;
     if (svg.classList.contains('near') !== near) svg.classList.toggle('near', near); // close-up only details
-    setVar(svg, '--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(3));
+    setVar(flagLayer, '--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(2));
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
     if (detail !== lastDetail) { svg.dataset.detail = detail; lastDetail = detail; }
   }
@@ -584,16 +611,53 @@
 
   document.getElementById('zoom-in').onclick = () => flyTo(view.x, view.y, view.k * 1.6, 300);
   document.getElementById('zoom-out').onclick = () => flyTo(view.x, view.y, view.k / 1.6, 300);
-  document.getElementById('zoom-reset').onclick = () => { unpin(); resetView(); };
+  document.getElementById('zoom-reset').onclick = () => { deselect(); resetView(); };
 
   // ---------- tooltip ----------
   let pinned = null; // node element whose tip is pinned (touch / search)
   let hovered = null;
 
-  function fillTip(kind, obj, url) {
+  const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+  const ICON_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const COPY_TITLE = 'Скопировать ссылку';
+  const linkTo = id => location.href.split('#')[0] + '#' + id;
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fall back below */ }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { /* ignore */ }
+    ta.remove();
+    return ok;
+  }
+  function copyButton(id) {
+    const b = h('button', 't-copy', null, tip);
+    b.type = 'button';
+    b.title = COPY_TITLE;
+    b.setAttribute('aria-label', COPY_TITLE);
+    b.innerHTML = ICON_COPY;
+    b.addEventListener('click', async () => {
+      const ok = await copyText(linkTo(id));
+      b.classList.toggle('ok', ok);
+      b.classList.toggle('fail', !ok);
+      b.innerHTML = ok ? ICON_OK : ICON_COPY;
+      b.title = ok ? 'Ссылка скопирована' : 'Не удалось скопировать';
+      clearTimeout(b._t);
+      b._t = setTimeout(() => { b.classList.remove('ok', 'fail'); b.innerHTML = ICON_COPY; b.title = COPY_TITLE; }, 1600);
+    });
+  }
+
+  // `pin`: the card is pinned — it gets a copy-link button (systems) and a real wiki link
+  function fillTip(kind, obj, url, pin) {
     tip.textContent = '';
     const f = FAC[obj.faction] || FAC.independent;
     tip.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
+    if (pin) copyButton(obj.id);
     const head = h('div', 't-name', kind === 'node' ? obj.name : obj.name, tip);
     if (kind === 'node' && obj.ru && obj.ru.toLowerCase() !== obj.name.toLowerCase()) h('span', 't-ru', obj.ru, head);
     const meta = h('div', 't-meta', null, tip);
@@ -614,13 +678,20 @@
     }
     if (desc) h('p', 't-desc', desc, tip);
     const foot = h('div', 't-foot', null, tip);
-    if (url) {
+    if (pin) {
+      if (url) {
+        const a = h('a', 't-wiki', 'Открыть на вики ↗', foot);
+        a.href = url; a.target = '_blank'; a.rel = 'noopener';
+      }
+    } else {
       foot.append('Клик — ');
-      h('b', null, 'открыть в вики ↗', foot);
-      const src = h('div', null, wikiTitle(kind === 'node' ? obj.wiki : obj.wiki), foot);
+      h('b', null, 'закрепить карточку', foot);
+    }
+    if (url) {
+      const src = h('div', null, wikiTitle(obj.wiki), foot);
       src.style.opacity = '.75';
     } else {
-      foot.textContent = 'Отдельной статьи в вики пока нет';
+      h('div', null, 'Отдельной статьи в вики пока нет', foot);
     }
     return foot;
   }
@@ -633,15 +704,28 @@
   let tipOn = false, showTimer = 0, hideTimer = 0, lastHidden = -1e9;
   const tipAt = { x: 0, y: 0 };
 
+  // A pinned card picks its side once, when it is pinned, and then keeps it: while the map is panned it
+  // moves rigidly with its anchor and may slide off the screen edge instead of jumping to the other side.
+  let lockedPlace = null;
   function placeTip(x, y) {
     tipAt.x = x; tipAt.y = y;
     if (!tipOn) return;
     const pad = 14;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
-    let left = x + pad, top = y + pad, ox = 'left', oy = 'top';
-    if (left + tw > innerWidth - 8) { left = x - tw - pad; ox = 'right'; }
-    if (top + th > innerHeight - 8) { top = y - th - pad; oy = 'bottom'; }
-    tip.style.translate = `${Math.round(Math.max(8, left))}px ${Math.round(Math.max(8, top))}px`;
+    let left, top, ox, oy;
+    if (pinned && lockedPlace) {
+      ({ ox, oy } = lockedPlace);
+      left = (ox === 'left' ? x + pad : x - tw - pad) + lockedPlace.dx;
+      top = (oy === 'top' ? y + pad : y - th - pad) + lockedPlace.dy;
+    } else {
+      left = x + pad; top = y + pad; ox = 'left'; oy = 'top';
+      if (left + tw > innerWidth - 8) { left = x - tw - pad; ox = 'right'; }
+      if (top + th > innerHeight - 8) { top = y - th - pad; oy = 'bottom'; }
+      const cl = Math.max(8, left), ct = Math.max(8, top);
+      if (pinned) lockedPlace = { ox, oy, dx: cl - left, dy: ct - top };
+      left = cl; top = ct;
+    }
+    tip.style.translate = `${Math.round(left)}px ${Math.round(top)}px`;
     tip.style.transformOrigin = `${ox} ${oy}`;
   }
   function revealTip(animate) {
@@ -677,6 +761,7 @@
   function unpin() {
     if (pinned) pinned.classList.remove('active');
     pinned = null;
+    lockedPlace = null;
     tip.classList.remove('pinned');
     closeTip();
   }
@@ -685,8 +770,9 @@
   }
   function clearHighlight() { terrEls.forEach(t => t.classList.remove('hl')); }
 
+  // a pinned card hangs on a map point: the system itself, or where its territory was clicked
   function positionTipAtNode(a) {
-    const n = a._n;
+    const n = a._n || a._at;
     const p = mapToScreen(n.x, n.y);
     placeTip(p.x + 6, p.y + 6);
   }
@@ -697,15 +783,26 @@
   function pinNode(a) {
     if (pinned && pinned !== a) pinned.classList.remove('active');
     pinned = a;
+    lockedPlace = null;
     a.classList.add('active');
-    const foot = fillTip('node', a._n, a._url);
-    if (a._url) {
-      const btn = h('a', 't-open', 'Открыть в вики ↗', foot);
-      btn.href = a._url; btn.target = '_blank'; btn.rel = 'noopener';
-    }
+    selectHash(a._n.id);
+    fillTip('node', a._n, a._url, true);
     tip.classList.add('pinned');
     highlight(a._n.faction);
     showTipAtNode(a, true);
+  }
+  function pinTerr(g, at) {
+    if (pinned && pinned !== g) pinned.classList.remove('active');
+    pinned = g;
+    lockedPlace = null;
+    g._at = at;
+    g.classList.add('active');
+    selectHash(g._t.id);
+    fillTip('terr', g._t, g._url, true);
+    tip.classList.add('pinned');
+    highlight(g._t.faction);
+    const p = mapToScreen(at.x, at.y);
+    showTip(p.x + 6, p.y + 6, true);
   }
 
   const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
@@ -716,7 +813,7 @@
     const a = e.target.closest('.node');
     if (!a || drag && moved || isTouch(e)) return;
     hovered = a;
-    if (pinned && pinned !== a) unpin();
+    if (pinned) return; // a pinned card stays until empty space is clicked
     fillTip('node', a._n, a._url);
     highlight(a._n.faction);
     showTipAtNode(a); // anchored to the system, not to the cursor: it stays put while reading
@@ -728,14 +825,11 @@
   nodeLayer.addEventListener('click', e => {
     const a = e.target.closest('.node');
     if (!a) return;
-    if (e.detail > 1) { e.preventDefault(); return; } // no second tab on double click
-    selectHash(a._n.id);
-    if (lastPointerType !== 'mouse') {
-      // touch: first tap shows the card, second tap on the same node follows the link
-      if (pinned !== a) { e.preventDefault(); pinNode(a); }
-      return;
-    }
-    if (!a._url) e.preventDefault();
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // modifier click still opens the wiki as a plain link
+    // a click pins the card and puts the system's anchor into the address; the wiki is opened from the card
+    e.preventDefault();
+    if (e.detail > 1) return;
+    pinNode(a);
   });
   nodeLayer.addEventListener('focusin', e => {
     const a = e.target.closest('.node');
@@ -757,30 +851,18 @@
     const g = e.target.closest('.terr');
     if (g && !g.contains(e.relatedTarget)) hideTip();
   });
-  let pinnedTerr = null;
+  // territories behave like systems: a click pins the card and puts the territory's anchor into the address
   terrLayer.addEventListener('click', e => {
     const g = e.target.closest('.terr');
     if (!g) return;
-    if (e.detail > 1) { e.preventDefault(); return; }
-    if (lastPointerType !== 'mouse') {
-      if (pinnedTerr !== g) {
-        e.preventDefault();
-        unpin();
-        pinnedTerr = g;
-        const foot = fillTip('terr', g._t, g._url);
-        if (g._url) { const b = h('a', 't-open', 'Открыть в вики ↗', foot); b.href = g._url; b.target = '_blank'; b.rel = 'noopener'; }
-        tip.classList.add('pinned');
-        showTip(e.clientX, e.clientY, true);
-        highlight(g._t.faction);
-        return;
-      }
-      pinnedTerr = null;
-    }
-    if (!g._url) e.preventDefault();
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // modifier click still opens the wiki as a plain link
+    e.preventDefault();
+    if (e.detail > 1) return;
+    pinTerr(g, screenToMap(e.clientX, e.clientY));
   });
-  // tap on empty space closes cards
+  // click on empty space closes cards and drops the anchor from the address
   svg.addEventListener('click', e => {
-    if (!e.target.closest('.node') && !e.target.closest('.terr')) { pinnedTerr = null; unpin(); }
+    if (!e.target.closest('.node') && !e.target.closest('.terr')) deselect();
   });
 
   // ---------- legend ----------
@@ -798,9 +880,9 @@
     b._fid = f.id;
   });
   function setFocus(fid) {
-    if (fid) svg.dataset.focus = fid; else delete svg.dataset.focus;
+    [svg, bg].forEach(s => { if (fid) s.dataset.focus = fid; else delete s.dataset.focus; });
     terrEls.forEach(t => t.classList.toggle('focus', t.dataset.f === fid));
-    svg.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
+    bg.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
     nodeEls.forEach(a => a.classList.toggle('focus', a.dataset.f === fid));
     lgF.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._fid === fid)));
   }
@@ -814,7 +896,8 @@
       li.append(text);
     });
   document.querySelectorAll('.toggles input').forEach(inp => {
-    inp.addEventListener('change', () => svg.classList.toggle('no-' + inp.dataset.layer, !inp.checked));
+    // both SVGs get the class: the markup (grid, rings, background) lives in #map-bg, the rest in #map
+    inp.addEventListener('change', () => [svg, bg].forEach(s => s.classList.toggle('no-' + inp.dataset.layer, !inp.checked)));
   });
   const lgBtn = document.getElementById('legend-toggle');
   const lgBody = document.getElementById('legend-body');
@@ -853,6 +936,11 @@
   function selectHash(id) {
     try { history.replaceState(null, '', '#' + id); } catch (e) { /* file:// may refuse */ }
   }
+  function clearHash() {
+    if (!location.hash) return;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+  }
+  function deselect() { unpin(); clearHash(); }
   const qi = document.getElementById('q');
   document.getElementById('search').addEventListener('submit', e => {
     e.preventDefault();
@@ -873,7 +961,7 @@
     else if (e.key === '+' || e.key === '=') flyTo(view.x, view.y, view.k * 1.5, 250);
     else if (e.key === '-' || e.key === '_') flyTo(view.x, view.y, view.k / 1.5, 250);
     else if (e.key === '0') resetView();
-    else if (e.key === 'Escape') { unpin(); setFocus(null); }
+    else if (e.key === 'Escape') { deselect(); setFocus(null); }
     else if (e.key.startsWith('Arrow') && !e.target.closest('.node')) {
       const step = 80 / view.k;
       const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
@@ -922,7 +1010,8 @@
   }
   let lastFrame = 0;
   function loop(t) {
-    if (motion ? t - lastFrame > 33 : stars.dirty) {
+    // pan/zoom redraws at once (parallax); the slow twinkle alone needs only ~10 frames a second
+    if (stars.dirty || (motion && t - lastFrame > 100)) {
       drawStars(t);
       stars.dirty = false;
       lastFrame = t;
@@ -952,11 +1041,35 @@
   }
   requestAnimationFrame(loop);
 
+  // a territory link shows the whole territory and pins its card at a point inside it
+  const TERR = new Map(terrEls.map(g => [g._t.id, g]));
+  function focusTerr(g) {
+    const xs = g._t.points.map(p => p[0]), ys = g._t.points.map(p => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    // the middle of the bounding box can fall outside a concave territory: take the nearest point inside
+    const fill = g.querySelector('.terr-fill');
+    const inside = (x, y) => { try { return fill.isPointInFill(new DOMPoint(x, y)); } catch (e) { return true; } };
+    let at = { x: cx, y: cy };
+    if (!inside(cx, cy)) {
+      let best = Infinity;
+      const step = Math.max(2, Math.min(x1 - x0, y1 - y0) / 40);
+      for (let x = x0; x <= x1; x += step) for (let y = y0; y <= y1; y += step) {
+        const d = (x - cx) ** 2 + (y - cy) ** 2;
+        if (d < best && inside(x, y)) { best = d; at = { x, y }; }
+      }
+    }
+    const k = Math.max(fitK, Math.min(rect.width / (x1 - x0 + 1), rect.height / (y1 - y0 + 1)) * 0.8);
+    unpin();
+    flyTo(cx, cy, k, 800, () => pinTerr(g, at));
+  }
+
   const idFromHash = () => decodeURIComponent((location.hash || '').slice(1)).toLowerCase();
-  const fromHash = idFromHash();
-  if (fromHash && NODE.has(fromHash)) setTimeout(() => focusNode(NODE.get(fromHash)), motion ? 600 : 0);
-  addEventListener('hashchange', () => {
-    const id = idFromHash();
+  function openFromHash(id) {
     if (NODE.has(id)) focusNode(NODE.get(id));
-  });
+    else if (TERR.has(id)) focusTerr(TERR.get(id));
+  }
+  const fromHash = idFromHash();
+  if (fromHash) setTimeout(() => openFromHash(fromHash), motion ? 600 : 0);
+  addEventListener('hashchange', () => openFromHash(idFromHash()));
 })();

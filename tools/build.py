@@ -96,8 +96,8 @@ def main():
             p[i:] = [[703.5, 640.5], [703.5, 611], [758, 556.5], [758, 544], [lane(6.5, 476), 476]]
     # The Ascent's "Forbidden area" (dotted outline at the top edge, traced by hand)
     terr.append(dict(id='ascent', faction='ascent', name='Восхождение — запретная зона', wiki='Восхождение', dashed=True,
-                     points=[[488, 0], [490, 45], [497, 53], [508, 56], [520, 70], [530, 79], [545, 81], [558, 75], [568, 62], [575, 50],
-                             [578, 30], [580, 0]]))
+                     points=[[489, 0], [481.5, 7.5], [481.5, 29.5], [492.5, 40.5], [492.5, 55.5], [505, 55.5], [515, 65.5], [524, 65.5],
+                             [542, 83.5], [559, 83.5], [568, 74.5], [578, 74.5], [583.5, 69], [583.5, 45], [606, 22.5], [606, 0]]))
     out_nodes = []
     for n in nodes:
         o = {k: n[k] for k in ('id', 'name', 'ru', 'faction', 'type', 'mult', 'kind', 'label', 'wiki', 'desc') if n.get(k) is not None}

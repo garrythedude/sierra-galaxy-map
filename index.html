@@ -3,23 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Галактическая карта Sierra</title>
+  <title>Галактическая карта SierraBay12</title>
   <meta name="description" content="Интерактивная галактическая карта SierraBay12: фракции, звёздные системы и гейтвеи со ссылками на вики.">
-  <meta property="og:title" content="Галактическая карта Sierra">
+  <meta property="og:title" content="Галактическая карта SierraBay12">
   <meta property="og:description" content="Интерактивная галактическая карта SierraBay12">
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#05060a">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/map.css?v=7">
+  <link rel="stylesheet" href="css/map.css?v=8">
 </head>
 <body>
   <div id="app">
     <canvas id="stars" aria-hidden="true"></canvas>
+    <svg id="map-bg" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
     <svg id="map" role="application" aria-label="Галактическая карта" xmlns="http://www.w3.org/2000/svg"></svg>
 
     <header class="panel top">
       <div class="title">
-        <h1>Галактическая карта <span>Sierra</span></h1>
+        <h1>Галактическая карта <span>SierraBay12</span></h1>
         <p class="sub">Известный космос · 2310-е</p>
       </div>
       <form class="search" id="search" autocomplete="off" role="search">
@@ -46,6 +47,7 @@
           <label><input type="checkbox" data-layer="labels" checked> подписи</label>
           <label><input type="checkbox" data-layer="gateways" checked> гейтвеи</label>
           <label><input type="checkbox" data-layer="territories" checked> границы</label>
+          <label title="Сетка, круги расстояний и фон карты"><input type="checkbox" data-layer="markup" checked> разметка</label>
         </div>
       </div>
     </aside>
@@ -61,15 +63,15 @@
 
     <dialog id="about">
       <h2>О карте</h2>
-      <p>Интерактивная версия галактической карты из лора <b>SierraBay12</b>. Наведите курсор на систему или территорию, чтобы увидеть краткую справку. Клик откроет статью на <a href="https://sierra.celadon.pro/" target="_blank" rel="noopener">вики Sierra</a></p>
-      <p>Чтобы поделиться системой, скопируйте адрес после выбора: в нём будет её якорь, например <code>#sirius</code>.</p>
+      <p>Интерактивная версия галактической карты из лора <b>SierraBay12</b>. Наведите курсор на систему или территорию, чтобы увидеть краткую справку. Клик по системе закрепляет карточку, из неё можно открыть статью на <a href="https://sierra.celadon.pro/" target="_blank" rel="noopener">вики Sierra</a>. Клик по пустому космосу закрывает карточку.</p>
+      <p>Чтобы поделиться системой, нажмите кнопку копирования в правом верхнем углу её карточки: ссылка будет с якорем системы, например <code>#sirius</code>.</p>
       <p>Лор и исходная карта распространяются по лицензии Baystation12 и SierraBay12.</p>
       <form method="dialog"><button>Закрыть</button></form>
     </dialog>
   </div>
 
   <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
-  <script src="data/map-data.js?v=7"></script>
-  <script src="js/map.js?v=7"></script>
+  <script src="data/map-data.js?v=8"></script>
+  <script src="js/map.js?v=8"></script>
 </body>
 </html>

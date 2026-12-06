@@ -7,8 +7,11 @@
 ## Авторство
 
 Лор и исходная карта распространяются по лицензии Baystation12 и SierraBay12
+
 https://github.com/Baystation12/Baystation12
+
 https://github.com/SierraBay/SierraBay12
 
 Карта является некоммерческий фанатский проект
+
 Автор: https://github.com/garrythedude

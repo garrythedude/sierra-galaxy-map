@@ -112,30 +112,50 @@
 
   // emblems (decoration)
   const emb = el('g', { class: 'emblem' }, world);
+  // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
+  // and the whole layer shrinks a little and fades out as the map is zoomed in (see apply()).
+  const flagLayer = el('g', { class: 'emblem flags' }, world);
+  const clipOf = {};
+  D.territories.forEach(t => {
+    if (t.zone || t.faction === 'independent') return;
+    if (!clipOf[t.faction]) clipOf[t.faction] = el('clipPath', { id: 'clip-' + t.faction }, defs);
+    el('path', { d: polyD(t.points) }, clipOf[t.faction]);
+  });
+  function flag(fid, attrs) {
+    const outer = el('g', { 'clip-path': clipOf[fid] ? `url(#clip-${fid})` : null }, flagLayer);
+    return el('g', Object.assign({ class: 'flag' }, attrs || {}), outer);
+  }
   (function drawEmblems() {
-    // Sol: sun disk + laurel
-    el('circle', { cx: 600, cy: 594, r: 50, fill: 'url(#g-sun)' }, emb);
-    // SCG laurel and GCC sign: traced from the original map (tools/emblems.py)
-    Object.values(D.emblems || {}).forEach(e => {
-      el('path', { d: e.d, fill: e.fill, opacity: e.opacity, 'fill-rule': 'evenodd' }, emb);
-    });
+    // SCG: gold sun disk inside a white laurel wreath (the SCG flag)
+    const scg = flag('scg');
+    el('circle', { cx: 600, cy: 600, r: 56, fill: 'url(#g-sun)' }, scg);
+    el('circle', { cx: 600, cy: 600, r: 42, fill: '#ffc000', opacity: 0.2 }, scg);
+    el('path', { d: laurel(600, 600, 62), fill: '#e8eef8', opacity: 0.3 }, scg);
+    el('circle', { cx: 600, cy: 666, r: 2.4, fill: '#e8eef8', opacity: 0.3 }, scg);
+    // GCC: red diamond split in four, black 8-point star cut out of the middle (the GCC flag)
+    const gcc = flag('gcc', { opacity: 0.4 });
+    const m = el('mask', { id: 'm-gcc', maskUnits: 'userSpaceOnUse', x: 700, y: 530, width: 170, height: 180 }, defs);
+    el('rect', { x: 700, y: 530, width: 170, height: 180, fill: '#fff' }, m);
+    el('path', { d: star(785, 620, 8, 30, 13, -90), fill: '#000', stroke: '#000', 'stroke-width': 5, 'stroke-linejoin': 'round' }, m);
+    el('path', { d: gccDiamond(785, 620, 58, 3.5), fill: '#ff1040', mask: 'url(#m-gcc)' }, gcc);
     // PU cube
-    const cube = el('g', { opacity: 0.6 }, emb);
+    const cube = el('g', { opacity: 0.6 }, flag('pu'));
     el('path', { d: 'M566 236L596 250L566 264L536 250Z', fill: '#4f8794' }, cube);
     el('path', { d: 'M536 250L566 264V296L536 282Z', fill: '#2c5560' }, cube);
     el('path', { d: 'M596 250L566 264V296L596 282Z', fill: '#9a5a2a' }, cube);
     // Frontier Alliance: blue sector + 8-point star
-    el('path', { d: arcSector(210, 524, 92, 200, 395), fill: '#56b6e6', opacity: 0.32 }, emb);
-    el('path', { d: star8(210, 525, [138, 60], [0, 45]), fill: '#9b8b8b', opacity: 0.6 }, emb);
+    const fa = flag('alliance');
+    el('path', { d: arcSector(210, 524, 92, 200, 395), fill: '#56b6e6', opacity: 0.32 }, fa);
+    el('path', { d: star8(210, 525, [138, 60], [0, 45]), fill: '#9b8b8b', opacity: 0.6 }, fa);
     // Skrell glyph
-    el('path', { d: 'M965 160V250Q965 290 995 290Q1025 290 1025 250V160M995 290V320', fill: 'none', stroke: '#3a8f9e', 'stroke-width': 9, opacity: 0.22, 'stroke-linecap': 'round' }, emb);
+    el('path', { d: 'M965 160V250Q965 290 995 290Q1025 290 1025 250V160M995 290V320', fill: 'none', stroke: '#3a8f9e', 'stroke-width': 9, opacity: 0.22, 'stroke-linecap': 'round' }, flag('skrell'));
     // Dionaea glow
-    el('circle', { cx: 941, cy: 84, r: 34, fill: 'url(#g-dion)' }, emb);
+    el('circle', { cx: 941, cy: 84, r: 34, fill: 'url(#g-dion)' }, flag('dionaea'));
     // Rezomi emblem
-    const rz = el('g', { opacity: 0.55, fill: 'none', stroke: '#8f6a8f', 'stroke-width': 3 }, emb);
+    const rz = el('g', { opacity: 0.55, fill: 'none', stroke: '#8f6a8f', 'stroke-width': 3 }, flag('rezomi'));
     el('path', { d: 'M1147 352V412M1127 372L1147 392L1167 372M1132 404H1162' }, rz);
     // Vox
-    el('path', { d: 'M412 810H448L414 844H450', fill: 'none', stroke: '#ff7a1a', 'stroke-width': 6, opacity: 0.25 }, emb);
+    el('path', { d: 'M412 810H448L414 844H450', fill: 'none', stroke: '#ff7a1a', 'stroke-width': 6, opacity: 0.25 }, flag('vox'));
 
     const deco = (x, y, txt, color, size, extra) => {
       const t = el('text', Object.assign({ x, y, fill: color, 'font-size': size, 'text-anchor': 'middle', class: 'deco-fixed' }, extra || {}), emb);
@@ -162,6 +182,57 @@
       pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
     }
     return 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
+  }
+  function f1(v) { return v.toFixed(1); }
+  function star(cx, cy, n, R, r, rot) {
+    const pts = [];
+    for (let i = 0; i < 2 * n; i++) {
+      const a = (rot + i * 180 / n) * Math.PI / 180, rr = i % 2 ? r : R;
+      pts.push(f1(cx + rr * Math.cos(a)) + ' ' + f1(cy + rr * Math.sin(a)));
+    }
+    return 'M' + pts.join('L') + 'Z';
+  }
+  // diamond of half-diagonal R split into four smaller diamonds separated by `gap`
+  function gccDiamond(cx, cy, R, gap) {
+    const s = R * Math.SQRT2 / 2, g = gap / 2;
+    const P = (u, v) => f1(cx + (u - v) / Math.SQRT2) + ' ' + f1(cy + (u + v) / Math.SQRT2);
+    let d = '';
+    [[g, s], [-s, -g]].forEach(([u0, u1]) => [[g, s], [-s, -g]].forEach(([v0, v1]) => {
+      d += `M${P(u0, v0)}L${P(u1, v0)}L${P(u1, v1)}L${P(u0, v1)}Z`;
+    }));
+    return d;
+  }
+  // two laurel branches rising from the bottom of a circle of radius R, open at the top
+  function laurel(cx, cy, R) {
+    const n = 12, a0 = 84, a1 = -56;
+    let d = '';
+    const leaf = (bx, by, ax, ay, L) => {
+      const px = -ay, py = ax, w = L * 0.5, mx = bx + ax * L / 2, my = by + ay * L / 2;
+      return `M${f1(bx)} ${f1(by)}Q${f1(mx + px * w)} ${f1(my + py * w)} ${f1(bx + ax * L)} ${f1(by + ay * L)}` +
+        `Q${f1(mx - px * w)} ${f1(my - py * w)} ${f1(bx)} ${f1(by)}Z`;
+    };
+    [1, -1].forEach(side => {
+      const X = x => cx + side * (x - cx); // mirror for the left branch
+      const at = (deg, out, L) => {
+        const a = deg * Math.PI / 180;
+        const bx = cx + R * Math.cos(a), by = cy + R * Math.sin(a);
+        const tx = Math.sin(a), ty = -Math.cos(a); // growth direction (towards the top)
+        const nx = Math.cos(a), ny = Math.sin(a); // outward normal
+        const k = out * 0.5;
+        let ax = tx + nx * k, ay = ty + ny * k;
+        const l = Math.hypot(ax, ay); ax /= l; ay /= l;
+        const bx2 = X(bx), ax2 = side * ax;
+        d += leaf(bx2, by, ax2, ay, L);
+      };
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1), L = R * 0.27 * (1 - 0.3 * t);
+        const deg = a0 + (a1 - a0) * t;
+        at(deg, 1, L);
+        at(deg - (a0 - a1) / (n - 1) / 2, -1, L * 0.92);
+      }
+      at(a1 - 6, 0, R * 0.2);
+    });
+    return d;
   }
 
   // gateways
@@ -303,10 +374,16 @@
     svg.style.setProperty('--inv', (1 / k).toFixed(5));
     svg.style.setProperty('--fs', (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px');
     document.documentElement.style.setProperty('--ls', ls.toFixed(3));
+    // flags: full size at overview, then shrink slightly and dissolve while zooming in
+    const rel = k / fitK;
+    const fo = clamp(1 - (rel - 1.4) / 2.2, 0, 1);
+    flagLayer.style.opacity = fo.toFixed(3);
+    flagLayer.style.visibility = fo > 0 ? '' : 'hidden';
+    svg.style.setProperty('--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(3));
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
     if (detail !== lastDetail) { svg.dataset.detail = detail; lastDetail = detail; }
     stars.dirty = true;
-    if (pinned) positionTipAtNode(pinned);
+    if (pinned || hovered) positionTipAtNode(pinned || hovered);
   }
   function screenToMap(sx, sy) {
     return { x: view.x + (sx - rect.left - rect.width / 2) / view.k, y: view.y + (sy - rect.top - rect.height / 2) / view.k };
@@ -452,27 +529,61 @@
     }
     return foot;
   }
+  // Tooltip behaviour, following common practice (hover intent, warm-up, quick fade):
+  // - first tooltip appears after a short pause so sweeping the mouse across the map stays quiet;
+  // - once one is open (or was closed a moment ago) the next one appears at once, with no animation;
+  // - it fades/scales in a few pixels from the corner nearest the pointer and fades out quickly;
+  // - it is placed beside the pointer and flipped to stay inside the window.
+  const SHOW_DELAY = 220, WARM_MS = 450, OUT_MS = 110;
+  let tipOn = false, showTimer = 0, hideTimer = 0, lastHidden = -1e9;
+  const tipAt = { x: 0, y: 0 };
+
   function placeTip(x, y) {
+    tipAt.x = x; tipAt.y = y;
+    if (!tipOn) return;
     const pad = 14;
-    tip.hidden = false;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
-    let left = x + pad, top = y + pad;
-    if (left + tw > innerWidth - 8) left = x - tw - pad;
-    if (top + th > innerHeight - 8) top = y - th - pad;
-    tip.style.transform = `translate(${Math.max(8, left)}px, ${Math.max(8, top)}px)`;
+    let left = x + pad, top = y + pad, ox = 'left', oy = 'top';
+    if (left + tw > innerWidth - 8) { left = x - tw - pad; ox = 'right'; }
+    if (top + th > innerHeight - 8) { top = y - th - pad; oy = 'bottom'; }
+    tip.style.translate = `${Math.round(Math.max(8, left))}px ${Math.round(Math.max(8, top))}px`;
+    tip.style.transformOrigin = `${ox} ${oy}`;
+  }
+  function revealTip(animate) {
+    clearTimeout(showTimer); showTimer = 0;
+    clearTimeout(hideTimer);
+    tip.classList.remove('out');
+    tip.classList.toggle('still', !animate);
+    tipOn = true;
+    tip.hidden = false; // un-hiding restarts the CSS entry animation
+    placeTip(tipAt.x, tipAt.y);
+  }
+  function showTip(x, y, immediate) {
+    tipAt.x = x; tipAt.y = y;
+    if (tipOn) { clearTimeout(hideTimer); tip.classList.remove('out'); placeTip(x, y); return; }
+    const warm = performance.now() - lastHidden < WARM_MS;
+    if (immediate || warm || !tip.hidden) { revealTip(!warm && tip.hidden); return; }
+    if (!showTimer) showTimer = setTimeout(() => revealTip(true), SHOW_DELAY);
+  }
+  function closeTip() {
+    clearTimeout(showTimer); showTimer = 0;
+    clearHighlight();
+    if (!tipOn) return;
+    tipOn = false;
+    lastHidden = performance.now();
+    tip.classList.add('out');
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => { tip.hidden = true; tip.classList.remove('out', 'pinned'); }, OUT_MS);
   }
   function hideTip() {
     if (pinned) return;
-    tip.hidden = true;
-    tip.classList.remove('pinned');
-    clearHighlight();
+    closeTip();
   }
   function unpin() {
     if (pinned) pinned.classList.remove('active');
     pinned = null;
     tip.classList.remove('pinned');
-    tip.hidden = true;
-    clearHighlight();
+    closeTip();
   }
   function highlight(fid) {
     terrEls.forEach(t => t.classList.toggle('hl', t.dataset.f === fid));
@@ -482,7 +593,11 @@
   function positionTipAtNode(a) {
     const n = a._n;
     const p = mapToScreen(n.x, n.y);
-    placeTip(p.x + 4, p.y + 4);
+    placeTip(p.x + 6, p.y + 6);
+  }
+  function showTipAtNode(a, immediate) {
+    const p = mapToScreen(a._n.x, a._n.y);
+    showTip(p.x + 6, p.y + 6, immediate);
   }
   function pinNode(a) {
     if (pinned && pinned !== a) pinned.classList.remove('active');
@@ -495,7 +610,7 @@
     }
     tip.classList.add('pinned');
     highlight(a._n.faction);
-    positionTipAtNode(a);
+    showTipAtNode(a, true);
   }
 
   const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
@@ -509,10 +624,7 @@
     if (pinned && pinned !== a) unpin();
     fillTip('node', a._n, a._url);
     highlight(a._n.faction);
-    placeTip(e.clientX, e.clientY);
-  });
-  nodeLayer.addEventListener('pointermove', e => {
-    if (hovered && !pinned && !isTouch(e)) placeTip(e.clientX, e.clientY);
+    showTipAtNode(a); // anchored to the system, not to the cursor: it stays put while reading
   });
   nodeLayer.addEventListener('pointerout', e => {
     const a = e.target.closest('.node');
@@ -541,10 +653,10 @@
     if (pinned) return;
     fillTip('terr', g._t, g._url);
     highlight(g._t.faction);
-    placeTip(e.clientX, e.clientY);
+    showTip(e.clientX, e.clientY);
   });
   terrLayer.addEventListener('pointermove', e => {
-    if (!pinned && !tip.hidden && !isTouch(e) && !hovered) placeTip(e.clientX, e.clientY);
+    if (!pinned && !isTouch(e) && !hovered) placeTip(e.clientX, e.clientY);
   });
   terrLayer.addEventListener('pointerout', e => {
     const g = e.target.closest('.terr');
@@ -563,7 +675,7 @@
         const foot = fillTip('terr', g._t, g._url);
         if (g._url) { const b = h('a', 't-open', 'Открыть в вики ↗', foot); b.href = g._url; b.target = '_blank'; b.rel = 'noopener'; }
         tip.classList.add('pinned');
-        placeTip(e.clientX, e.clientY);
+        showTip(e.clientX, e.clientY, true);
         highlight(g._t.faction);
         return;
       }

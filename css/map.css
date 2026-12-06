@@ -111,8 +111,8 @@ html, body {
 .anim .spin { animation: spin 14s linear infinite; transform-box: fill-box; transform-origin: center; }
 .anim .spin-fast { animation: spin 4s linear infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.anim .swirl { animation: swirl 2.6s steps(6) infinite; }
-@keyframes swirl { to { stroke-dashoffset: -9; } } /* two dash periods (1.5 + 3), so the loop is seamless; 6 steps = one 1.5 pixel each */
+.anim .swirl { animation: swirl 2.6s linear infinite; }
+@keyframes swirl { to { stroke-dashoffset: -9; } } /* two dash periods (1.5 + 3), so the loop is seamless */
 .anim .throb { animation: throb 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes throb { 50% { transform: scale(1.25); opacity: .7; } }
 .anim .twinkle { animation: twinkle 4s ease-in-out infinite; }

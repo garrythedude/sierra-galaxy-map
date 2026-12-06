@@ -78,6 +78,22 @@ def main():
             i = p.index([764, 442])
             assert p[i + 1:i + 3] == [[779, 454], [779, 466]]
             p[i:i + 3] = [[778, 442], [782, 446], [782, 468]]
+    # SCG/GCC frontier from Victor's Star down to Galilei: the trace is jagged and the GCC side swallowed
+    # PROVIDENCE's label underline. Redraw it straight, like Baymap.png: both lines run parallel to the
+    # Victor's Star - Partheno lane (slope dx/dy = -23/104) on its GCC side, so the lane stays inside the SCG
+    # while Kvasvezda keeps inside the GCC; then 45 degrees down to the vertical stretch at x~700.
+    lane = lambda off, y: round(773 + off - 23 / 104 * (y - 447), 1)
+    for t in terr:
+        p = t['points']
+        if t['id'] == 'scg-main':
+            i, j = p.index([782, 468]), p.index([725, 668])
+            p[i:j + 2] = [[782, 462], [770, 474], [lane(3, 545), 545], [lane(3, 545), 553], [700, 553 + lane(3, 545) - 700],
+                          [700, 641.5], [727, 668.5], [727, 684]]
+        elif t['id'] == 'gcc-main':
+            assert p[0] == [786, 471] and p[-1] == [764, 491]
+            p[0] = [778, 471]
+            i = p.index([702, 638])
+            p[i:] = [[703.5, 640.5], [703.5, 611], [758, 556.5], [758, 544], [lane(6.5, 476), 476]]
     # The Ascent's "Forbidden area" (dotted outline at the top edge, traced by hand)
     terr.append(dict(id='ascent', faction='ascent', name='Восхождение — запретная зона', wiki='Восхождение', dashed=True,
                      points=[[488, 0], [490, 45], [497, 53], [508, 56], [520, 70], [530, 79], [545, 81], [558, 75], [568, 62], [575, 50],

@@ -334,30 +334,18 @@
       el('path', { d, stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }, sp);
       el('circle', { r: 2.6, fill: color }, mk);
     } else if (n.type === 'blackhole') {
-      // pixel art, flat and blocky like the other markers: the lensed arch over the shadow, the disk across
-      // its middle, a dim arc under it. '#' disk colour, '+' dim, 'o' shadow; the disk row is centred on y=0
-      const art = [
-        '      #####      ',
-        '    ##ooooo##    ',
-        '   #ooooooooo#   ',
-        '  #ooooooooooo#  ',
-        '++#ooooooooooo#++',
-        '#################',
-        ' +#############+ ',
-        '   +ooooooooo+   ',
-        '    ++ooooo++    ',
-        '      +++++      ',
-      ];
-      const p = 1.5, x0 = -8.5 * p, y0 = -5.5 * p, px = { '#': '', '+': '', o: '' };
-      art.forEach((row, j) => [...row].forEach((c, i) => {
-        if (c in px) px[c] += `M${x0 + i * p} ${y0 + j * p}h${p}v${p}h${-p}z`;
-      }));
-      mk.setAttribute('shape-rendering', 'crispEdges');
-      el('path', { d: px.o, fill: '#000' }, mk);
-      el('path', { d: px['+'], fill: color, opacity: 0.5 }, mk);
-      el('path', { d: px['#'], fill: color }, mk);
-      // bright pixels running along the disk, stepping a whole pixel at a time (see .swirl in map.css)
-      el('path', { class: 'swirl', d: `M${x0} 0H${-x0}`, stroke: '#ffd6c4', 'stroke-width': p, 'stroke-dasharray': `${p} ${2 * p}` }, mk);
+      // seen from just above the disk, as in the well-known renders: the far side of the accretion disk is
+      // bent by lensing into an arch over the shadow that flows into the disk's ends, a fainter arc hugs the
+      // shadow from below, and the near side of the disk cuts across the lower half of the shadow
+      el('circle', { r: 10, fill: color, opacity: 0.1 }, mk);
+      // lensed arch and disk are filled crescents that taper to points at the disk's ends
+      el('path', { d: 'M-15 0.8C-11 0.4 -9.2 -0.5 -8.9 -3C-8.4 -6.8 -5 -8.9 0 -8.9C5 -8.9 8.4 -6.8 8.9 -3C9.2 -0.5 11 0.4 15 0.8C11 0.7 8.6 0.3 7.7 -2.4C6.9 -5.4 4.4 -7.3 0 -7.3C-4.4 -7.3 -6.9 -5.4 -7.7 -2.4C-8.6 0.3 -11 0.7 -15 0.8Z', fill: color }, mk);
+      el('path', { d: 'M-15 0.8C-7 -1.4 7 -1.4 15 0.8C7 -0.6 -7 -0.6 -15 0.8Z', fill: color, opacity: 0.5 }, mk);
+      el('circle', { r: 5.6, fill: '#000' }, mk);
+      el('circle', { r: 6.3, fill: 'none', stroke: color, 'stroke-width': 0.8, opacity: 0.85 }, mk); // photon ring
+      el('path', { d: 'M-5.6 4.6A7.3 7.3 0 0 0 5.6 4.6', fill: 'none', stroke: color, 'stroke-width': 0.9, opacity: 0.6 }, mk);
+      el('path', { d: 'M-15 0.8C-7 4.6 7 4.6 15 0.8C7 2.6 -7 2.6 -15 0.8Z', fill: color }, mk);
+      el('path', { class: 'swirl', d: 'M-11 2.1C-5 3.8 5 3.8 11 2.1', fill: 'none', stroke: '#ffd6c4', 'stroke-width': 0.7, 'stroke-dasharray': '1.5 3', opacity: 0.8 }, mk);
     } else if (n.type === 'gestalt') {
       el('path', { class: 'throb', d: 'M0 -5L5 0L0 5L-5 0Z', fill: color }, mk);
       el('path', { d: 'M0 -7.5L7.5 0L0 7.5L-7.5 0Z', fill: 'none', stroke: color, 'stroke-width': 1 }, mk);

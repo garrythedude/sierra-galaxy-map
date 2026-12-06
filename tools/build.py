@@ -69,6 +69,14 @@ def main():
         if t['id'] in imagemap:
             v = imagemap[t['id']]
             t['points'] = [[v[i], v[i + 1]] for i in range(0, len(v), 2)]
+    # Victor's Star (773, 447) belongs to the SCG but the traced corner cuts it off: square the corner
+    # off to the east of it, still short of independent Klaudof (789, 447).
+    for t in terr:
+        if t['id'] == 'scg-main':
+            p = t['points']
+            i = p.index([764, 442])
+            assert p[i + 1:i + 3] == [[779, 454], [779, 466]]
+            p[i:i + 3] = [[778, 442], [782, 446], [782, 468]]
     # The Ascent's "Forbidden area" (dotted outline at the top edge, traced by hand)
     terr.append(dict(id='ascent', faction='ascent', name='Восхождение — запретная зона', wiki='Восхождение', dashed=True,
                      points=[[488, 0], [490, 45], [497, 53], [508, 56], [520, 70], [530, 79], [545, 81], [558, 75], [568, 62], [575, 50],

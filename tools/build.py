@@ -42,7 +42,6 @@ for f in FACTIONS:
 DROP_GW = {('luytens-star', 'sirius'), ('valy', 'providence'), ('d-pavonis', 'phiros'), ('phiros', 'sirius')}
 ADD_GW = [dict(a='moghes', b='sirius', kind='working'), dict(a='d-pavonis', b='sirius', kind='closed')]
 STUBS = [  # lanes that end in open space on the original map
-    dict(a='rose', to=[657, 394], kind='closed'),
     dict(a='alkidr', to=[0, 523], kind='unstable', note='?'),
     dict(a='alkidr', to=[10, 503], kind='unstable', note='?'),
 ]

@@ -5,12 +5,25 @@
   const D = window.MAP_DATA;
   const NS = 'http://www.w3.org/2000/svg';
   const W = D.size[0], H = D.size[1];
+  const app = document.getElementById('app');
+  // The map is a stack of SVG layers, each its own GPU layer (see index.html). Whatever moves is kept apart
+  // from the heavy static art, so a frame of animation redraws only the few shapes that actually move:
+  //   #map-bg    plate, glows, grid, axes                      (static)
+  //   #map-rings distance rings                                (turn slowly)
+  //   #map-deco  corner letters, emblems, flags, territory tints and borders
+  //   #map-gw    gateways                                      (dashes flow up close)
+  //   #map       systems, scale labels and the invisible territory shapes for the pointer (interactive)
+  // Shared state (focus, toggled layers, zoom detail) is set on their common container #view.
+  const view$ = document.getElementById('view');
   const svg = document.getElementById('map');
-  // static decoration (background, grid, rings, flags) lives in a second SVG under the map, on its own
-  // compositor layer: the animated markers and gateways above then never force it to be repainted
   const bg = document.getElementById('map-bg');
+  const ringSvg = document.getElementById('map-rings');
+  const deco = document.getElementById('map-deco');
+  const gwSvg = document.getElementById('map-gw');
+  const LAYERS = [bg, ringSvg, deco, gwSvg, svg];
   const tip = document.getElementById('tip');
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
   const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
   const NODE = new Map(D.nodes.map(n => [n.id, n]));
 
@@ -68,6 +81,7 @@
   radial('g-dion', [[0, '#6fbf5a', 0.45], [1, '#6fbf5a', 0]]);
 
   const base = el('g', { id: 'base' }, bg);
+  const decoBase = el('g', { id: 'deco' }, deco);
   const world = el('g', { id: 'world' }, svg);
   el('rect', { class: 'plate', x: 0, y: 0, width: W, height: H, fill: '#06070c', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, base);
 
@@ -88,39 +102,39 @@
   el('path', { class: 'axis', d: `M600 0V${H}M0 600H${W}` }, base);
 
   // distance rings + scale
-  const rings = el('g', { class: 'rings' }, base);
-  // the rings turn very slowly about Sol, neighbours in opposite directions (see .ring-orbit)
+  const rings = el('g', { class: 'rings' }, ringSvg);
+  // the rings turn very slowly about Sol, neighbours in opposite directions (see .ring-orbit). They are
+  // alone in their layer, so each frame of the turn redraws three dashed circles and nothing else
   [100, 300, 500].forEach((r, i) => el('circle', { class: 'ring ring-orbit', cx: 600, cy: 600, r, style: `animation-duration:${420 + i * 190}s;animation-direction:${i % 2 ? 'reverse' : 'normal'}` }, rings));
   el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.75' }, rings);
   const ringLabels = []; // drawn later, above borders
   [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']].forEach(([x, a, t]) => ringLabels.push([x, a, t]));
-  const corners = el('g', { class: 'corners' }, base);
+  const corners = el('g', { class: 'corners' }, decoBase);
   [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']].forEach(([x, y, t, a]) => {
     const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, corners); tx.textContent = t;
   });
 
   // territories
+  // #map holds only an invisible copy of each shape, for the pointer. What is seen lives in #map-deco: the
+  // tinted fills (above the flags once those are drawn) and the borders above them, so a highlight fade
+  // or a hover repaints that layer and never the system labels.
   const terrLayer = el('g', { id: 'territories' }, world);
-  // The tinted fills live in #map-bg (moved above the flags once those are drawn): their highlight fades
-  // then repaint only that layer, and the system labels in #map are not re-rasterized on every hover.
-  // #map keeps an invisible copy of each shape for the pointer.
-  const terrFillLayer = el('g', { id: 'terr-fills' }, base);
+  const terrFillLayer = el('g', { id: 'terr-fills' }, decoBase);
+  const terrLineLayer = el('g', { id: 'terr-lines' }, decoBase);
   const terrEls = [];
   D.territories.forEach(t => {
     const color = facColor(t.faction);
-    const g = el('g', {
-      class: 'terr' + (t.dashed ? ' dashed' : '') + (t.zone ? ' zone' : ''),
-      'data-f': t.faction, 'data-tid': t.id,
-    }, terrLayer);
+    const g = el('g', { class: 'terr', 'data-f': t.faction, 'data-tid': t.id }, terrLayer);
     const url = wikiUrl(t.wiki);
     const holder = url ? el('a', { href: url, target: '_blank', rel: 'noopener', class: 'terr-link', 'aria-label': t.name }, g) : g;
     const d = polyD(t.points);
     const fg = el('g', { class: 'terr-f' + (t.zone ? ' zone' : ''), 'data-f': t.faction }, terrFillLayer);
     el('path', { class: 'terr-fill', d, fill: color }, fg);
     el('path', { class: 'terr-hit', d }, holder);
-    el('path', { class: 'terr-line', d, stroke: color }, holder);
-    el('path', { class: 'terr-gap', d }, holder);
-    g._t = t; g._url = url; g._fill = fg;
+    const lg = el('g', { class: 'terr-v' + (t.dashed ? ' dashed' : '') + (t.zone ? ' zone' : ''), 'data-f': t.faction }, terrLineLayer);
+    el('path', { class: 'terr-line', d, stroke: color }, lg);
+    el('path', { class: 'terr-gap', d }, lg);
+    g._t = t; g._url = url; g._fill = fg; g._line = lg;
     terrEls.push(g);
   });
   // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards the map edge,
@@ -129,7 +143,7 @@
     // wide enough to read as a soft fade at overview zoom too; the right side is narrower so Rezomi
     // (only ~140 wide) keeps most of its border
     const FT = 110, FR = 75, FL = 75, FB = 75;
-    const fd = el('defs', null, svg);
+    const fd = el('defs', null, deco);
     const grad = (id, x1, y1, x2, y2) => {
       const g = el('linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, fd);
       // smoothstep: fully transparent at the edge, easing in and out, so the fade has no visible start or end
@@ -149,18 +163,18 @@
     terrEls.forEach(g => {
       const p = g._t.points;
       if (p.some(([x, y]) => x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2)) {
-        g.setAttribute('mask', 'url(#edge-fade)');
+        g._line.setAttribute('mask', 'url(#edge-fade)');
         g._fill.setAttribute('mask', 'url(#edge-fade)');
       }
     });
   })();
 
   // emblems (decoration)
-  // (in the background SVG, so drawn under the territories)
-  const emb = el('g', { class: 'emblem' }, base);
+  // (in #map-deco, under the territory tints and borders)
+  const emb = el('g', { class: 'emblem' }, decoBase);
   // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
   // and the whole layer shrinks a little and fades out as the map is zoomed in (see apply()).
-  const flagLayer = el('g', { class: 'emblem flags' }, base);
+  const flagLayer = el('g', { class: 'emblem flags' }, decoBase);
   const clipOf = {};
   D.territories.forEach(t => {
     if (t.zone || t.faction === 'independent') return;
@@ -314,10 +328,11 @@
     return d;
   }
 
-  base.appendChild(terrFillLayer); // territory tints over the flags and emblems, as when they were in #map
+  decoBase.append(terrFillLayer, terrLineLayer); // territory tints and borders over the flags and emblems
 
   // gateways
-  const gwLayer = el('g', { class: 'gw-g' }, world);
+  // alone in their layer: the dash flow up close redraws these lines and nothing under or over them
+  const gwLayer = el('g', { class: 'gw-g' }, gwSvg);
   D.gateways.forEach(g => {
     const a = NODE.get(g.a), b = NODE.get(g.b);
     el('line', { class: 'gw gw-' + g.kind, x1: a.x + 0.5, y1: a.y + 0.5, x2: b.x + 0.5, y2: b.y + 0.5 }, gwLayer);
@@ -450,13 +465,20 @@
     });
   }
 
-  // ---------- view (pan / zoom via viewBox) ----------
+  // ---------- view (pan / zoom) ----------
+  // `view` is where the map is looked at; `shown` is what the SVG layers were last rendered for (their viewBox).
+  // A pan only moves the layers as a whole with a CSS transform: the compositor does that on the GPU from
+  // tiles it has already drawn, without redrawing a single path, gradient or mask (the layers have
+  // overflow: visible, so the map beyond the window is already there to slide in). A zoom is drawn anew
+  // every frame: labels, markers and line widths keep their size on screen while the map scales, which a
+  // scaled picture of the map could not do: they would swell with it and snap back afterwards.
   const view = { x: W / 2, y: H / 2, k: 1 };
+  const shown = { x: NaN, y: NaN, k: NaN };
   let fitK = 1;
-  let rect = svg.getBoundingClientRect();
+  let rect = app.getBoundingClientRect(); // not the SVGs' own: their box moves with the transform
 
   function computeFit() {
-    rect = svg.getBoundingClientRect();
+    rect = app.getBoundingClientRect();
     fitK = Math.min(rect.width / W, rect.height / H) * 0.97;
   }
   function clampView() {
@@ -476,24 +498,32 @@
     target.style.setProperty(name, value);
   }
   let lastK = null;
-  function apply() {
+  function apply(force) {
     clampView();
-    const vw = rect.width / view.k, vh = rect.height / view.k;
-    const x0 = view.x - vw / 2, y0 = view.y - vh / 2;
-    const vb = `${x0.toFixed(2)} ${y0.toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
-    svg.setAttribute('viewBox', vb);
-    bg.setAttribute('viewBox', vb);
-    stars.dirty = true;
+    requestStars();
     if (pinned || hovered) positionTipAtNode(pinned || hovered);
     // animated markers out of view are paused: a running animation keeps the map repainting
-    const m = 20 / view.k;
+    const vw = rect.width / view.k, vh = rect.height / view.k;
+    const x0 = view.x - vw / 2, y0 = view.y - vh / 2, m = 20 / view.k;
     for (const a of animNodes) {
       const n = a._n;
       const off = n.x < x0 - m || n.x > x0 + vw + m || n.y < y0 - m || n.y > y0 + vh + m;
       if (a._off !== off) { a._off = off; a.classList.toggle('off', off); }
     }
+    if (force || view.k !== shown.k) { commit(); return; } // NaN (first call) commits too
+    // a pure pan: whole device pixels, as a layer shifted by a fraction of a pixel is resampled and goes soft
+    const dpr = devicePixelRatio || 1, px = v => Math.round(v * dpr) / dpr;
+    const t = `translate(${px((shown.x - view.x) * view.k)}px, ${px((shown.y - view.y) * view.k)}px) translateZ(0)`;
+    for (const l of LAYERS) l.style.transform = t;
+  }
+  // render the layers for the current view: new viewBox, no transform
+  function commit() {
+    shown.x = view.x; shown.y = view.y; shown.k = view.k;
+    const vw = rect.width / view.k, vh = rect.height / view.k;
+    const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
+    for (const l of LAYERS) { l.setAttribute('viewBox', vb); l.style.transform = ''; } // back to translateZ(0)
     const k = view.k;
-    if (k === lastK) return; // pure pan: nothing zoom-dependent to update
+    if (k === lastK) return; // nothing zoom-dependent to update
     lastK = k;
     // each variable is set on the smallest layer that uses it: a change restyles that layer's subtree only
     const ls = clamp(0.5 + 0.42 * k, 0.78, 1.2);
@@ -511,10 +541,10 @@
       setVar(g, 'visibility', fo > 0 ? 'visible' : 'hidden');
     });
     const near = rel > 2.2;
-    if (svg.classList.contains('near') !== near) svg.classList.toggle('near', near); // close-up only details
+    if (view$.classList.contains('near') !== near) view$.classList.toggle('near', near); // close-up only details
     setVar(flagLayer, '--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(2));
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
-    if (detail !== lastDetail) { svg.dataset.detail = detail; lastDetail = detail; }
+    if (detail !== lastDetail) { view$.dataset.detail = detail; lastDetail = detail; }
   }
   // pointer and wheel events can arrive many times per frame (high polling-rate mice):
   // only remember the target view there and redraw once per frame
@@ -529,21 +559,44 @@
   function mapToScreen(x, y) {
     return { x: rect.left + rect.width / 2 + (x - view.x) * view.k, y: rect.top + rect.height / 2 + (y - view.y) * view.k };
   }
+  // zoom by `factor` about a screen point, which stays where it is. A wheel notch or a double click eases
+  // into its new zoom over a few frames instead of jumping; notches that come in meanwhile add to the target
+  let wz = null; // { k: target zoom, sx, sy: screen anchor, p: map point under it, t: last frame time }
   function zoomAt(sx, sy, factor) {
+    const k = clamp((wz ? wz.k : view.k) * factor, fitK * 0.8, 12);
     const p = screenToMap(sx, sy);
-    const nk = clamp(view.k * factor, fitK * 0.8, 12);
-    view.x = p.x - (sx - rect.left - rect.width / 2) / nk;
-    view.y = p.y - (sy - rect.top - rect.height / 2) / nk;
-    view.k = nk;
-    clampView();
-    scheduleApply();
+    if (!motion) {
+      view.k = k;
+      view.x = p.x - (sx - rect.left - rect.width / 2) / k;
+      view.y = p.y - (sy - rect.top - rect.height / 2) / k;
+      scheduleApply();
+      return;
+    }
+    if (!wz) { stopMotion(); wz = { t: performance.now() }; anim = requestAnimationFrame(zoomStep); }
+    Object.assign(wz, { k, sx, sy, p });
+  }
+  function zoomStep(now) {
+    // exponential approach: most of the way in ~100 ms, then a soft landing
+    const dt = Math.min(now - wz.t, 50);
+    wz.t = now;
+    const a = 1 - Math.exp(-dt / 50);
+    let k = Math.exp(Math.log(view.k) + (Math.log(wz.k) - Math.log(view.k)) * a);
+    const done = Math.abs(Math.log(wz.k / k)) < 0.002;
+    if (done) k = wz.k;
+    view.k = k;
+    view.x = wz.p.x - (wz.sx - rect.left - rect.width / 2) / k;
+    view.y = wz.p.y - (wz.sy - rect.top - rect.height / 2) / k;
+    apply();
+    if (done) wz = null; else anim = requestAnimationFrame(zoomStep);
   }
 
   let anim = null;
+  // stop any running fly-to or eased zoom, e.g. when the map is grabbed
+  function stopMotion() { cancelAnimationFrame(anim); wz = null; }
   function flyTo(x, y, k, ms = 750, done) {
-    cancelAnimationFrame(anim);
+    stopMotion();
     const s = { x: view.x, y: view.y, k: view.k };
-    if (!motion) { Object.assign(view, { x, y, k }); apply(); done && done(); return; }
+    if (!motion) { Object.assign(view, { x, y, k }); apply(true); done && done(); return; }
     const t0 = performance.now();
     const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
     const step = now => {
@@ -561,7 +614,7 @@
   // wheel
   svg.addEventListener('wheel', e => {
     e.preventDefault();
-    cancelAnimationFrame(anim);
+    if (!wz) stopMotion(); // a fly-to gives way; an eased zoom in progress takes the new notch on board
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     zoomAt(e.clientX, e.clientY, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0016)));
   }, { passive: false });
@@ -571,7 +624,7 @@
   let drag = null, moved = false, pinch = null;
   svg.addEventListener('pointerdown', e => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    cancelAnimationFrame(anim);
+    stopMotion();
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (ptrs.size === 1) {
       drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, id: e.pointerId };
@@ -910,13 +963,13 @@
     const chip = h('span', 'chip', null, b);
     chip.style.color = f.color;
     b.append(f.name);
-    b.onclick = () => setFocus(svg.dataset.focus === f.id ? null : f.id);
+    b.onclick = () => setFocus(view$.dataset.focus === f.id ? null : f.id);
     b._fid = f.id;
   });
   function setFocus(fid) {
-    [svg, bg].forEach(s => { if (fid) s.dataset.focus = fid; else delete s.dataset.focus; });
-    terrEls.forEach(t => { const on = t.dataset.f === fid; t.classList.toggle('focus', on); t._fill.classList.toggle('focus', on); });
-    bg.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
+    if (fid) view$.dataset.focus = fid; else delete view$.dataset.focus;
+    terrEls.forEach(t => { const on = t.dataset.f === fid; t._line.classList.toggle('focus', on); t._fill.classList.toggle('focus', on); });
+    deco.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
     nodeEls.forEach(a => a.classList.toggle('focus', a.dataset.f === fid));
     lgF.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._fid === fid)));
   }
@@ -930,8 +983,10 @@
       li.append(text);
     });
   document.querySelectorAll('.toggles input').forEach(inp => {
-    // both SVGs get the class: the markup (grid, rings, background) lives in #map-bg, the rest in #map
-    inp.addEventListener('change', () => [svg, bg].forEach(s => s.classList.toggle('no-' + inp.dataset.layer, !inp.checked)));
+    inp.addEventListener('change', () => {
+      view$.classList.toggle('no-' + inp.dataset.layer, !inp.checked);
+      if (inp.dataset.layer === 'markup') requestStars(); // the plate, which hides the stars, comes and goes
+    });
   });
   const lgBtn = document.getElementById('legend-toggle');
   const lgBody = document.getElementById('legend-body');
@@ -1010,7 +1065,11 @@
   // ---------- starfield ----------
   const canvas = document.getElementById('stars');
   const ctx = canvas.getContext('2d');
-  const stars = { dirty: true, list: [] };
+  const stars = { list: [], raf: 0, timer: 0, hidden: false };
+  // drawn on demand (pan / zoom) plus a slow twinkle, instead of a loop that runs for as long as the tab is open
+  function requestStars() {
+    if (!stars.raf) stars.raf = requestAnimationFrame(drawStars);
+  }
   function seedStars() {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     canvas.width = Math.round(innerWidth * dpr);
@@ -1025,9 +1084,16 @@
       stars.list.push({ x: rnd() * 4096, y: rnd() * 4096, d: depth, r: 0.35 + rnd() * (depth * 3), a: 0.25 + rnd() * 0.6, p: rnd() * 6.28, s: 0.4 + rnd() * 1.6,
         c: rnd() < 0.12 ? '#ffd9a8' : rnd() < 0.2 ? '#a8c8ff' : '#ffffff' });
     }
-    stars.dirty = true;
   }
   function drawStars(t) {
+    stars.raf = 0;
+    clearTimeout(stars.timer);
+    // the opaque map plate covers the stars: once it fills the window there is nothing to draw or composite
+    const vw = rect.width / view.k, vh = rect.height / view.k;
+    const covered = !view$.classList.contains('no-markup') &&
+      view.x - vw / 2 >= 0 && view.y - vh / 2 >= 0 && view.x + vw / 2 <= W && view.y + vh / 2 <= H;
+    if (covered !== stars.hidden) { stars.hidden = covered; canvas.style.visibility = covered ? 'hidden' : ''; }
+    if (covered) return;
     const w = innerWidth, hgt = innerHeight;
     ctx.clearRect(0, 0, w, hgt);
     for (const s of stars.list) {
@@ -1041,17 +1107,38 @@
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+    // the slow twinkle needs only ~10 frames a second, and none once the visitor has left the map alone
+    if (motion && !idle) stars.timer = setTimeout(requestStars, 100);
   }
-  let lastFrame = 0;
-  function loop(t) {
-    // pan/zoom redraws at once (parallax); the slow twinkle alone needs only ~10 frames a second
-    if (stars.dirty || (motion && t - lastFrame > 100)) {
-      drawStars(t);
-      stars.dirty = false;
-      lastFrame = t;
-    }
-    requestAnimationFrame(loop);
+
+  // ---------- idle ----------
+  // With nobody touching the map (or the window in the background) the decorative motion stops: the
+  // capitals' pulses, spinners, gateway flow, ring drift and star twinkle. A static page costs the GPU
+  // nothing; any mouse move, touch, wheel or key brings it all back at once.
+  const IDLE_MS = 30000;
+  let lastInput = performance.now(), idleTimer = 0;
+  function checkIdle() {
+    const left = IDLE_MS - (performance.now() - lastInput);
+    if (left > 0) idleTimer = setTimeout(checkIdle, left + 50); else goIdle();
   }
+  function goIdle() {
+    if (idle) return;
+    idle = true;
+    clearTimeout(idleTimer);
+    app.classList.add('idle');
+  }
+  function wake() {
+    lastInput = performance.now();
+    if (!idle) return;
+    idle = false;
+    app.classList.remove('idle');
+    idleTimer = setTimeout(checkIdle, IDLE_MS);
+    requestStars();
+  }
+  ['pointermove', 'pointerdown', 'wheel', 'keydown', 'focus'].forEach(type =>
+    addEventListener(type, wake, { passive: true, capture: true }));
+  addEventListener('blur', goIdle);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) goIdle(); });
 
   // ---------- boot ----------
   function onResize() {
@@ -1060,21 +1147,20 @@
     if (wasFit) view.k = fitK;
     lastK = null; // fitK changed: zoom-relative styles must be recomputed
     seedStars();
-    apply();
+    apply(true);
   }
   addEventListener('resize', onResize);
   computeFit();
   view.k = fitK;
   seedStars();
-  apply();
+  apply(true);
+  idleTimer = setTimeout(checkIdle, IDLE_MS);
   measureLabels();
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureLabels);
   if (motion) {
-    svg.classList.add('anim', 'intro');
-    bg.classList.add('intro');
-    setTimeout(() => { svg.classList.remove('intro'); bg.classList.remove('intro'); }, 2600);
+    view$.classList.add('anim', 'intro');
+    setTimeout(() => view$.classList.remove('intro'), 2600);
   }
-  requestAnimationFrame(loop);
 
   // a territory link shows the whole territory and pins its card at a point inside it
   const TERR = new Map(terrEls.map(g => [g._t.id, g]));

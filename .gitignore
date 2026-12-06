@@ -3,3 +3,7 @@ PLAN.md
 __pycache__/
 *.raw
 *.pyc
+
+# local maintenance only (not needed by the site)
+reference/
+tools/

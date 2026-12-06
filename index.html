@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Галактическая карта Sierra</title>
+  <meta name="description" content="Интерактивная карта известного космоса вселенной SierraBay12: фракции, звёздные системы и гейтвеи со ссылками на вики.">
+  <meta property="og:title" content="Галактическая карта Sierra">
+  <meta property="og:description" content="Интерактивная карта известного космоса SierraBay12 со ссылками на вики.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#05060a">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/map.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="stars" aria-hidden="true"></canvas>
+    <svg id="map" role="application" aria-label="Галактическая карта" xmlns="http://www.w3.org/2000/svg"></svg>
+
+    <header class="panel top">
+      <div class="title">
+        <h1>Галактическая карта <span>Sierra</span></h1>
+        <p class="sub">Известный космос · 2310-е</p>
+      </div>
+      <form class="search" id="search" autocomplete="off" role="search">
+        <input id="q" type="search" list="sys-list" placeholder="Найти систему…" aria-label="Найти систему" spellcheck="false">
+        <datalist id="sys-list"></datalist>
+      </form>
+    </header>
+
+    <aside class="panel legend" id="legend" aria-label="Легенда">
+      <button class="legend-toggle" id="legend-toggle" aria-expanded="true" aria-controls="legend-body">Легенда</button>
+      <div id="legend-body">
+        <h2>Территории</h2>
+        <ul id="lg-factions" class="lg-factions"></ul>
+        <h2>Системы</h2>
+        <ul class="lg-types" id="lg-types"></ul>
+        <h2>Гейтвеи</h2>
+        <ul class="lg-gw">
+          <li><svg viewBox="0 0 34 8"><line class="gw gw-working" x1="1" y1="4" x2="33" y2="4"/></svg>рабочий</li>
+          <li><svg viewBox="0 0 34 8"><line class="gw gw-closed" x1="1" y1="4" x2="33" y2="4"/></svg>закрытый</li>
+          <li><svg viewBox="0 0 34 8"><line class="gw gw-unstable" x1="1" y1="4" x2="33" y2="4"/></svg>нестабильный</li>
+        </ul>
+        <h2>Слои</h2>
+        <div class="toggles">
+          <label><input type="checkbox" data-layer="labels" checked> подписи</label>
+          <label><input type="checkbox" data-layer="gateways" checked> гейтвеи</label>
+          <label><input type="checkbox" data-layer="territories" checked> границы</label>
+        </div>
+      </div>
+    </aside>
+
+    <div class="panel zoom" role="group" aria-label="Масштаб">
+      <button id="zoom-in" title="Приблизить" aria-label="Приблизить">+</button>
+      <button id="zoom-out" title="Отдалить" aria-label="Отдалить">−</button>
+      <button id="zoom-reset" title="Показать всю карту" aria-label="Показать всю карту">⌂</button>
+      <button id="about-btn" title="О карте" aria-label="О карте">i</button>
+    </div>
+
+    <div id="tip" class="tip" role="tooltip" hidden></div>
+
+    <dialog id="about">
+      <h2>О карте</h2>
+      <p>Интерактивная версия галактической карты из лора <b>SierraBay12</b>. Наведите курсор на систему или территорию, чтобы увидеть краткую справку. Клик откроет статью в <a href="https://sierra.celadon.pro/" target="_blank" rel="noopener">вики Sierra</a> в новой вкладке.</p>
+      <p>Управление: колесо мыши или щипок — масштаб, перетаскивание — перемещение. Чтобы поделиться системой, скопируйте адрес после выбора: в нём будет её якорь, например <code>#sirius</code>.</p>
+      <p>Карта перерисована в векторе по изображению <i>Baymap.png</i> со страницы «Галактическая карта» вики Celadon. Описания основаны на статьях этой вики. Лор принадлежит авторам Baystation12 и SierraBay12.</p>
+      <form method="dialog"><button>Закрыть</button></form>
+    </dialog>
+  </div>
+
+  <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
+  <script src="data/map-data.js"></script>
+  <script src="js/map.js"></script>
+</body>
+</html>

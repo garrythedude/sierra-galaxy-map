@@ -1,0 +1,5 @@
+.claude/
+PLAN.md
+__pycache__/
+*.raw
+*.pyc

@@ -1,0 +1,345 @@
+[
+ {
+  "a": "d-pavonis",
+  "b": "phiros",
+  "kind": "closed",
+  "cov": 0.83,
+  "len": 25
+ },
+ {
+  "a": "d-pavonis",
+  "b": "moghes",
+  "kind": "closed",
+  "cov": 0.88,
+  "len": 118
+ },
+ {
+  "a": "d-pavonis",
+  "b": "copernicus",
+  "kind": "closed",
+  "cov": 0.88,
+  "len": 175
+ },
+ {
+  "a": "denebola",
+  "b": "d-pavonis",
+  "kind": "closed",
+  "cov": 0.95,
+  "len": 144
+ },
+ {
+  "a": "denebola",
+  "b": "kestalia",
+  "kind": "closed",
+  "cov": 0.51,
+  "len": 161
+ },
+ {
+  "a": "lordania",
+  "b": "d-pavonis",
+  "kind": "closed",
+  "cov": 0.97,
+  "len": 166
+ },
+ {
+  "a": "phiros",
+  "b": "sirius",
+  "kind": "closed",
+  "cov": 0.79,
+  "len": 125
+ },
+ {
+  "a": "quanrian",
+  "b": "d-pavonis",
+  "kind": "closed",
+  "cov": 0.68,
+  "len": 161
+ },
+ {
+  "a": "a-centauri",
+  "b": "t-ceti",
+  "kind": "working",
+  "cov": 0.52,
+  "len": 149
+ },
+ {
+  "a": "altair",
+  "b": "vega",
+  "kind": "working",
+  "cov": 0.98,
+  "len": 137
+ },
+ {
+  "a": "altair",
+  "b": "gilgamesh",
+  "kind": "working",
+  "cov": 0.9,
+  "len": 121
+ },
+ {
+  "a": "bedran",
+  "b": "kruger",
+  "kind": "working",
+  "cov": 0.68,
+  "len": 382
+ },
+ {
+  "a": "chardaan",
+  "b": "helios",
+  "kind": "working",
+  "cov": 0.5,
+  "len": 361
+ },
+ {
+  "a": "denebola",
+  "b": "lordania",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 89
+ },
+ {
+  "a": "galilei",
+  "b": "kruger",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 175
+ },
+ {
+  "a": "galilei",
+  "b": "altair",
+  "kind": "working",
+  "cov": 0.97,
+  "len": 48
+ },
+ {
+  "a": "galilei",
+  "b": "gilgamesh",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 90
+ },
+ {
+  "a": "helios",
+  "b": "sirius",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 121
+ },
+ {
+  "a": "helios",
+  "b": "partheno",
+  "kind": "working",
+  "cov": 0.94,
+  "len": 115
+ },
+ {
+  "a": "helios",
+  "b": "galilei",
+  "kind": "working",
+  "cov": 0.97,
+  "len": 214
+ },
+ {
+  "a": "helios",
+  "b": "sol",
+  "kind": "working",
+  "cov": 0.94,
+  "len": 115
+ },
+ {
+  "a": "helios",
+  "b": "kernel",
+  "kind": "working",
+  "cov": 0.91,
+  "len": 239
+ },
+ {
+  "a": "helios",
+  "b": "moghes",
+  "kind": "working",
+  "cov": 0.87,
+  "len": 196
+ },
+ {
+  "a": "klaudof",
+  "b": "sirius",
+  "kind": "working",
+  "cov": 0.53,
+  "len": 270
+ },
+ {
+  "a": "klaudof",
+  "b": "zamsiin-ir",
+  "kind": "working",
+  "cov": 0.55,
+  "len": 124
+ },
+ {
+  "a": "kruger",
+  "b": "altair",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 157
+ },
+ {
+  "a": "luytens-star",
+  "b": "sirius",
+  "kind": "working",
+  "cov": 0.76,
+  "len": 50
+ },
+ {
+  "a": "novoslavia",
+  "b": "helios",
+  "kind": "working",
+  "cov": 0.55,
+  "len": 196
+ },
+ {
+  "a": "nyx",
+  "b": "van-maanens-star",
+  "kind": "working",
+  "cov": 0.92,
+  "len": 144
+ },
+ {
+  "a": "procyon",
+  "b": "sirius",
+  "kind": "working",
+  "cov": 0.97,
+  "len": 44
+ },
+ {
+  "a": "providence",
+  "b": "gagarin",
+  "kind": "working",
+  "cov": 0.53,
+  "len": 83
+ },
+ {
+  "a": "ran",
+  "b": "gilgamesh",
+  "kind": "working",
+  "cov": 0.56,
+  "len": 320
+ },
+ {
+  "a": "siirahn-ir",
+  "b": "zamsiin-ir",
+  "kind": "working",
+  "cov": 0.91,
+  "len": 36
+ },
+ {
+  "a": "sirius",
+  "b": "sol",
+  "kind": "working",
+  "cov": 0.84,
+  "len": 95
+ },
+ {
+  "a": "sirius",
+  "b": "moghes",
+  "kind": "working",
+  "cov": 0.71,
+  "len": 155
+ },
+ {
+  "a": "t-ceti",
+  "b": "galilei",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 227
+ },
+ {
+  "a": "t-ceti",
+  "b": "kruger",
+  "kind": "working",
+  "cov": 0.82,
+  "len": 85
+ },
+ {
+  "a": "t-ceti",
+  "b": "van-maanens-star",
+  "kind": "working",
+  "cov": 0.98,
+  "len": 151
+ },
+ {
+  "a": "t-ceti",
+  "b": "sol",
+  "kind": "working",
+  "cov": 0.99,
+  "len": 108
+ },
+ {
+  "a": "theia",
+  "b": "t-ceti",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 112
+ },
+ {
+  "a": "theia",
+  "b": "nyx",
+  "kind": "working",
+  "cov": 1.0,
+  "len": 127
+ },
+ {
+  "a": "theia",
+  "b": "van-maanens-star",
+  "kind": "working",
+  "cov": 0.99,
+  "len": 149
+ },
+ {
+  "a": "valy",
+  "b": "providence",
+  "kind": "working",
+  "cov": 0.73,
+  "len": 63
+ },
+ {
+  "a": "valy",
+  "b": "galilei",
+  "kind": "working",
+  "cov": 0.92,
+  "len": 206
+ },
+ {
+  "a": "valy",
+  "b": "gilgamesh",
+  "kind": "working",
+  "cov": 0.96,
+  "len": 185
+ },
+ {
+  "a": "victors-star",
+  "b": "helios",
+  "kind": "working",
+  "cov": 0.94,
+  "len": 133
+ },
+ {
+  "a": "victors-star",
+  "b": "partheno",
+  "kind": "working",
+  "cov": 0.94,
+  "len": 107
+ },
+ {
+  "a": "victors-star",
+  "b": "kernel",
+  "kind": "working",
+  "cov": 0.93,
+  "len": 271
+ },
+ {
+  "a": "victors-star",
+  "b": "zamsiin-ir",
+  "kind": "working",
+  "cov": 0.97,
+  "len": 140
+ }
+]

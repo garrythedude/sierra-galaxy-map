@@ -9,7 +9,7 @@
   // The map is a stack of SVG layers, each its own GPU layer (see index.html). Whatever moves is kept apart
   // from the heavy static art, so a frame of animation redraws only the few shapes that actually move:
   //   #map-bg    plate, glows, grid, axes                      (static)
-  //   #map-rings distance rings                                (turn slowly)
+  //   #map-rings distance rings: separate pictures the GPU turns (see placeRings())
   //   #map-deco  corner letters, emblems, flags, territory tints and borders
   //   #map-gw    gateways                                      (dashes flow up close)
   //   #map       systems, scale labels and the invisible territory shapes for the pointer (interactive)
@@ -17,10 +17,11 @@
   const view$ = document.getElementById('view');
   const svg = document.getElementById('map');
   const bg = document.getElementById('map-bg');
-  const ringSvg = document.getElementById('map-rings');
+  const ringBox = document.getElementById('map-rings');
   const deco = document.getElementById('map-deco');
   const gwSvg = document.getElementById('map-gw');
-  const LAYERS = [bg, ringSvg, deco, gwSvg, svg];
+  const SVG_LAYERS = [bg, deco, gwSvg, svg]; // drawn for the current view through their viewBox
+  const LAYERS = [bg, ringBox, deco, gwSvg, svg]; // moved together while panning
   const tip = document.getElementById('tip');
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
@@ -102,10 +103,16 @@
   el('path', { class: 'axis', d: `M600 0V${H}M0 600H${W}` }, base);
 
   // distance rings + scale
-  const rings = el('g', { class: 'rings' }, ringSvg);
-  // the rings turn very slowly about Sol, neighbours in opposite directions (see .ring-orbit). They are
-  // alone in their layer, so each frame of the turn redraws three dashed circles and nothing else
-  [100, 300, 500].forEach((r, i) => el('circle', { class: 'ring ring-orbit', cx: 600, cy: 600, r, style: `animation-duration:${420 + i * 190}s;animation-direction:${i % 2 ? 'reverse' : 'normal'}` }, rings));
+  // The rings turn very slowly about Sol, neighbours in opposite directions. Each one is a picture of its
+  // own (a small separate <svg> in #map-rings) turned by a CSS animation: the GPU draws it once and then only
+  // rotates the finished image, without redrawing anything, on the compositor thread. A circle turning
+  // inside the map's SVG had to be drawn anew on every frame. They are sized and placed in placeRings()
+  const ringEls = [100, 300, 500].map((r, i) => {
+    const s = el('svg', { class: 'ring-rot', style: `animation-duration:${420 + i * 190}s;animation-direction:${i % 2 ? 'reverse' : 'normal'}` }, ringBox);
+    return { r, s, c: el('circle', { class: 'ring' }, s), D: 0 };
+  });
+  // the scale line along the radius stays put, in the background
+  const rings = el('g', { class: 'rings' }, base);
   el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.75' }, rings);
   const ringLabels = []; // drawn later, above borders
   [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']].forEach(([x, a, t]) => ringLabels.push([x, a, t]));
@@ -521,7 +528,9 @@
     shown.x = view.x; shown.y = view.y; shown.k = view.k;
     const vw = rect.width / view.k, vh = rect.height / view.k;
     const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
-    for (const l of LAYERS) { l.setAttribute('viewBox', vb); l.style.transform = ''; } // back to translateZ(0)
+    for (const l of LAYERS) l.style.transform = ''; // back to translateZ(0)
+    for (const l of SVG_LAYERS) l.setAttribute('viewBox', vb);
+    placeRings();
     const k = view.k;
     if (k === lastK) return; // nothing zoom-dependent to update
     lastK = k;
@@ -536,15 +545,37 @@
     const fo = clamp(1 - (rel - 1.4) / 2.2, 0, 1);
     // distance rings and their scale labels are overview furniture too: they dissolve on the same curve,
     // otherwise the 10 ly ring lingers around Sol like a leftover of the SCG flag
-    [flagLayer, rings, scaleLayer].forEach(g => {
+    [flagLayer, rings, scaleLayer, ringBox].forEach(g => {
       setVar(g, 'opacity', fo.toFixed(3));
       setVar(g, 'visibility', fo > 0 ? 'visible' : 'hidden');
     });
+    // gone rings are taken out altogether, so their rotation stops instead of turning unseen
+    setVar(ringBox, 'display', fo > 0 ? '' : 'none');
     const near = rel > 2.2;
     if (view$.classList.contains('near') !== near) view$.classList.toggle('near', near); // close-up only details
     setVar(flagLayer, '--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(2));
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
     if (detail !== lastDetail) { view$.dataset.detail = detail; lastDetail = detail; }
+  }
+  // Each ring picture is drawn in screen pixels at the current zoom, so it is as crisp as the rest of the
+  // map; it is redrawn only when the zoom changes. While panning it moves with its layer like everything else
+  function placeRings() {
+    const k = view.k;
+    const cx = rect.width / 2 + (600 - view.x) * k, cy = rect.height / 2 + (600 - view.y) * k;
+    for (const o of ringEls) {
+      const R = o.r * k, D = Math.ceil(R + 4) * 2; // a few pixels of room for the stroke
+      if (o.D !== D || o.R !== R) {
+        o.D = D; o.R = R;
+        o.s.setAttribute('width', D);
+        o.s.setAttribute('height', D);
+        o.s.setAttribute('viewBox', `0 0 ${D} ${D}`);
+        o.c.setAttribute('cx', D / 2);
+        o.c.setAttribute('cy', D / 2);
+        o.c.setAttribute('r', R.toFixed(2));
+      }
+      // turned about its own centre, which must sit exactly on Sol
+      o.s.style.translate = `${(cx - D / 2).toFixed(2)}px ${(cy - D / 2).toFixed(2)}px`;
+    }
   }
   // pointer and wheel events can arrive many times per frame (high polling-rate mice):
   // only remember the target view there and redraw once per frame

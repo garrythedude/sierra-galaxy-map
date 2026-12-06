@@ -107,7 +107,7 @@ html, body {
 #view.no-labels :is(.lbl, .uline, .aff) { display: none; }
 #view.no-gateways .gw-g { display: none; }
 /* «разметка»: grid, axes, distance rings with their scale labels, corner letters and the background plate with its glows */
-#view.no-markup :is(.plate, .nebulae, .grid-minor, .grid-major, .axis, .rings, .corners, .scale-labels) { display: none; }
+#view.no-markup :is(.plate, .nebulae, .grid-minor, .grid-major, .axis, .rings, .corners, .scale-labels) { display: none !important; }
 #view.no-territories :is(.terr-line, .terr-gap, .terr-fill) { display: none; }
 .rank-2 .lbl, .rank-2 .uline { transition: opacity .2s; }
 #view[data-detail="0"] :is(.rank-1, .rank-2) :is(.lbl, .uline) { opacity: 0; }
@@ -127,12 +127,13 @@ html, body {
 @keyframes spin { to { transform: rotate(360deg); } }
 .anim .throb { animation: throb 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes throb { 50% { transform: scale(1.25); opacity: .7; } }
-.ring-orbit { transform-box: fill-box; transform-origin: center; animation: spin 600s linear infinite; }
+/* a distance ring: its own little picture, turned by the GPU (see placeRings() in map.js) */
+.ring-rot { position: absolute; left: 0; top: 0; overflow: visible; transform-origin: 50% 50%; animation: spin 600s linear infinite; }
 /* animated markers out of view are paused (see apply() in map.js) */
 .node.off * { animation-play-state: paused !important; }
 /* idle (no input for a while, or the window in the background, see map.js): all decorative motion stops,
    so a page left open costs the GPU nothing. Pulses and throbs go back to rest instead of freezing midway */
-#app.idle svg * { animation-play-state: paused !important; }
+#app.idle :is(svg *, .ring-rot) { animation-play-state: paused !important; }
 #app.idle .pulse, #app.idle .throb { animation: none !important; }
 
 .emblem { pointer-events: none; }

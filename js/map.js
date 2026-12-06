@@ -138,22 +138,49 @@
     el('rect', { x: 700, y: 530, width: 170, height: 180, fill: '#fff' }, m);
     el('path', { d: star(785, 620, 8, 30, 13, -90), fill: '#000', stroke: '#000', 'stroke-width': 5, 'stroke-linejoin': 'round' }, m);
     el('path', { d: gccDiamond(785, 620, 58, 3.5), fill: '#ff1040', mask: 'url(#m-gcc)' }, gcc);
-    // PU cube
-    const cube = el('g', { opacity: 0.6 }, flag('pu'));
-    el('path', { d: 'M566 236L596 250L566 264L536 250Z', fill: '#4f8794' }, cube);
-    el('path', { d: 'M536 250L566 264V296L536 282Z', fill: '#2c5560' }, cube);
-    el('path', { d: 'M596 250L566 264V296L596 282Z', fill: '#9a5a2a' }, cube);
+    // PU: isometric cube of three faces (teal top, blue left, rust right) with a pale hexagonal core
+    const cube = el('g', { opacity: 0.5, stroke: '#06070c', 'stroke-width': 2.5, 'stroke-linejoin': 'round' }, flag('pu'));
+    const hex = (cx, cy, r) => [0, 1, 2, 3, 4, 5].map(i => {
+      const a = (i * 60 - 90) * Math.PI / 180;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    });
+    const pd = pts => 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
+    const [cT, cUR, cLR, cB, cLL, cUL] = hex(568, 262, 38), cC = [568, 262];
+    el('path', { d: pd([cT, cUR, cC, cUL]), fill: '#2f8a8c' }, cube);
+    el('path', { d: pd([cUL, cC, cB, cLL]), fill: '#34509a' }, cube);
+    el('path', { d: pd([cUR, cLR, cB, cC]), fill: '#b4563a' }, cube);
+    el('path', { d: pd(hex(568, 262, 15)), fill: '#cfc8ec', 'stroke-width': 3.5 }, cube);
     // Frontier Alliance: blue sector + 8-point star
     const fa = flag('alliance');
     el('path', { d: arcSector(210, 524, 92, 200, 395), fill: '#56b6e6', opacity: 0.32 }, fa);
     el('path', { d: star8(210, 525, [138, 60], [0, 45]), fill: '#9b8b8b', opacity: 0.6 }, fa);
-    // Skrell glyph
-    el('path', { d: 'M965 160V250Q965 290 995 290Q1025 290 1025 250V160M995 290V320', fill: 'none', stroke: '#3a8f9e', 'stroke-width': 9, opacity: 0.22, 'stroke-linecap': 'round' }, flag('skrell'));
+    // Skrell: serif "U" (heavy left stroke, hairline right) wrapped by a tilted green orbit ring;
+    // the ring's far half is drawn behind the letter, its near half in front
+    const sk = flag('skrell');
+    const ring = { fill: 'none', stroke: '#6a9a2a', 'stroke-width': 4.5, opacity: 0.22 };
+    el('path', Object.assign({ d: 'M926.7 213.7A74 20 8 0 1 1073.3 234.3' }, ring), sk);
+    const letter = el('g', { fill: '#3fc2c8', opacity: 0.3 }, sk);
+    el('path', { d: 'M964 154V232C964 263 980 284 1000 284C1020 284 1035 264 1035 236V154H1030.5V236C1030.5 261 1016 276.5 1000 276.5C984 276.5 972 260 972 232V154Z' }, letter);
+    el('path', { d: 'M958 152H978L975 157H961Z' }, letter);
+    el('path', { d: 'M1022.5 152H1041.5L1038.5 157H1025.5Z' }, letter);
+    el('path', Object.assign({ d: 'M926.7 213.7A74 20 8 0 0 1073.3 234.3' }, ring), sk);
     // Dionaea glow
     el('circle', { cx: 941, cy: 84, r: 34, fill: 'url(#g-dion)' }, flag('dionaea'));
-    // Rezomi emblem
-    const rz = el('g', { opacity: 0.55, fill: 'none', stroke: '#8f6a8f', 'stroke-width': 3 }, flag('rezomi'));
-    el('path', { d: 'M1147 352V412M1127 372L1147 392L1167 372M1132 404H1162' }, rz);
+    // Rezomi (Holy Sirisaian Empire): violet diamond crossed by a diagonal X, a golden crosshair
+    // and a pale avian head in profile, beak to the right. Drawn as on Baymap.png, then moved down
+    // below the A'NEECH / Holy Sirisaian Empire labels, which sit higher on this map than on the original
+    const rz = el('g', { opacity: 0.6, transform: 'translate(0 38)' }, flag('rezomi'));
+    el('path', { d: 'M1160 373L1190 403L1160 433L1130 403Z', fill: '#8a3c90', opacity: 0.55 }, rz);
+    el('path', { d: 'M1133 376L1187 430M1187 376L1133 430', stroke: '#d040d8', 'stroke-width': 1, fill: 'none', opacity: 0.7 }, rz);
+    el('path', { d: 'M1146 389L1174 417M1174 389L1146 417', stroke: '#ff3040', 'stroke-width': 1.3, 'stroke-dasharray': '2 1.5', fill: 'none' }, rz);
+    el('path', {
+      d: 'M1160 356V386M1160 420V450M1112 403H1144M1176 403H1208' +
+         'M1156.5 386H1163.5M1156.5 420H1163.5M1144 399.5V406.5M1176 399.5V406.5' +
+         'M1156 370H1164M1156 373.5H1164M1156 432.5H1164M1156 436H1164M1126 399V407M1129.5 399V407M1190.5 399V407M1194 399V407',
+      stroke: '#d8bf3a', 'stroke-width': 1.6, fill: 'none',
+    }, rz);
+    el('path', { d: 'M1151 397.5Q1151 391 1158 391H1189L1179 396.5L1171 404L1166.5 410.5L1163 415L1160.5 409Q1152 406 1151 397.5Z', fill: '#e8e6ee', opacity: 0.85 }, rz);
+    el('circle', { cx: 1156.5, cy: 397.5, r: 2.2, fill: '#06070c' }, rz);
     // Vox
     el('path', { d: 'M412 810H448L414 844H450', fill: 'none', stroke: '#ff7a1a', 'stroke-width': 6, opacity: 0.25 }, flag('vox'));
 

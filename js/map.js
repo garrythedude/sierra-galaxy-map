@@ -101,6 +101,10 @@
 
   // territories
   const terrLayer = el('g', { id: 'territories' }, world);
+  // The tinted fills live in #map-bg (moved above the flags once those are drawn): their highlight fades
+  // then repaint only that layer, and the system labels in #map are not re-rasterized on every hover.
+  // #map keeps an invisible copy of each shape for the pointer.
+  const terrFillLayer = el('g', { id: 'terr-fills' }, base);
   const terrEls = [];
   D.territories.forEach(t => {
     const color = facColor(t.faction);
@@ -111,10 +115,12 @@
     const url = wikiUrl(t.wiki);
     const holder = url ? el('a', { href: url, target: '_blank', rel: 'noopener', class: 'terr-link', 'aria-label': t.name }, g) : g;
     const d = polyD(t.points);
-    el('path', { class: 'terr-fill', d, fill: color }, holder);
+    const fg = el('g', { class: 'terr-f' + (t.zone ? ' zone' : ''), 'data-f': t.faction }, terrFillLayer);
+    el('path', { class: 'terr-fill', d, fill: color }, fg);
+    el('path', { class: 'terr-hit', d }, holder);
     el('path', { class: 'terr-line', d, stroke: color }, holder);
     el('path', { class: 'terr-gap', d }, holder);
-    g._t = t; g._url = url;
+    g._t = t; g._url = url; g._fill = fg;
     terrEls.push(g);
   });
   // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards the map edge,
@@ -142,7 +148,10 @@
     el('rect', { x: W - FR, y: -20, width: FR + 20, height: H + 40, fill: 'url(#fade-r)' }, m);
     terrEls.forEach(g => {
       const p = g._t.points;
-      if (p.some(([x, y]) => x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2)) g.setAttribute('mask', 'url(#edge-fade)');
+      if (p.some(([x, y]) => x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2)) {
+        g.setAttribute('mask', 'url(#edge-fade)');
+        g._fill.setAttribute('mask', 'url(#edge-fade)');
+      }
     });
   })();
 
@@ -304,6 +313,8 @@
     }
     return d;
   }
+
+  base.appendChild(terrFillLayer); // territory tints over the flags and emblems, as when they were in #map
 
   // gateways
   const gwLayer = el('g', { class: 'gw-g' }, world);
@@ -776,10 +787,22 @@
     tip.classList.remove('pinned');
     closeTip();
   }
+  let hlTimer = 0;
   function highlight(fid) {
-    terrEls.forEach(t => t.classList.toggle('hl', t.dataset.f === fid));
+    clearTimeout(hlTimer); hlTimer = 0;
+    terrEls.forEach(t => t._fill.classList.toggle('hl', t.dataset.f === fid));
   }
-  function clearHighlight() { terrEls.forEach(t => t.classList.remove('hl')); }
+  // hover intent: a pointer only passing over a system or territory (e.g. GCC's Mirania on the way from SCG
+  // to the Alliance) must not flash its whole faction, so the highlight waits for the pointer to settle
+  const HL_DELAY = 120;
+  function hoverHighlight(fid) {
+    clearTimeout(hlTimer);
+    hlTimer = setTimeout(() => highlight(fid), HL_DELAY);
+  }
+  function clearHighlight() {
+    clearTimeout(hlTimer); hlTimer = 0;
+    terrEls.forEach(t => t._fill.classList.remove('hl'));
+  }
 
   // a pinned card hangs on a map point: the system itself, or where its territory was clicked
   function positionTipAtNode(a) {
@@ -826,7 +849,7 @@
     hovered = a;
     if (pinned) return; // a pinned card stays until empty space is clicked
     fillTip('node', a._n, a._url);
-    highlight(a._n.faction);
+    hoverHighlight(a._n.faction);
     showTipAtNode(a); // anchored to the system, not to the cursor: it stays put while reading
   });
   nodeLayer.addEventListener('pointerout', e => {
@@ -852,7 +875,7 @@
     if (!g || moved || isTouch(e)) return;
     if (pinned) return;
     fillTip('terr', g._t, g._url);
-    highlight(g._t.faction);
+    hoverHighlight(g._t.faction);
     showTip(e.clientX, e.clientY);
   });
   terrLayer.addEventListener('pointermove', e => {
@@ -892,7 +915,7 @@
   });
   function setFocus(fid) {
     [svg, bg].forEach(s => { if (fid) s.dataset.focus = fid; else delete s.dataset.focus; });
-    terrEls.forEach(t => t.classList.toggle('focus', t.dataset.f === fid));
+    terrEls.forEach(t => { const on = t.dataset.f === fid; t.classList.toggle('focus', on); t._fill.classList.toggle('focus', on); });
     bg.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
     nodeEls.forEach(a => a.classList.toggle('focus', a.dataset.f === fid));
     lgF.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._fid === fid)));
@@ -1048,7 +1071,8 @@
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureLabels);
   if (motion) {
     svg.classList.add('anim', 'intro');
-    setTimeout(() => svg.classList.remove('intro'), 2600);
+    bg.classList.add('intro');
+    setTimeout(() => { svg.classList.remove('intro'); bg.classList.remove('intro'); }, 2600);
   }
   requestAnimationFrame(loop);
 
@@ -1059,7 +1083,7 @@
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     // the middle of the bounding box can fall outside a concave territory: take the nearest point inside
-    const fill = g.querySelector('.terr-fill');
+    const fill = g.querySelector('.terr-hit');
     const inside = (x, y) => { try { return fill.isPointInFill(new DOMPoint(x, y)); } catch (e) { return true; } };
     let at = { x: cx, y: cy };
     if (!inside(cx, cy)) {

@@ -53,8 +53,8 @@
 
   // ---------- static layers ----------
   const defs = el('defs', null, bg);
-  function radial(id, stops) {
-    const g = el('radialGradient', { id }, defs);
+  function radial(id, stops, attrs) {
+    const g = el('radialGradient', Object.assign({ id }, attrs || {}), defs);
     stops.forEach(([o, c, a]) => el('stop', { offset: o, 'stop-color': c, 'stop-opacity': a }, g));
   }
   radial('g-sun', [[0, '#ffb020', 0.55], [0.7, '#ff8a00', 0.35], [1, '#ff6a00', 0]]);
@@ -63,6 +63,8 @@
   radial('g-neb-teal', [[0, '#2aa3c9', 0.10], [1, '#2aa3c9', 0]]);
   radial('g-neb-yel', [[0, '#d4d000', 0.07], [1, '#d4d000', 0]]);
   radial('g-neb-pur', [[0, '#7a3cff', 0.10], [1, '#7a3cff', 0]]);
+  radial('g-fa-blue', [[0, '#4aa8d0', 0.42], [0.3, '#3c8bac', 0.3], [0.55, '#3c8bac', 0.16], [0.8, '#3c8bac', 0.05], [1, '#3c8bac', 0]], { gradientUnits: 'userSpaceOnUse', cx: 232, cy: 545, r: 100 });
+  radial('g-fa-dark', [[0, '#05070a', 0.45], [0.3, '#05070a', 0.32], [0.55, '#05070a', 0.16], [0.8, '#05070a', 0.05], [1, '#05070a', 0]], { gradientUnits: 'userSpaceOnUse', cx: 232, cy: 545, r: 100 });
   radial('g-dion', [[0, '#6fbf5a', 0.45], [1, '#6fbf5a', 0]]);
 
   const base = el('g', { id: 'base' }, bg);
@@ -187,26 +189,35 @@
     el('path', { d: pd([cUL, cC, cB, cLL]), fill: '#34509a' }, cube);
     el('path', { d: pd([cUR, cLR, cB, cC]), fill: '#b4563a' }, cube);
     el('path', { d: pd(hex(567, 272, 15)), fill: '#cfc8ec', 'stroke-width': 3.5 }, cube);
-    // Frontier Alliance, after its flag: a disc in a dark rim, cut through the centre by a line rising 29 degrees
+    // Frontier Alliance, after its flag: a disc, cut through the centre by a line rising 29 degrees
     // from right to left, blue above it and black below, with a thin white eight-pointed star in the middle
     // (long points on the axes, short ones on the diagonals, a small round core). The flag's 66 px radius is
     // drawn at 92 map units
     const fa = flag('alliance');
-    const fk = 92 / 66;
-    el('circle', { cx: 210, cy: 524, r: 64 * fk, fill: '#232323', stroke: '#2d2d2d', 'stroke-width': 4 * fk, opacity: 0.6 }, fa);
-    el('path', { d: arcSector(210, 524, 62 * fk, 209.3, 389.3), fill: '#3c8bac', opacity: 0.4 }, fa);
-    const fs = el('g', { fill: '#fff', opacity: 0.7 }, fa);
-    el('path', { d: star8(210, 524, [40 * fk, 25 * fk], 6 * fk), fill: '#fff' }, fs);
-    el('circle', { cx: 210, cy: 524, r: 6.5 * fk }, fs);
-    // Skrell: serif "U" (heavy left stroke, hairline right) wrapped by a tilted green orbit ring;
+    const fk = 92 / 66, fx = 232, fy = 545;
+    // styled like the SCG sun: halves are soft radial glows that fade out at the rim, the star is a pale
+    // translucent mark like the SCG wreath. The star's silhouette is cut out of the halves with a mask, so
+    // the blue/black dividing line does not show through the translucent star
+    const faStar = star8(fx, fy, [52 * fk, 32 * fk], 7.5 * fk);
+    const faMask = el('mask', { id: 'mask-fa-star', maskUnits: 'userSpaceOnUse', x: fx - 110, y: fy - 110, width: 220, height: 220 }, defs);
+    el('rect', { x: fx - 110, y: fy - 110, width: 220, height: 220, fill: '#fff' }, faMask);
+    el('path', { d: faStar, fill: '#000' }, faMask);
+    el('circle', { cx: fx, cy: fy, r: 8 * fk, fill: '#000' }, faMask);
+    const halves = el('g', { mask: 'url(#mask-fa-star)' }, fa);
+    el('path', { d: arcSector(fx, fy, 100, 29.3, 209.3), fill: 'url(#g-fa-dark)' }, halves);
+    el('path', { d: arcSector(fx, fy, 100, 209.3, 389.3), fill: 'url(#g-fa-blue)' }, halves);
+    const fs = el('g', { fill: '#e8eef8', opacity: 0.35 }, fa);
+    el('path', { d: faStar }, fs);
+    el('circle', { cx: fx, cy: fy, r: 8 * fk }, fs);
+    // Skrell: symmetric serif "U" (equal stems, round bottom centred on x 1000) wrapped by a tilted green orbit ring;
     // the ring's far half is drawn behind the letter, its near half in front
     const sk = flag('skrell');
     const ring = { fill: 'none', stroke: '#6a9a2a', 'stroke-width': 4.5, opacity: 0.22 };
     el('path', Object.assign({ d: 'M926.7 213.7A74 20 8 0 1 1073.3 234.3' }, ring), sk);
     const letter = el('g', { fill: '#3fc2c8', opacity: 0.3 }, sk);
-    el('path', { d: 'M964 154V232C964 263 980 284 1000 284C1020 284 1035 264 1035 236V154H1030.5V236C1030.5 261 1016 276.5 1000 276.5C984 276.5 972 260 972 232V154Z' }, letter);
-    el('path', { d: 'M958 152H978L975 157H961Z' }, letter);
-    el('path', { d: 'M1022.5 152H1041.5L1038.5 157H1025.5Z' }, letter);
+    el('path', { d: 'M964 154V240A36 36 0 0 0 1036 240V154H1029V240A29 29 0 0 1 971 240V154Z' }, letter);
+    el('path', { d: 'M957.5 152H977.5L974.5 157H960.5Z' }, letter);
+    el('path', { d: 'M1022.5 152H1042.5L1039.5 157H1025.5Z' }, letter);
     el('path', Object.assign({ d: 'M926.7 213.7A74 20 8 0 0 1073.3 234.3' }, ring), sk);
     // Dionaea, after Baymap.png and kept as faint as there: a walking-plant figure. Two thin tendrils rise
     // from a head folded from two leaves, with a bright slit between them; the body flares out to the right

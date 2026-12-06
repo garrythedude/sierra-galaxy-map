@@ -41,9 +41,8 @@ for f in FACTIONS:
 # gateway list = detection (coverage >= 0.72) with manual review applied
 DROP_GW = {('luytens-star', 'sirius'), ('valy', 'providence'), ('d-pavonis', 'phiros'), ('phiros', 'sirius')}
 ADD_GW = [dict(a='moghes', b='sirius', kind='working'), dict(a='d-pavonis', b='sirius', kind='closed')]
-STUBS = [  # lanes that end in open space on the original map
-    dict(a='alkidr', to=[0, 523], kind='unstable', note='?'),
-    dict(a='alkidr', to=[10, 503], kind='unstable', note='?'),
+STUBS = [  # lanes that end in open space; the original map has two from Alkidr, drawn here as one
+    dict(a='alkidr', to=[2, 512], kind='unstable', note='?'),
 ]
 
 
@@ -63,7 +62,9 @@ def main():
     # the wiki's own imagemap (page «Галактическая карта») has exact polygons for them.
     imagemap = {
         'scg-lordania': [248, 317, 299, 370, 331, 371, 331, 326, 292, 288, 292, 266, 265, 265, 247, 282],
-        'gcc-lordania': [403, 322, 402, 300, 370, 267, 291, 266, 292, 289, 334, 326, 334, 371, 354, 373],
+        # the imagemap's west edge (x 291-292) runs on top of the SCG enclave; Baymap.png draws it ~4 px
+        # further east, parallel to the SCG border, so the two double lines sit side by side
+        'gcc-lordania': [403, 322, 402, 300, 370, 267, 297, 266, 297, 288, 334, 325, 334, 371, 354, 373],
     }
     for t in terr:
         if t['id'] in imagemap:
@@ -95,7 +96,7 @@ def main():
         version=1,
         size=[1200, 1200],
         wikiBase='https://sierra.celadon.pro/index.php/',
-        source='Baymap.png (Celadon Wiki Sierra, «Галактическая карта»)',
+        source='Baymap.png (Wiki Sierra, «Галактическая карта»)',
         factions=FACTIONS,
         territories=terr,
         nodes=out_nodes,

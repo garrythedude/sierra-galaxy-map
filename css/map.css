@@ -39,8 +39,9 @@ html, body {
 .grid-minor { stroke: #2a1a08; stroke-width: 1; opacity: .55; }
 .grid-major { stroke: #0f5a1a; stroke-width: 1; opacity: .7; }
 .axis { stroke: #1d8f2c; stroke-width: 1; opacity: .9; }
-.ring { fill: none; stroke: #ffd800; stroke-width: 1.2; opacity: .55; }
+.ring { fill: none; stroke: #ffd800; stroke-width: 1.1; opacity: .5; stroke-dasharray: 7 6; stroke-linecap: butt; } /* dashed: a nominal radius, not a border */
 .ring-label { fill: #ffd800; font-size: calc(var(--fs) * 1.05); paint-order: stroke; stroke: #05060a; stroke-width: calc(var(--fs) * .35); stroke-linejoin: round; pointer-events: none; }
+.ring-label.below { dominant-baseline: text-before-edge; }
 .corner { fill: #2bff4a; font-size: calc(var(--fs) * 2.2); opacity: .7; }
 .grid-minor, .grid-major, .axis, .ring, .gw, .terr-line, .terr-gap, .stub, .emb-line { vector-effect: non-scaling-stroke; }
 
@@ -56,6 +57,10 @@ html, body {
 #map[data-focus] .terr:not(.focus) { opacity: .25; }
 #map[data-focus] .node:not(.focus) { opacity: .25; }
 #map[data-focus] .gw-g { opacity: .35; }
+/* other factions' flags and the background glows step back, so the highlighted one carries the eye */
+#map[data-focus] .flag-wrap:not(.focus) { opacity: .1; }
+#map[data-focus] .nebulae { opacity: .35; }
+.flag-wrap, .nebulae { transition: opacity .3s; }
 .terr, .node { transition: opacity .3s; }
 
 .gw { fill: none; stroke-width: 1.4; stroke-linecap: round; }
@@ -63,10 +68,21 @@ html, body {
 .gw-closed { stroke: #ff2f3a; stroke-dasharray: 2 3; opacity: .9; }
 .gw-unstable { stroke: #ffa502; stroke-dasharray: 2 4; opacity: .5; }
 .anim .gw-working { animation: flow 3.2s linear infinite; }
-.anim .gw-unstable { animation: waver 7s ease-in-out infinite, flow 6s linear infinite; }
-.gw-note { fill: #ffa502; font-size: calc(var(--fs) * 1.2); opacity: .75; }
+.anim .gw-unstable { animation: drift 14s linear infinite; }
+.gw-stub { opacity: .28; }
+.gw-noise { opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
+.near .gw-noise { opacity: 1; visibility: visible; transition: opacity .6s; }
+.gw-note { fill: #ffa502; font-size: calc(var(--fs) * 1.2); opacity: .55; }
+.anim .gw-note { animation: noise 12s ease-in-out infinite; }
+/* each offset must be a whole number of dash periods (working 2+3, unstable 2+4), or the loop jumps */
 @keyframes flow { to { stroke-dashoffset: -10; } }
-@keyframes waver { 0%, 100% { opacity: .55; } 50% { opacity: .3; } }
+@keyframes drift { to { stroke-dashoffset: -12; } }
+/* mostly steady, with one slow dip per cycle */
+@keyframes noise {
+  0%, 55%, 100% { opacity: .55; }
+  70% { opacity: .2; }
+  78% { opacity: .45; }
+}
 
 .node { cursor: pointer; outline: none; }
 .node .s { transform: scale(var(--inv)); }
@@ -95,6 +111,8 @@ html, body {
 .anim .spin { animation: spin 14s linear infinite; transform-box: fill-box; transform-origin: center; }
 .anim .spin-fast { animation: spin 4s linear infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.anim .swirl { animation: swirl 2.6s steps(6) infinite; }
+@keyframes swirl { to { stroke-dashoffset: -9; } } /* two dash periods (1.5 + 3), so the loop is seamless; 6 steps = one 1.5 pixel each */
 .anim .throb { animation: throb 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes throb { 50% { transform: scale(1.25); opacity: .7; } }
 .anim .twinkle { animation: twinkle 4s ease-in-out infinite; }

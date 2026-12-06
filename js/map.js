@@ -66,7 +66,7 @@
   el('rect', { x: 0, y: 0, width: W, height: H, fill: '#06070c', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, world);
 
   // nebulae
-  const neb = el('g', { class: 'emblem' }, world);
+  const neb = el('g', { class: 'emblem nebulae' }, world);
   [[790, 640, 260, 'g-neb-red'], [600, 600, 330, 'g-neb-org'], [220, 560, 230, 'g-neb-teal'], [1000, 230, 300, 'g-neb-yel'],
    [910, 470, 120, 'g-neb-pur'], [430, 800, 120, 'g-neb-org']]
     .forEach(([cx, cy, r, f]) => el('circle', { cx, cy, r, fill: `url(#${f})` }, neb));
@@ -122,7 +122,7 @@
     el('path', { d: polyD(t.points) }, clipOf[t.faction]);
   });
   function flag(fid, attrs) {
-    const outer = el('g', { 'clip-path': clipOf[fid] ? `url(#clip-${fid})` : null }, flagLayer);
+    const outer = el('g', { class: 'flag-wrap', 'data-f': fid, 'clip-path': clipOf[fid] ? `url(#clip-${fid})` : null }, flagLayer);
     return el('g', Object.assign({ class: 'flag' }, attrs || {}), outer);
   }
   (function drawEmblems() {
@@ -164,23 +164,39 @@
     el('path', { d: 'M958 152H978L975 157H961Z' }, letter);
     el('path', { d: 'M1022.5 152H1041.5L1038.5 157H1025.5Z' }, letter);
     el('path', Object.assign({ d: 'M926.7 213.7A74 20 8 0 0 1073.3 234.3' }, ring), sk);
-    // Dionaea glow
-    el('circle', { cx: 941, cy: 84, r: 34, fill: 'url(#g-dion)' }, flag('dionaea'));
-    // Rezomi (Holy Sirisaian Empire): violet diamond crossed by a diagonal X, a golden crosshair
-    // and a pale avian head in profile, beak to the right. Drawn as on Baymap.png, then moved down
-    // below the A'NEECH / Holy Sirisaian Empire labels, which sit higher on this map than on the original
-    const rz = el('g', { opacity: 0.6, transform: 'translate(0 38)' }, flag('rezomi'));
-    el('path', { d: 'M1160 373L1190 403L1160 433L1130 403Z', fill: '#8a3c90', opacity: 0.55 }, rz);
-    el('path', { d: 'M1133 376L1187 430M1187 376L1133 430', stroke: '#d040d8', 'stroke-width': 1, fill: 'none', opacity: 0.7 }, rz);
-    el('path', { d: 'M1146 389L1174 417M1174 389L1146 417', stroke: '#ff3040', 'stroke-width': 1.3, 'stroke-dasharray': '2 1.5', fill: 'none' }, rz);
-    el('path', {
-      d: 'M1160 356V386M1160 420V450M1112 403H1144M1176 403H1208' +
-         'M1156.5 386H1163.5M1156.5 420H1163.5M1144 399.5V406.5M1176 399.5V406.5' +
-         'M1156 370H1164M1156 373.5H1164M1156 432.5H1164M1156 436H1164M1126 399V407M1129.5 399V407M1190.5 399V407M1194 399V407',
-      stroke: '#d8bf3a', 'stroke-width': 1.6, fill: 'none',
-    }, rz);
-    el('path', { d: 'M1151 397.5Q1151 391 1158 391H1189L1179 396.5L1171 404L1166.5 410.5L1163 415L1160.5 409Q1152 406 1151 397.5Z', fill: '#e8e6ee', opacity: 0.85 }, rz);
-    el('circle', { cx: 1156.5, cy: 397.5, r: 2.2, fill: '#06070c' }, rz);
+    // Dionaea, after Baymap.png and kept as faint as there: a walking-plant figure. Two thin tendrils rise
+    // from a head folded from two leaves, with a bright slit between them; the body flares out to the right
+    // like a leaf blade, and a grey cloth falls in folds down its left side into a shallow bowl
+    const dn = flag('dionaea');
+    el('circle', { cx: 941, cy: 76, r: 36, fill: 'url(#g-dion)' }, dn);
+    const dg = el('g', { opacity: 0.42 }, dn);
+    el('path', { d: 'M931 52C930 45 927 40 922.5 36.5M949 51C950.5 44 950 38 946.5 33', fill: 'none', stroke: '#4f8f3a', 'stroke-width': 1.1, 'stroke-linecap': 'round', opacity: 0.8 }, dg);
+    el('path', { d: 'M922.5 36.5Q921 38.5 923.5 39M946.5 33Q944.5 34.5 946.8 35.8', fill: 'none', stroke: '#6fbf5a', 'stroke-width': 0.8, 'stroke-linecap': 'round', opacity: 0.8 }, dg);
+    el('path', { d: 'M929.5 101Q927.5 82 929 64Q930 51 940 50Q950 51 951 64Q951.5 81 955 88Q962 92 969 97Q965 101.5 958 101.5Z', fill: '#1f4d1b' }, dg);
+    el('path', { d: 'M940 50.5Q931 55 930.5 66Q936 61 940 62Q944 61 949.5 66Q949 55 940 50.5Z', fill: '#2c6a25' }, dg);
+    el('path', { d: 'M940 51V61.5M951.5 82Q958 88 967 96', fill: 'none', stroke: '#3f8a34', 'stroke-width': 0.6 }, dg);
+    el('path', { d: 'M932.5 61.5Q936.5 59.5 940 63.5Q943.5 59.5 948.5 61.5L947.5 66.5Q941 64.5 934 66.5Z', fill: '#46e046' }, dg);
+    el('path', { d: 'M928.5 71L915 94L921 100.5L931 101.5Z', fill: '#c4c6c4', opacity: 0.85 }, dg);
+    el('path', { d: 'M928 76L920.5 97M929 84L925.5 100M923 85L918 95', fill: 'none', stroke: '#7d807d', 'stroke-width': 0.7 }, dg);
+    el('path', { d: 'M929 100Q945 109 963 102L956 97.5Q944 104 929 100Z', fill: '#c4c6c4', opacity: 0.85 }, dg);
+    // Rezomi (Holy Sirisaian Empire), after Baymap.png: violet diamond, a thin magenta X with a red dotted
+    // core, a golden crosshair whose arms stop at the head, and a grey avian head in profile, beak to the right
+    const rz = el('g', { opacity: 0.62 }, flag('rezomi'));
+    el('path', { d: 'M1160 373L1188.5 401.5L1160 430L1131.5 401.5Z', fill: '#7e3486', opacity: 0.6 }, rz);
+    el('path', { d: 'M1135 376.5L1185 426.5M1185 376.5L1135 426.5', stroke: '#c43ccc', 'stroke-width': 0.9, fill: 'none', opacity: 0.75 }, rz);
+    el('path', { d: 'M1145 386.5L1175 416.5M1175 386.5L1145 416.5', stroke: '#ff2a3a', 'stroke-width': 1.2, 'stroke-dasharray': '1.6 1.4', fill: 'none' }, rz);
+    // four identical thin gold pillars, as on Baymap.png: a hairline rod with thin crossbars a third of the
+    // way in, stopping short of the head at a small dark tick. 38 long: the east one ends inside the map edge
+    [0, 90, 180, 270].forEach(rot => {
+      const arm = el('g', { transform: `translate(1160 401.5) rotate(${rot})`, fill: 'none' }, rz);
+      el('path', { d: 'M0 -38V-16.5', stroke: '#cdb63a', 'stroke-width': 1.3 }, arm);
+      el('path', { d: 'M0 -37.5V-17', stroke: '#6e6018', 'stroke-width': 0.35 }, arm);
+      el('path', { d: 'M-2.4 -30.5H2.4M-2.4 -28.5H2.4M-2.4 -26.5H2.4', stroke: '#cdb63a', 'stroke-width': 0.7 }, arm);
+      el('path', { d: 'M-1.8 -16.3H1.8', stroke: '#06070c', 'stroke-width': 1 }, arm);
+    });
+    el('path', { d: 'M1151 399Q1151 392.5 1157 392.5H1188L1184 395L1176 397.5L1171 401L1169 405L1166 409L1162 413.5L1160 410L1156 406Q1151 404.5 1151 399Z', fill: '#b9b9c0' }, rz);
+    el('path', { d: 'M1154 402V396.5Q1154 394 1157 394Q1160 394 1160 396.5V402Z', fill: '#06070c' }, rz);
+    el('path', { d: 'M1157 396V401.5', stroke: '#8a8a92', 'stroke-width': 0.9 }, rz);
     // Vox
     el('path', { d: 'M412 810H448L414 844H450', fill: 'none', stroke: '#ff7a1a', 'stroke-width': 6, opacity: 0.25 }, flag('vox'));
 
@@ -189,7 +205,7 @@
       t.textContent = txt;
       return t;
     };
-    deco(940, 71, 'Born into darkness to wander amongst the dark void between the light of stars without end', '#7fae6a', 7.2,
+    deco(940, 24, 'Born into darkness to wander amongst the dark void between the light of stars without end', '#7fae6a', 7.2,
       { textLength: 474, lengthAdjust: 'spacingAndGlyphs', 'letter-spacing': '.04em' });
     deco(534, 28, 'FORBIDDEN', '#a3262f', 13, { 'font-weight': 700 });
     deco(534, 44, 'AREA', '#a3262f', 13, { 'font-weight': 700 });
@@ -270,16 +286,27 @@
   });
   (D.stubs || []).forEach(s => {
     const a = NODE.get(s.a);
-    el('line', { class: 'gw gw-' + s.kind, x1: a.x + 0.5, y1: a.y + 0.5, x2: s.to[0], y2: s.to[1] }, gwLayer);
+    el('line', { class: 'gw gw-stub gw-' + s.kind, x1: a.x + 0.5, y1: a.y + 0.5, x2: s.to[0], y2: s.to[1] }, gwLayer);
     if (s.note) {
-      const t = el('text', { class: 'gw-note', x: s.to[0] + 3, y: s.to[1] - 3 }, gwLayer);
-      t.textContent = s.note;
+      // the far end is lost in interference: a few marks around it, shown only up close (see .near),
+      // fade in and out slowly and out of step with each other
+      const noise = el('g', { class: 'gw-noise' }, gwLayer);
+      [[4, -5, 11, 0], [13, 4, 14, 4.5], [5, 14, 17, 9]].forEach(([dx, dy, dur, delay]) => {
+        const t = el('text', {
+          class: 'gw-note', x: s.to[0] + dx, y: s.to[1] + dy,
+          style: `animation-duration:${dur}s;animation-delay:-${delay}s`,
+        }, noise);
+        t.textContent = s.note;
+      });
     }
   });
 
   const scaleLayer = el('g', { class: 'scale-labels' }, world);
   ringLabels.forEach(([x, a, t]) => {
-    const tx = el('text', { class: 'ring-label', x, y: 595, 'text-anchor': a }, scaleLayer);
+    // parsecs above the scale line, light years below it: '1 ps' and '10 ly' are only 72 units apart,
+    // which is narrower than the two labels at overview zoom
+    const ly = t.endsWith('ly');
+    const tx = el('text', { class: 'ring-label' + (ly ? ' below' : ''), x, y: ly ? 603 : 595, 'text-anchor': a }, scaleLayer);
     tx.textContent = t;
   });
 
@@ -307,9 +334,30 @@
       el('path', { d, stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }, sp);
       el('circle', { r: 2.6, fill: color }, mk);
     } else if (n.type === 'blackhole') {
-      el('circle', { r: 6.5, fill: '#000', stroke: color, 'stroke-width': 1.2 }, mk);
-      const sp = el('g', { class: 'spin-fast' }, mk);
-      el('path', { d: 'M-5 0A5 5 0 0 1 5 0M5 0A2.5 2.5 0 0 1 0 0M-5 0A2.5 2.5 0 0 0 0 0', fill: 'none', stroke: color, 'stroke-width': 1.3 }, sp);
+      // pixel art, flat and blocky like the other markers: the lensed arch over the shadow, the disk across
+      // its middle, a dim arc under it. '#' disk colour, '+' dim, 'o' shadow; the disk row is centred on y=0
+      const art = [
+        '      #####      ',
+        '    ##ooooo##    ',
+        '   #ooooooooo#   ',
+        '  #ooooooooooo#  ',
+        '++#ooooooooooo#++',
+        '#################',
+        ' +#############+ ',
+        '   +ooooooooo+   ',
+        '    ++ooooo++    ',
+        '      +++++      ',
+      ];
+      const p = 1.5, x0 = -8.5 * p, y0 = -5.5 * p, px = { '#': '', '+': '', o: '' };
+      art.forEach((row, j) => [...row].forEach((c, i) => {
+        if (c in px) px[c] += `M${x0 + i * p} ${y0 + j * p}h${p}v${p}h${-p}z`;
+      }));
+      mk.setAttribute('shape-rendering', 'crispEdges');
+      el('path', { d: px.o, fill: '#000' }, mk);
+      el('path', { d: px['+'], fill: color, opacity: 0.5 }, mk);
+      el('path', { d: px['#'], fill: color }, mk);
+      // bright pixels running along the disk, stepping a whole pixel at a time (see .swirl in map.css)
+      el('path', { class: 'swirl', d: `M${x0} 0H${-x0}`, stroke: '#ffd6c4', 'stroke-width': p, 'stroke-dasharray': `${p} ${2 * p}` }, mk);
     } else if (n.type === 'gestalt') {
       el('path', { class: 'throb', d: 'M0 -5L5 0L0 5L-5 0Z', fill: color }, mk);
       el('path', { d: 'M0 -7.5L7.5 0L0 7.5L-7.5 0Z', fill: 'none', stroke: color, 'stroke-width': 1 }, mk);
@@ -337,7 +385,7 @@
     const ul = el('path', { class: 'uline', stroke: color, opacity: 0.85 }, lb);
     toMeasure.push([t, ul, lY, below]);
     if (n.aff || n.id === 'aneech' || n.id === 'parslevist') {
-      const aff = n.id === 'aneech' ? ['UNKNOWN', 'HOLY SIRISAIAN EMPIRE'] : n.id === 'parslevist' ? ['VOX OCCUPIED'] : [n.aff];
+      const aff = n.id === 'aneech' ? ['UNKNOWN', 'HOLY SIRISAIAN', 'EMPIRE'] : n.id === 'parslevist' ? ['VOX OCCUPIED'] : [n.aff];
       aff.forEach((s, i) => {
         const a = el('text', { class: 'lbl aff', x: 0, y: off + 11 + i * 11, 'text-anchor': 'middle', fill: n.id === 'parslevist' ? '#ff7a1a' : color, 'font-size': 9.5 }, lb);
         a.textContent = s;
@@ -392,25 +440,51 @@
     view.y = clamp(view.y, 0, H);
   }
   let lastDetail = null;
+  // write a style value only when it really changes: every write invalidates styles of the whole map,
+  // and while panning (k fixed) none of these change
+  const styleCache = new WeakMap();
+  function setVar(target, name, value) {
+    let c = styleCache.get(target);
+    if (!c) styleCache.set(target, c = {});
+    if (c[name] === value) return;
+    c[name] = value;
+    target.style.setProperty(name, value);
+  }
+  let lastK = null;
   function apply() {
     clampView();
     const vw = rect.width / view.k, vh = rect.height / view.k;
     svg.setAttribute('viewBox', `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`);
+    stars.dirty = true;
+    if (pinned || hovered) positionTipAtNode(pinned || hovered);
     const k = view.k;
+    if (k === lastK) return; // pure pan: nothing zoom-dependent to update
+    lastK = k;
     const ls = clamp(0.5 + 0.42 * k, 0.78, 1.2);
-    svg.style.setProperty('--inv', (1 / k).toFixed(5));
-    svg.style.setProperty('--fs', (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px');
-    document.documentElement.style.setProperty('--ls', ls.toFixed(3));
+    setVar(svg, '--inv', (1 / k).toFixed(5));
+    setVar(svg, '--fs', (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px');
+    setVar(document.documentElement, '--ls', ls.toFixed(3));
     // flags: full size at overview, then shrink slightly and dissolve while zooming in
     const rel = k / fitK;
     const fo = clamp(1 - (rel - 1.4) / 2.2, 0, 1);
-    flagLayer.style.opacity = fo.toFixed(3);
-    flagLayer.style.visibility = fo > 0 ? '' : 'hidden';
-    svg.style.setProperty('--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(3));
+    // distance rings and their scale labels are overview furniture too: they dissolve on the same curve,
+    // otherwise the 10 ly ring lingers around Sol like a leftover of the SCG flag
+    [flagLayer, rings, scaleLayer].forEach(g => {
+      setVar(g, 'opacity', fo.toFixed(3));
+      setVar(g, 'visibility', fo > 0 ? 'visible' : 'hidden');
+    });
+    const near = rel > 2.2;
+    if (svg.classList.contains('near') !== near) svg.classList.toggle('near', near); // close-up only details
+    setVar(svg, '--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(3));
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
     if (detail !== lastDetail) { svg.dataset.detail = detail; lastDetail = detail; }
-    stars.dirty = true;
-    if (pinned || hovered) positionTipAtNode(pinned || hovered);
+  }
+  // pointer and wheel events can arrive many times per frame (high polling-rate mice):
+  // only remember the target view there and redraw once per frame
+  let applyQueued = 0;
+  function scheduleApply() {
+    if (applyQueued) return;
+    applyQueued = requestAnimationFrame(() => { applyQueued = 0; apply(); });
   }
   function screenToMap(sx, sy) {
     return { x: view.x + (sx - rect.left - rect.width / 2) / view.k, y: view.y + (sy - rect.top - rect.height / 2) / view.k };
@@ -424,7 +498,8 @@
     view.x = p.x - (sx - rect.left - rect.width / 2) / nk;
     view.y = p.y - (sy - rect.top - rect.height / 2) / nk;
     view.k = nk;
-    apply();
+    clampView();
+    scheduleApply();
   }
 
   let anim = null;
@@ -482,7 +557,7 @@
       view.k = nk;
       view.x = pinch.mid.x - (mx - rect.left - rect.width / 2) / nk;
       view.y = pinch.mid.y - (my - rect.top - rect.height / 2) / nk;
-      apply();
+      scheduleApply();
       return;
     }
     if (!drag) return;
@@ -496,7 +571,12 @@
     if (moved) {
       view.x = drag.vx - dx / view.k;
       view.y = drag.vy - dy / view.k;
-      apply();
+      // at the map edge the view stops: move the grab anchor with it, so turning back
+      // starts moving the map at once instead of after the overshoot is undone
+      const cx = clamp(view.x, 0, W), cy = clamp(view.y, 0, H);
+      if (cx !== view.x) { drag.x += (view.x - cx) * view.k; view.x = cx; }
+      if (cy !== view.y) { drag.y += (view.y - cy) * view.k; view.y = cy; }
+      scheduleApply();
     }
   });
   const endPtr = e => {
@@ -732,6 +812,7 @@
   function setFocus(fid) {
     if (fid) svg.dataset.focus = fid; else delete svg.dataset.focus;
     terrEls.forEach(t => t.classList.toggle('focus', t.dataset.f === fid));
+    svg.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
     nodeEls.forEach(a => a.classList.toggle('focus', a.dataset.f === fid));
     lgF.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._fid === fid)));
   }
@@ -866,6 +947,7 @@
     const wasFit = Math.abs(view.k - fitK) < 1e-3;
     computeFit();
     if (wasFit) view.k = fitK;
+    lastK = null; // fitK changed: zoom-relative styles must be recomputed
     seedStars();
     apply();
   }

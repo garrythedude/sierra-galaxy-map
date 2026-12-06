@@ -12,6 +12,6 @@ https://github.com/Baystation12/Baystation12
 
 https://github.com/SierraBay/SierraBay12
 
-Карта является некоммерческий фанатский проект
+Карта является фанатским некоммерческим проектом
 
 Автор: https://github.com/garrythedude

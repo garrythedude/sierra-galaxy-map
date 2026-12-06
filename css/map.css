@@ -40,7 +40,7 @@ html, body {
 .grid-major { stroke: #0f5a1a; stroke-width: 1; opacity: .7; }
 .axis { stroke: #1d8f2c; stroke-width: 1; opacity: .9; }
 .ring { fill: none; stroke: #ffd800; stroke-width: 1.2; opacity: .55; }
-.ring-label { fill: #ffd800; font-size: calc(var(--fs) * 1.05); opacity: .85; }
+.ring-label { fill: #ffd800; font-size: calc(var(--fs) * 1.05); paint-order: stroke; stroke: #05060a; stroke-width: calc(var(--fs) * .35); stroke-linejoin: round; pointer-events: none; }
 .corner { fill: #2bff4a; font-size: calc(var(--fs) * 2.2); opacity: .7; }
 .grid-minor, .grid-major, .axis, .ring, .gw, .terr-line, .terr-gap, .stub, .emb-line { vector-effect: non-scaling-stroke; }
 

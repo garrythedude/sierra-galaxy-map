@@ -85,9 +85,8 @@
   const rings = el('g', null, world);
   [100, 300, 500].forEach(r => el('circle', { class: 'ring', cx: 600, cy: 600, r }, rings));
   el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.75' }, rings);
-  [[622, 'start', '1 ps', 0], [698, 'end', '10 ly', 0], [903, 'start', '10 ps', 0], [1098, 'end', '50 ly', 0]].forEach(([x, a, t]) => {
-    const tx = el('text', { class: 'ring-label', x, y: 596, 'text-anchor': a }, rings); tx.textContent = t;
-  });
+  const ringLabels = []; // drawn later, above borders
+  [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']].forEach(([x, a, t]) => ringLabels.push([x, a, t]));
   [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']].forEach(([x, y, t, a]) => {
     const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, world); tx.textContent = t;
   });
@@ -115,22 +114,11 @@
   const emb = el('g', { class: 'emblem' }, world);
   (function drawEmblems() {
     // Sol: sun disk + laurel
-    el('circle', { cx: 600, cy: 600, r: 52, fill: 'url(#g-sun)' }, emb);
-    const laurel = el('g', { opacity: 0.32, fill: '#c9c9c9' }, emb);
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < 9; i++) {
-        const a = (side === 1 ? -62 : 242) + side * i * 16; // degrees, from top down each side
-        const rad = a * Math.PI / 180;
-        const r = 66 + (i % 2 ? 5 : -2);
-        const x = 600 + r * Math.cos(rad), y = 600 + r * Math.sin(rad);
-        el('ellipse', { cx: x.toFixed(1), cy: y.toFixed(1), rx: 10, ry: 4.2, transform: `rotate(${(a + 90 + side * 25).toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)})` }, laurel);
-      }
-    }
-    // GCC
-    const gcc = el('g', { opacity: 0.3 }, emb);
-    el('path', { d: 'M787 545L867 625L787 705L707 625Z', fill: '#c4001f' }, gcc);
-    el('path', { d: 'M787 580L832 625L787 670L742 625Z', fill: 'none', stroke: '#060608', 'stroke-width': 9 }, gcc);
-    el('path', { d: 'M787 600V650M762 625H812', stroke: '#060608', 'stroke-width': 9 }, gcc);
+    el('circle', { cx: 600, cy: 594, r: 50, fill: 'url(#g-sun)' }, emb);
+    // SCG laurel and GCC sign: traced from the original map (tools/emblems.py)
+    Object.values(D.emblems || {}).forEach(e => {
+      el('path', { d: e.d, fill: e.fill, opacity: e.opacity, 'fill-rule': 'evenodd' }, emb);
+    });
     // PU cube
     const cube = el('g', { opacity: 0.6 }, emb);
     el('path', { d: 'M566 236L596 250L566 264L536 250Z', fill: '#4f8794' }, cube);
@@ -189,6 +177,12 @@
       const t = el('text', { class: 'gw-note', x: s.to[0] + 3, y: s.to[1] - 3 }, gwLayer);
       t.textContent = s.note;
     }
+  });
+
+  const scaleLayer = el('g', { class: 'scale-labels' }, world);
+  ringLabels.forEach(([x, a, t]) => {
+    const tx = el('text', { class: 'ring-label', x, y: 595, 'text-anchor': a }, scaleLayer);
+    tx.textContent = t;
   });
 
   // ---------- nodes ----------

@@ -53,7 +53,6 @@ svg.layer {
 #view.dragging { cursor: grabbing; }
 #map {
   pointer-events: auto;
-  --fs: 9px;
 }
 
 /* ---------- map layers ---------- */
@@ -65,7 +64,7 @@ svg.layer {
 .ring-label { fill: #ffd800; font-size: calc(var(--fs) * 1.05); paint-order: stroke; stroke: #05060a; stroke-width: calc(var(--fs) * .35); stroke-linejoin: round; pointer-events: none; }
 .ring-label.below { dominant-baseline: text-before-edge; }
 .corner { fill: #2bff4a; font-size: calc(var(--fs) * 2.2); opacity: .7; }
-.grid-minor, .grid-major, .axis, .ring, .gw, .terr-line, .terr-gap, .stub, .emb-line { vector-effect: non-scaling-stroke; }
+.grid-minor, .grid-major, .axis, .ring, .gw, .terr-line, .terr-gap { vector-effect: non-scaling-stroke; }
 
 .terr-fill, .terr-hit { fill-rule: evenodd; }
 .terr-fill { opacity: .09; transition: opacity .25s; } /* in #map-deco; #map has the invisible .terr-hit copy */
@@ -76,13 +75,13 @@ svg.layer {
 /* dotted double line, like the Forbidden area on Baymap.png: square dots in two rows split by the gap line */
 .terr-v.dashed .terr-line { stroke-dasharray: 2.4 2.4; stroke-width: 4.6; stroke-linejoin: miter; opacity: 1; }
 .terr-v.dashed .terr-gap { stroke-width: 1.4; }
-.terr-f.zone .terr-fill { opacity: .05; }
-.terr a, a.terr-link { cursor: pointer; }
+.terr-link { cursor: pointer; }
 .terr-f.hl .terr-fill { opacity: .2; }
 
-#view[data-focus] :is(.terr-v, .terr-f):not(.focus) { opacity: .25; }
-#view[data-focus] .node:not(.focus) { opacity: .25; }
-#view[data-focus] .gw-g { opacity: .35; }
+/* what a legend filter leaves out steps back, except the pinned system or territory (.active): its card is open */
+#view[data-focus] :is(.terr-v, .terr-f):not(.focus, .active) { opacity: .25; }
+#view:is([data-focus], [data-tfocus]) .node:not(.focus, .active) { opacity: .25; }
+#view:is([data-focus], [data-tfocus]) .gw-g { opacity: .35; }
 /* other factions' flags and the background glows step back, so the highlighted one carries the eye */
 #view[data-focus] .flag-wrap:not(.focus) { opacity: .1; }
 #view[data-focus] .nebulae { opacity: .35; }
@@ -110,18 +109,20 @@ svg.layer {
 .node .hit { fill: transparent; }
 .lbl { letter-spacing: .02em; text-transform: uppercase; paint-order: stroke; stroke: rgba(0,0,0,.85); stroke-width: 2.5px; }
 .uline { stroke-width: 1; }
-#view.no-labels :is(.lbl, .uline, .aff) { display: none; }
+#view.no-labels :is(.lbl, .uline) { display: none; }
 #view.no-gateways .gw-g { display: none; }
 /* «разметка»: grid, axes, distance rings with their scale labels, corner letters and the background plate with its glows */
 #view.no-markup :is(.plate, .nebulae, .grid-minor, .grid-major, .axis, .rings, .corners, .scale-labels) { display: none !important; }
-#view.no-territories :is(.terr-line, .terr-gap, .terr-fill) { display: none; }
+/* «границы»: borders and tints of the territories, the faction flags and the mottos that go with them, and
+   #territories, their invisible copies in #map: a hidden territory must not answer hover, click or Tab */
+#view.no-territories :is(#territories, .terr-line, .terr-gap, .terr-fill, .flags, .mottos) { display: none; }
 .rank-2 .lbl, .rank-2 .uline { transition: opacity .2s; }
 #view[data-detail="0"] :is(.rank-1, .rank-2) :is(.lbl, .uline) { opacity: 0; }
 #view[data-detail="1"] .rank-2 :is(.lbl, .uline) { opacity: 0; }
 
 .node:hover .mk, .node.active .mk, .node:focus-visible .mk { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px currentColor); }
 .node:hover .lbl, .node.active .lbl, .node:focus-visible .lbl { fill: #fff; opacity: 1 !important; }
-.node:hover .uline, .node.active .uline { opacity: 1 !important; }
+.node:hover .uline, .node.active .uline, .node:focus-visible .uline { opacity: 1 !important; }
 .ring-hover { fill: none; stroke: #fff; stroke-width: 1; opacity: 0; transition: opacity .2s; }
 .node:hover .ring-hover, .node.active .ring-hover, .node:focus-visible .ring-hover { opacity: .8; }
 
@@ -141,7 +142,6 @@ svg.layer {
 #app.idle .pulse, #app.idle .throb { animation: none !important; }
 
 .emblem { pointer-events: none; }
-.deco-text { font-size: calc(var(--fs) * 1.05); letter-spacing: .06em; text-transform: uppercase; pointer-events: none; }
 
 /* intro */
 .intro .terr-v, .intro .terr-f { animation: fadein 1.2s ease both; }
@@ -177,7 +177,7 @@ h1 span { color: var(--accent); }
 .search input:focus { border-color: rgba(255,216,0,.6); }
 .search input.nf { border-color: #ff2f3a; }
 
-.legend { left: 12px; bottom: 12px; width: 236px; max-height: calc(100% - 110px); padding: 10px 12px 10px; font-size: 12px;
+.legend { left: 12px; bottom: 12px; width: 236px; max-height: calc(100% - 110px); padding: 10px 12px; font-size: 12px;
   /* the toggle stays at the bottom and the legend opens upwards, so it closes where it was opened */
   display: flex; flex-direction: column-reverse; }
 #legend-body { overflow: auto; min-height: 0; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--panel-border); }
@@ -189,14 +189,14 @@ h1 span { color: var(--accent); }
 .legend-toggle::after { content: " ▴"; color: var(--muted); }
 .legend-toggle[aria-expanded="false"]::after { content: " ▸"; }
 .legend-toggle:focus-visible { outline: 1px solid var(--accent); }
-.lg-factions li button {
+:is(.lg-factions, .lg-types) li button {
   all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%; padding: 2px 4px; border-radius: 5px; box-sizing: border-box;
 }
-.lg-factions li button:hover, .lg-factions li button[aria-pressed="true"] { background: rgba(255,255,255,.07); }
-.lg-factions li button[aria-pressed="true"] { outline: 1px solid rgba(255,255,255,.25); }
-.lg-factions li button:focus-visible { outline: 1px solid var(--accent); }
+:is(.lg-factions, .lg-types) li button:hover, :is(.lg-factions, .lg-types) li button[aria-pressed="true"] { background: rgba(255,255,255,.07); }
+:is(.lg-factions, .lg-types) li button[aria-pressed="true"] { outline: 1px solid rgba(255,255,255,.25); }
+:is(.lg-factions, .lg-types) li button:focus-visible { outline: 1px solid var(--accent); }
 .chip { width: 12px; height: 12px; border-radius: 3px; border: 2px solid currentColor; background: color-mix(in srgb, currentColor 22%, transparent); flex: none; }
-.lg-types li, .lg-gw li { display: flex; align-items: center; gap: 8px; padding: 1px 4px; }
+.lg-gw li { display: flex; align-items: center; gap: 8px; padding: 1px 4px; }
 .lg-types svg { width: 18px; height: 14px; flex: none; overflow: visible; }
 .lg-gw svg { width: 34px; height: 8px; flex: none; }
 .lg-gw .gw { vector-effect: none; }

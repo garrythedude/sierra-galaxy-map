@@ -18,8 +18,7 @@
   const bg = document.getElementById('map-bg');
   const deco = document.getElementById('map-deco');
   const gwSvg = document.getElementById('map-gw');
-  const SVG_LAYERS = [bg, deco, gwSvg, svg]; // drawn for the current view through their viewBox
-  const LAYERS = [bg, deco, gwSvg, svg]; // moved together while panning
+  const LAYERS = [bg, deco, gwSvg, svg]; // drawn for the current view through their viewBox; moved together while panning
   const tip = document.getElementById('tip');
   const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -63,28 +62,13 @@
   }
   const wikiTitle = t => (t ? t.replace(/_/g, ' ').replace('#', ' → ') : '');
   const ringD = pts => 'M' + pts.map(p => (p[0] + 0.5) + ' ' + (p[1] + 0.5)).join('L') + 'Z';
-  // a territory's outline plus its holes (drawn with fill-rule / clip-rule evenodd)
+  // a closed polygon through computed points, rounded to 0.1 (the emblems)
+  const polyPath = pts => 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
+  // a territory's outline plus its holes (drawn with fill-rule / clip-rule evenodd). A neutral zone inside
+  // a faction's territory (the space around Kharybdis) is no one's space: the data already has it cut out of
+  // the territory around it as a hole (see tools/build.py), so it looks like the empty space outside all
+  // states (no tint, no flag, no tooltip) and keeps that faction's border around it
   const polyD = t => [t.points, ...(t.holes || [])].map(ringD).join('');
-  function inPoly(x, y, pts) {
-    let c = false;
-    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-      const [xi, yi] = pts[i], [xj, yj] = pts[j];
-      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
-    }
-    return c;
-  }
-  // A neutral zone inside a faction's territory (the space around Kharybdis) is no one's space: it is cut
-  // out of the territory around it as a hole, so it looks like the empty space outside all states
-  // (no tint, no flag, no tooltip) and keeps that faction's border around it
-  D.territories = D.territories.filter(z => {
-    if (!(z.zone && z.faction === 'independent')) return true;
-    const cx = z.points.reduce((a, p) => a + p[0], 0) / z.points.length;
-    const cy = z.points.reduce((a, p) => a + p[1], 0) / z.points.length;
-    const host = D.territories.find(t => t !== z && !t.zone && inPoly(cx, cy, t.points));
-    if (!host) return true;
-    (host.holes || (host.holes = [])).push(z.points);
-    return false;
-  });
 
   // ---------- static layers ----------
   const defs = el('defs', null, bg);
@@ -131,8 +115,7 @@
   el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.3' }, rings);
   // 1 parsec (~3.26 ly) on the scale line: three grid squares east of Sol, under its '1 ps' label
   el('path', { class: 'scale-tick', d: 'M630 596.5V603.5' }, rings);
-  const ringLabels = []; // drawn later, above borders
-  [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']].forEach(([x, a, t]) => ringLabels.push([x, a, t]));
+  const ringLabels = [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']]; // drawn later, above borders
   const corners = el('g', { class: 'corners' }, decoBase);
   [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']].forEach(([x, y, t, a]) => {
     const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, corners); tx.textContent = t;
@@ -152,10 +135,10 @@
     const url = wikiUrl(t.wiki);
     const holder = url ? el('a', { href: url, target: '_blank', rel: 'noopener', class: 'terr-link', 'aria-label': t.name }, g) : g;
     const d = polyD(t);
-    const fg = el('g', { class: 'terr-f' + (t.zone ? ' zone' : ''), 'data-f': t.faction }, terrFillLayer);
+    const fg = el('g', { class: 'terr-f', 'data-f': t.faction }, terrFillLayer);
     el('path', { class: 'terr-fill', d, fill: color }, fg);
     el('path', { class: 'terr-hit', d }, holder);
-    const lg = el('g', { class: 'terr-v' + (t.dashed ? ' dashed' : '') + (t.zone ? ' zone' : ''), 'data-f': t.faction }, terrLineLayer);
+    const lg = el('g', { class: 'terr-v' + (t.dashed ? ' dashed' : ''), 'data-f': t.faction }, terrLineLayer);
     el('path', { class: 'terr-line', d, stroke: color }, lg);
     el('path', { class: 'terr-gap', d }, lg);
     g._t = t; g._url = url; g._fill = fg; g._line = lg;
@@ -195,13 +178,13 @@
 
   // emblems (decoration)
   // (in #map-deco, under the territory tints and borders)
-  const emb = el('g', { class: 'emblem' }, decoBase);
+  const emb = el('g', { class: 'emblem mottos' }, decoBase); // FORBIDDEN AREA, the Dionaea motto
   // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
   // and the whole layer keeps its size on the map and fades out as the map is zoomed in (see commit()).
   const flagLayer = el('g', { class: 'emblem flags' }, decoBase);
   const clipOf = {};
   D.territories.forEach(t => {
-    if (t.zone || t.faction === 'independent') return;
+    if (t.faction === 'independent') return;
     if (!clipOf[t.faction]) clipOf[t.faction] = el('clipPath', { id: 'clip-' + t.faction }, defs);
     el('path', { d: polyD(t), 'clip-rule': 'evenodd' }, clipOf[t.faction]);
   });
@@ -230,12 +213,11 @@
       const a = (i * 60 - 90) * Math.PI / 180;
       return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
     });
-    const pd = pts => 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
     const [cT, cUR, cLR, cB, cLL, cUL] = hex(567, 272, 38), cC = [567, 272];
-    el('path', { d: pd([cT, cUR, cC, cUL]), fill: '#2f8a8c' }, cube);
-    el('path', { d: pd([cUL, cC, cB, cLL]), fill: '#34509a' }, cube);
-    el('path', { d: pd([cUR, cLR, cB, cC]), fill: '#b4563a' }, cube);
-    el('path', { d: pd(hex(567, 272, 15)), fill: '#cfc8ec', 'stroke-width': 3.5 }, cube);
+    el('path', { d: polyPath([cT, cUR, cC, cUL]), fill: '#2f8a8c' }, cube);
+    el('path', { d: polyPath([cUL, cC, cB, cLL]), fill: '#34509a' }, cube);
+    el('path', { d: polyPath([cUR, cLR, cB, cC]), fill: '#b4563a' }, cube);
+    el('path', { d: polyPath(hex(567, 272, 15)), fill: '#cfc8ec', 'stroke-width': 3.5 }, cube);
     // Frontier Alliance, after its flag: a disc, cut through the centre by a line rising 29 degrees
     // from right to left, blue above it and black below, with a thin white eight-pointed star in the middle
     // (long points on the axes, short ones on the diagonals, a small round core). The flag's 66 px radius is
@@ -335,19 +317,18 @@
       const rr = i % 2 ? r : (i % 4 === 0 ? long : short);
       pts.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)]);
     }
-    return 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
+    return polyPath(pts);
   }
-  function f1(v) { return v.toFixed(1); }
   // the GCC flag in its own pixel units (half-diagonal 88), scaled by k about (cx, cy): the top quarter is
   // outlined once and turned a quarter-circle at a time for the other three
   function gccFlag(cx, cy, k) {
     const top = [[0, -88], [42.5, -45.5], [15, -18], [15, -46], [0, -31], [-15, -46], [-15, -18], [-42.5, -45.5]];
     let d = '';
     for (let q = 0; q < 4; q++) {
-      d += 'M' + top.map(([x, y]) => {
+      d += polyPath(top.map(([x, y]) => {
         for (let i = 0; i < q; i++) [x, y] = [-y, x];
-        return f1(cx + x * k) + ' ' + f1(cy + y * k);
-      }).join('L') + 'Z';
+        return [cx + x * k, cy + y * k];
+      }));
     }
     return d;
   }
@@ -439,13 +420,14 @@
     t.textContent = n.name;
     const ul = el('path', { class: 'uline', stroke: color, opacity: 0.85 }, lb);
     toMeasure.push([t, ul, lY, below]);
-    if (n.aff || n.id === 'aneech' || n.id === 'parslevist') {
-      const aff = n.id === 'aneech' ? ['UNKNOWN', 'HOLY SIRISAIAN', 'EMPIRE'] : n.id === 'parslevist' ? ['VOX OCCUPIED'] : [n.aff];
-      // A'Neech's three lines go above its name: below the marker they ran into Gaunt's label
-      const up = n.id === 'aneech' && !below;
+    if (n.aff) {
+      // faction caption, one line per entry, under the marker. affAbove puts the lines above the name
+      // instead (A'Neech's three lines: below the marker they ran into Gaunt's label)
+      const aff = n.aff;
+      const up = n.affAbove && !below;
       aff.forEach((s, i) => {
         const y = up ? tY - 12 - (aff.length - 1 - i) * 10.5 : off + 11 + i * 11;
-        const a = el('text', { class: 'lbl aff', x: 0, y, 'text-anchor': 'middle', fill: n.id === 'parslevist' ? '#ff7a1a' : color, 'font-size': 9.5 }, lb);
+        const a = el('text', { class: 'lbl aff', x: 0, y, 'text-anchor': 'middle', fill: color, 'font-size': 9.5 }, lb);
         a.textContent = s;
       });
     }
@@ -459,7 +441,7 @@
   sorted.forEach(n => {
     const url = wikiUrl(n.wiki);
     const a = el('a', {
-      class: `node rank-${rankOf(n)} k-${n.kind}`,
+      class: `node rank-${rankOf(n)}`,
       'data-id': n.id, 'data-f': n.faction, tabindex: 0,
       'aria-label': n.name + (n.ru ? ' (' + n.ru + ')' : ''),
     }, nodeLayer);
@@ -561,8 +543,10 @@
     // the layers' box is the window plus `pad` on every side (see svg.layer in map.css)
     const vw = (rect.width + 2 * pad) / view.k, vh = (rect.height + 2 * pad) / view.k;
     const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
-    for (const l of LAYERS) l.style.transform = ''; // back to translateZ(0)
-    for (const l of SVG_LAYERS) l.setAttribute('viewBox', vb);
+    for (const l of LAYERS) {
+      l.style.transform = ''; // back to translateZ(0)
+      l.setAttribute('viewBox', vb);
+    }
     const k = view.k;
     if (k === lastK) return; // nothing zoom-dependent to update
     // the first zoom ends the intro fade-in: ~300 opacity animations on top of a full redraw of every layer
@@ -619,6 +603,7 @@
       scheduleApply();
       return;
     }
+    // a fly-to gives way; an eased zoom in progress takes the new notch on board
     if (!wz) { stopMotion(); wz = { t: performance.now() }; anim = requestAnimationFrame(zoomStep); }
     Object.assign(wz, { k, sx, sy, p });
   }
@@ -665,7 +650,6 @@
   // wheel
   view$.addEventListener('wheel', e => {
     e.preventDefault();
-    if (!wz) stopMotion(); // a fly-to gives way; an eased zoom in progress takes the new notch on board
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     zoomAt(e.clientX, e.clientY, Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0016)));
   }, { passive: false });
@@ -853,26 +837,33 @@
   let tipOn = false, showTimer = 0, hideTimer = 0, lastHidden = -1e9;
   const tipAt = { x: 0, y: 0 };
 
+  // Where a card tw x th goes beside its anchor (x, y): below right of it, flipped to the other side where it
+  // would leave the window, then kept at least 8 px inside the top and left edges. ox/oy name the card's
+  // corner nearest the anchor; dx/dy is how far that last clamp moved it
+  const TIP_GAP = 14;
+  function besideAnchor(x, y, tw, th) {
+    let left = x + TIP_GAP, top = y + TIP_GAP, ox = 'left', oy = 'top';
+    if (left + tw > innerWidth - 8) { left = x - tw - TIP_GAP; ox = 'right'; }
+    if (top + th > innerHeight - 8) { top = y - th - TIP_GAP; oy = 'bottom'; }
+    const cl = Math.max(8, left), ct = Math.max(8, top);
+    return { left: cl, top: ct, ox, oy, dx: cl - left, dy: ct - top };
+  }
   // A pinned card picks its side once, when it is pinned, and then keeps it: while the map is panned it
   // moves rigidly with its anchor and may slide off the screen edge instead of jumping to the other side.
   let lockedPlace = null;
   function placeTip(x, y) {
     tipAt.x = x; tipAt.y = y;
     if (!tipOn) return;
-    const pad = 14;
     const tw = tip.offsetWidth, th = tip.offsetHeight;
     let left, top, ox, oy;
     if (pinned && lockedPlace) {
       ({ ox, oy } = lockedPlace);
-      left = (ox === 'left' ? x + pad : x - tw - pad) + lockedPlace.dx;
-      top = (oy === 'top' ? y + pad : y - th - pad) + lockedPlace.dy;
+      left = (ox === 'left' ? x + TIP_GAP : x - tw - TIP_GAP) + lockedPlace.dx;
+      top = (oy === 'top' ? y + TIP_GAP : y - th - TIP_GAP) + lockedPlace.dy;
     } else {
-      left = x + pad; top = y + pad; ox = 'left'; oy = 'top';
-      if (left + tw > innerWidth - 8) { left = x - tw - pad; ox = 'right'; }
-      if (top + th > innerHeight - 8) { top = y - th - pad; oy = 'bottom'; }
-      const cl = Math.max(8, left), ct = Math.max(8, top);
-      if (pinned) lockedPlace = { ox, oy, dx: cl - left, dy: ct - top };
-      left = cl; top = ct;
+      const b = besideAnchor(x, y, tw, th);
+      ({ left, top, ox, oy } = b);
+      if (pinned) lockedPlace = { ox, oy, dx: b.dx, dy: b.dy };
     }
     tip.style.translate = `${Math.round(left)}px ${Math.round(top)}px`;
     tip.style.transformOrigin = `${ox} ${oy}`;
@@ -911,13 +902,8 @@
   // usual hover rules (it goes when the pointer leaves) and leaves the pinned card where it is
   let peekNode = null, peekTimer = 0;
   function placePeek() {
-    const p = mapToScreen(peekNode._n.x, peekNode._n.y);
-    const x = p.x + 6, y = p.y + 6, pad = 14;
-    const tw = peek.offsetWidth, th = peek.offsetHeight;
-    let left = x + pad, top = y + pad;
-    if (left + tw > innerWidth - 8) left = x - tw - pad;
-    if (top + th > innerHeight - 8) top = y - th - pad;
-    peek.style.translate = `${Math.round(Math.max(8, left))}px ${Math.round(Math.max(8, top))}px`;
+    const { left, top } = besideAnchor(...anchorOf(peekNode), peek.offsetWidth, peek.offsetHeight);
+    peek.style.translate = `${Math.round(left)}px ${Math.round(top)}px`;
   }
   function showPeek(a) {
     clearTimeout(peekTimer);
@@ -936,9 +922,12 @@
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => { peek.hidden = true; peek.classList.remove('out'); }, OUT_MS);
   }
+  // a pinned territory is drawn by its fill and border in #map-deco: they take .active with it, so a legend
+  // filter leaves what the card shows lit (see map.css)
+  function setActive(elm, on) { [elm, elm._fill, elm._line].forEach(x => x && x.classList.toggle('active', on)); }
   function unpin() {
     hidePeek();
-    if (pinned) pinned.classList.remove('active');
+    if (pinned) setActive(pinned, false);
     pinned = null;
     lockedPlace = null;
     tip.classList.remove('pinned');
@@ -961,46 +950,46 @@
     terrEls.forEach(t => t._fill.classList.remove('hl'));
   }
 
-  // a pinned card hangs on a map point: the system itself, or where its territory was clicked
-  function positionTipAtNode(a) {
-    const n = a._n || a._at;
-    const p = mapToScreen(n.x, n.y);
-    placeTip(p.x + 6, p.y + 6);
-  }
-  function showTipAtNode(a, immediate) {
-    const p = mapToScreen(a._n.x, a._n.y);
-    showTip(p.x + 6, p.y + 6, immediate);
-  }
-  function pinNode(a) {
-    hidePeek();
-    if (pinned && pinned !== a) pinned.classList.remove('active');
-    pinned = a;
-    lockedPlace = null;
-    a.classList.add('active');
-    selectHash(a._n.id);
-    fillTip('node', a._n, a._url, true);
-    tip.classList.add('pinned');
-    highlight(a._n.faction);
-    showTipAtNode(a, true);
-  }
-  function pinTerr(g, at) {
-    hidePeek();
-    if (pinned && pinned !== g) pinned.classList.remove('active');
-    pinned = g;
-    lockedPlace = null;
-    g._at = at;
-    g.classList.add('active');
-    selectHash(g._t.id);
-    fillTip('terr', g._t, g._url, true);
-    tip.classList.add('pinned');
-    highlight(g._t.faction);
+  // a card hangs on a map point: the system itself, or where its territory was clicked (a pinned
+  // territory's `_at`). Returns that point on screen, [x, y]
+  function anchorOf(elm) {
+    const at = elm._n || elm._at;
     const p = mapToScreen(at.x, at.y);
-    showTip(p.x + 6, p.y + 6, true);
+    return [p.x + 6, p.y + 6];
   }
+  function positionTipAtNode(a) { placeTip(...anchorOf(a)); }
+  function showTipAtNode(a, immediate) { showTip(...anchorOf(a), immediate); }
+  // pin the card of a system (kind 'node', obj its data) or of a territory (kind 'terr', obj its data,
+  // `at` the map point where it was clicked)
+  function pin(elm, kind, obj, at) {
+    hidePeek();
+    if (pinned && pinned !== elm) setActive(pinned, false);
+    pinned = elm;
+    lockedPlace = null;
+    if (at) elm._at = at;
+    setActive(elm, true);
+    selectHash(obj.id);
+    fillTip(kind, obj, elm._url, true);
+    tip.classList.add('pinned');
+    highlight(obj.faction);
+    showTipAtNode(elm, true);
+  }
+  function pinNode(a) { pin(a, 'node', a._n); }
+  function pinTerr(g, at) { pin(g, 'terr', g._t, at); }
 
   const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
-  let lastPointerType = 'mouse';
-  view$.addEventListener('pointerdown', e => { lastPointerType = e.pointerType; }, true);
+  // a click on a system or territory pins its card and puts its anchor into the address; the wiki is opened
+  // from the card
+  function pinOnClick(layer, sel, pinIt) {
+    layer.addEventListener('click', e => {
+      const t = e.target.closest(sel);
+      if (!t) return;
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return; // modifier click still opens the wiki as a plain link
+      e.preventDefault();
+      if (e.detail > 1) return;
+      pinIt(t, e);
+    });
+  }
 
   nodeLayer.addEventListener('pointerover', e => {
     const a = e.target.closest('.node');
@@ -1015,15 +1004,7 @@
     const a = e.target.closest('.node');
     if (a && !a.contains(e.relatedTarget)) { hovered = null; hidePeek(); hideTip(); }
   });
-  nodeLayer.addEventListener('click', e => {
-    const a = e.target.closest('.node');
-    if (!a) return;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // modifier click still opens the wiki as a plain link
-    // a click pins the card and puts the system's anchor into the address; the wiki is opened from the card
-    e.preventDefault();
-    if (e.detail > 1) return;
-    pinNode(a);
-  });
+  pinOnClick(nodeLayer, '.node', pinNode);
   nodeLayer.addEventListener('focusin', e => {
     const a = e.target.closest('.node');
     if (a && a.matches(':focus-visible')) pinNode(a);
@@ -1044,14 +1025,12 @@
     const g = e.target.closest('.terr');
     if (g && !g.contains(e.relatedTarget)) hideTip();
   });
-  // territories behave like systems: a click pins the card and puts the territory's anchor into the address
-  terrLayer.addEventListener('click', e => {
-    const g = e.target.closest('.terr');
-    if (!g) return;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // modifier click still opens the wiki as a plain link
-    e.preventDefault();
-    if (e.detail > 1) return;
-    pinTerr(g, screenToMap(e.clientX, e.clientY));
+  // territories behave like systems, their card hangs where the territory was clicked. A click from the keyboard
+  // (Enter on the link, a screen reader) has no position (detail 0, clientX/Y 0: the window's corner), so it
+  // opens the territory as a #link to it does: shown whole, the card on a point inside it
+  pinOnClick(terrLayer, '.terr', (g, e) => {
+    if (e.detail === 0) focusTerr(g);
+    else pinTerr(g, screenToMap(e.clientX, e.clientY));
   });
   // click on empty space closes cards and drops the anchor from the address
   view$.addEventListener('click', e => {
@@ -1072,25 +1051,60 @@
     b.onclick = () => setFocus(view$.dataset.focus === f.id ? null : f.id);
     b._fid = f.id;
   });
+  // Two filters from the legend, one faction and one kind of system: a system stays lit only if it
+  // passes both. The faction filter also lights its territories and flag; the kind filter only systems.
+  let typeFilter = null; // key into TYPE_FILTERS
+  function applyFilters() {
+    const fid = view$.dataset.focus || null, test = typeFilter && TYPE_FILTERS[typeFilter];
+    if (typeFilter) view$.dataset.tfocus = typeFilter; else delete view$.dataset.tfocus;
+    nodeEls.forEach(a => a.classList.toggle('focus', (!fid || a.dataset.f === fid) && (!test || test(a._n))));
+  }
   function setFocus(fid) {
     if (fid) view$.dataset.focus = fid; else delete view$.dataset.focus;
     terrEls.forEach(t => { const on = t.dataset.f === fid; t._line.classList.toggle('focus', on); t._fill.classList.toggle('focus', on); });
     deco.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
-    nodeEls.forEach(a => a.classList.toggle('focus', a.dataset.f === fid));
     lgF.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._fid === fid)));
+    applyFilters();
   }
+  function setTypeFilter(key) {
+    typeFilter = key;
+    lgT.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._key === key)));
+    applyFilters();
+  }
+  const TYPE_FILTERS = {
+    populated: n => n.type === 'populated',
+    empty: n => n.type === 'empty',
+    known: n => n.type === 'known',
+    dead: n => n.type === 'dead',
+    double: n => n.mult === 2,
+    triple: n => n.mult === 3,
+    capital: n => n.type === 'capital' || n.type === 'unknown-capital',
+    gestalt: n => n.type === 'gestalt',
+    blackhole: n => n.type === 'blackhole',
+  };
   const lgT = document.getElementById('lg-types');
-  [['populated', 1, 'заселённая'], ['empty', 1, 'пустая'], ['known', 1, 'известная'], ['dead', 1, 'мёртвая'],
-   ['known', 2, 'двойная'], ['known', 3, 'тройная'], ['capital', 1, 'столица'], ['gestalt', 1, 'гештальт'], ['blackhole', 1, 'чёрная дыра']]
-    .forEach(([type, mult, text]) => {
+  [['populated', 'populated', 1, 'заселённая'], ['empty', 'empty', 1, 'пустая'], ['known', 'known', 1, 'известная'],
+   ['dead', 'dead', 1, 'мёртвая'], ['double', 'known', 2, 'двойная'], ['triple', 'known', 3, 'тройная'],
+   ['capital', 'capital', 1, 'столица'], ['gestalt', 'gestalt', 1, 'гештальт'], ['blackhole', 'blackhole', 1, 'чёрная дыра']]
+    .forEach(([key, type, mult, text]) => {
       const li = h('li', null, null, lgT);
-      const s = el('svg', { viewBox: '-9 -7 18 14' }, li);
+      const b = h('button', null, null, li);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', 'false');
+      b.title = `${text} — показать только такие системы`;
+      const s = el('svg', { viewBox: '-9 -7 18 14' }, b);
       marker(s, { type, mult, kind: type === 'capital' || type === 'gestalt' || type === 'blackhole' ? 'special' : 'system' });
-      li.append(text);
+      b.append(text);
+      b.onclick = () => setTypeFilter(typeFilter === key ? null : key);
+      b._key = key;
     });
   document.querySelectorAll('.toggles input').forEach(inp => {
     inp.addEventListener('change', () => {
       view$.classList.toggle('no-' + inp.dataset.layer, !inp.checked);
+      // «границы» off: a territory's card, pinned or still flying in from a link (the address then holds its
+      // exact id), would point at a territory no longer drawn, so it closes as on a click on empty space.
+      // A system's card stays
+      if (inp.dataset.layer === 'territories' && !inp.checked && (pinned ? pinned.matches('.terr') : TERR.has(location.hash.slice(1)))) deselect();
     });
   });
   const lgBtn = document.getElementById('legend-toggle');
@@ -1105,26 +1119,40 @@
   // ---------- search & deep links ----------
   const dl = document.getElementById('sys-list');
   const norm = s => (s || '').toLowerCase().replace(/[’'`.\s-]/g, '').replace(/ё/g, 'е');
-  D.nodes.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach(n => {
+  // findNode walks this order too: a tie goes to the option listed first, whatever the order of the data file
+  const byName = D.nodes.slice().sort((a, b) => a.name.localeCompare(b.name));
+  byName.forEach(n => {
     const o = document.createElement('option');
     o.value = n.ru && norm(n.ru) !== norm(n.name) ? `${n.name} — ${n.ru}` : n.name;
     dl.appendChild(o);
   });
+  // normalised once, not on every search: the input handler looks a query up on every keystroke
+  const searchKeys = byName.map(n => [norm(n.name), norm(n.ru), n.id.replace(/-/g, '')]);
+  const optionValues = new Set([...dl.options].map(o => o.value));
+  // An exact key wins at once; else the shortest key that starts with the query (the closest to a whole name,
+  // in either script); only if none does, the shortest that contains it. Equal lengths go to the option listed first
   function findNode(q) {
     const s = norm(q.split(' — ')[0]);
     const s2 = norm(q);
     if (!s) return null;
-    let best = null;
-    for (const n of D.nodes) {
-      const keys = [norm(n.name), norm(n.ru), n.id.replace(/-/g, '')];
-      if (keys.includes(s) || keys.includes(s2)) return n;
-      if (!best && keys.some(k => k && (k.startsWith(s) || k.includes(s)))) best = n;
+    let best = null, bestL = Infinity;
+    for (let i = 0; i < byName.length; i++) {
+      for (const k of searchKeys[i]) {
+        if (k === s || k === s2) return byName[i];
+        if (k.length < bestL && k.startsWith(s)) { bestL = k.length; best = byName[i]; }
+      }
+    }
+    if (best) return best;
+    for (let i = 0; i < byName.length; i++) {
+      for (const k of searchKeys[i]) if (k.length < bestL && k.includes(s)) { bestL = k.length; best = byName[i]; }
     }
     return best;
   }
   function focusNode(n, k) {
     const a = nodeEls.get(n.id);
     unpin();
+    // pin() writes the anchor on landing; a flight cut short must not leave the previous card's in the address
+    if (location.hash !== '#' + n.id) clearHash();
     flyTo(n.x, n.y, Math.max(view.k, k || 3), 800, () => pinNode(a));
   }
   function selectHash(id) {
@@ -1134,28 +1162,37 @@
     if (!location.hash) return;
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
   }
-  function deselect() { unpin(); clearHash(); }
+  // also cancels a fly-to still on its way: its landing would pin the card again
+  function deselect() { stopMotion(); unpin(); clearHash(); }
   const qi = document.getElementById('q');
   document.getElementById('search').addEventListener('submit', e => {
     e.preventDefault();
     const n = findNode(qi.value);
     qi.classList.toggle('nf', !n);
-    if (n) { focusNode(n); selectHash(n.id); qi.blur(); }
+    if (n) { focusNode(n); qi.blur(); }
   });
   qi.addEventListener('input', () => {
     qi.classList.remove('nf');
-    const exact = [...dl.options].some(o => o.value === qi.value);
-    if (exact) { const n = findNode(qi.value); if (n) { focusNode(n); selectHash(n.id); } }
+    const exact = optionValues.has(qi.value);
+    if (exact) { const n = findNode(qi.value); if (n) focusNode(n); }
   });
+
+  // about
+  const about = document.getElementById('about');
+  document.getElementById('about-btn').onclick = () => (about.showModal ? about.showModal() : about.setAttribute('open', ''));
 
   // keyboard
   addEventListener('keydown', e => {
+    // Keys stay out of the map while About is open (its Esc closes only the dialog) and when Ctrl/Cmd/Alt is
+    // held (page zoom, back/forward). Shift is allowed: `+` is Shift+= on many layouts. Autofill can send a
+    // keydown without a key
+    if (about.hasAttribute('open') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typeof e.key !== 'string') return;
     if (e.target === qi) { if (e.key === 'Escape') qi.blur(); return; }
     if (e.key === '/') { e.preventDefault(); qi.focus(); }
     else if (e.key === '+' || e.key === '=') flyTo(view.x, view.y, view.k * 1.5, 250);
     else if (e.key === '-' || e.key === '_') flyTo(view.x, view.y, view.k / 1.5, 250);
     else if (e.key === '0') resetView();
-    else if (e.key === 'Escape') { deselect(); setFocus(null); }
+    else if (e.key === 'Escape') { deselect(); setTypeFilter(null); setFocus(null); }
     else if (e.key.startsWith('Arrow') && !e.target.closest('.node')) {
       const step = 80 / view.k;
       const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
@@ -1163,14 +1200,18 @@
     }
   });
 
-  // about
-  const about = document.getElementById('about');
-  document.getElementById('about-btn').onclick = () => (about.showModal ? about.showModal() : about.setAttribute('open', ''));
-
   // ---------- starfield ----------
   const canvas = document.getElementById('stars');
   const ctx = canvas.getContext('2d');
-  const stars = { list: [], raf: 0, timer: 0 };
+  // kept by depth: all stars of one depth move and scale alike, so that maths is done once per depth a frame
+  const stars = { depth: [[], [], []], raf: 0, timer: 0 };
+  const STAR_D = [0.08, 0.18, 0.35], STAR_C = ['#ffffff', '#ffd9a8', '#a8c8ff'];
+  // Stars are filled sorted by colour and by alpha rounded to 1/64 (a few 255ths on a pixel, less than one
+  // twinkle step changes), so the fill style changes ~150 times a frame instead of twice for every star.
+  // Each star keeps a fill of its own: one path of many circles per colour and alpha made far fewer calls,
+  // but the GPU antialiased such a path differently (the field came out ~6% dimmer) and took twice as long
+  const STAR_A = 64;
+  const starBins = STAR_C.map(() => Array.from({ length: STAR_A + 1 }, () => [])); // x, y, r of each copy drawn
   // drawn on demand (pan / zoom) plus a slow twinkle, instead of a loop that runs for as long as the tab is open
   function requestStars() {
     if (!stars.raf) stars.raf = requestAnimationFrame(drawStars);
@@ -1183,11 +1224,13 @@
     let seed = 1337;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     const n = Math.round(innerWidth * innerHeight / 2600);
-    stars.list = [];
+    stars.depth = [[], [], []];
     for (let i = 0; i < n; i++) {
-      const depth = [0.08, 0.18, 0.35][i % 3];
-      stars.list.push({ x: rnd() * 4096, y: rnd() * 4096, d: depth, r: 0.35 + rnd() * (depth * 3), a: 0.25 + rnd() * 0.6, p: rnd() * 6.28, s: 0.4 + rnd() * 1.6,
-        c: rnd() < 0.12 ? '#ffd9a8' : rnd() < 0.2 ? '#a8c8ff' : '#ffffff' });
+      const depth = STAR_D[i % 3];
+      const s = { x: rnd() * 4096, y: rnd() * 4096, d: depth, r: 0.35 + rnd() * (depth * 3), a: 0.25 + rnd() * 0.6, p: rnd() * 6.28, s: 0.4 + rnd() * 1.6,
+        c: rnd() < 0.12 ? '#ffd9a8' : rnd() < 0.2 ? '#a8c8ff' : '#ffffff' };
+      s.ci = STAR_C.indexOf(s.c);
+      stars.depth[i % 3].push(s);
     }
   }
   function drawStars(t) {
@@ -1202,23 +1245,38 @@
     // The field repeats every window width/height; when zoomed out below the overview the copies fill the edges
     const rel = view.k / fitK, hw = w / 2, hh = hgt / 2;
     const wrap = (v, m) => ((v % m) + m) % m;
-    for (const s of stars.list) {
-      const z = Math.pow(rel, s.d * 1.3);
-      const u = wrap(s.x - view.x * fitK * s.d * 2.5, w) - hw, v = wrap(s.y - view.y * fitK * s.d * 2.5, hgt) - hh;
-      const r = s.r * Math.min(Math.sqrt(z), 2.2);
-      const tw = motion ? 0.65 + 0.35 * Math.sin(t * 0.001 * s.s + s.p) : 1;
-      ctx.globalAlpha = s.a * tw;
-      ctx.fillStyle = s.c;
-      for (let i = -1; i <= 1; i++) {
-        const x = hw + (u + i * w) * z;
-        if (x < -r || x > w + r) continue;
-        for (let j = -1; j <= 1; j++) {
-          const y = hh + (v + j * hgt) * z;
-          if (y < -r || y > hgt + r) continue;
+    const ts = t * 0.001;
+    for (let di = 0; di < 3; di++) {
+      const d = STAR_D[di], z = Math.pow(rel, d * 1.3), rz = Math.min(Math.sqrt(z), 2.2);
+      const sx = view.x * fitK * d * 2.5, sy = view.y * fitK * d * 2.5;
+      for (const s of stars.depth[di]) {
+        const u = wrap(s.x - sx, w) - hw, v = wrap(s.y - sy, hgt) - hh;
+        const r = s.r * rz;
+        const tw = motion ? 0.65 + 0.35 * Math.sin(ts * s.s + s.p) : 1;
+        const bin = starBins[s.ci][Math.round(s.a * tw * STAR_A)];
+        for (let i = -1; i <= 1; i++) {
+          const x = hw + (u + i * w) * z;
+          if (x < -r || x > w + r) continue;
+          for (let j = -1; j <= 1; j++) {
+            const y = hh + (v + j * hgt) * z;
+            if (y < -r || y > hgt + r) continue;
+            bin.push(x, y, r);
+          }
+        }
+      }
+    }
+    for (let c = 0; c < STAR_C.length; c++) {
+      ctx.fillStyle = STAR_C[c];
+      for (let q = 0; q <= STAR_A; q++) {
+        const bin = starBins[c][q];
+        if (!bin.length) continue;
+        ctx.globalAlpha = q / STAR_A;
+        for (let i = 0; i < bin.length; i += 3) {
           ctx.beginPath();
-          ctx.arc(x, y, r, 0, 6.2832);
+          ctx.arc(bin[i], bin[i + 1], bin[i + 2], 0, 6.2832);
           ctx.fill();
         }
+        bin.length = 0;
       }
     }
     ctx.globalAlpha = 1;
@@ -1264,6 +1322,7 @@
     seedStars();
     apply(true);
   }
+  // browsers already fire `resize` at most once a frame (it runs in the rendering steps), so no throttling here
   addEventListener('resize', onResize);
   computeFit();
   view.k = fitK;
@@ -1297,15 +1356,31 @@
     }
     const k = Math.max(fitK, Math.min(rect.width / (x1 - x0 + 1), rect.height / (y1 - y0 + 1)) * 0.8);
     unpin();
+    if (location.hash !== '#' + g._t.id) clearHash(); // as in focusNode
     flyTo(cx, cy, k, 800, () => pinTerr(g, at));
   }
 
-  const idFromHash = () => decodeURIComponent((location.hash || '').slice(1)).toLowerCase();
+  const idFromHash = () => {
+    let h = (location.hash || '').slice(1);
+    // a malformed escape (`#%E0%A4%A`) throws, which at boot would also lose the hashchange listener below.
+    // The raw text names no id, so it is handled as an unknown one
+    try { h = decodeURIComponent(h); } catch (e) { /* keep the raw text */ }
+    return h.toLowerCase();
+  };
+  // returns whether the id opened a card
   function openFromHash(id) {
     if (NODE.has(id)) focusNode(NODE.get(id));
-    else if (TERR.has(id)) focusTerr(TERR.get(id));
+    // with «границы» off a territory link is ignored, like an unknown id: it would pin a card on nothing
+    // drawn, the very card that switching the toggle off closes
+    else if (TERR.has(id) && !view$.classList.contains('no-territories')) focusTerr(TERR.get(id));
+    else return false;
+    return true;
   }
   const fromHash = idFromHash();
-  if (fromHash) setTimeout(() => openFromHash(fromHash), motion ? 600 : 0);
-  addEventListener('hashchange', () => openFromHash(idFromHash()));
+  // Esc or a click in the wait clears the address, a hashchange has opened its own id: then the link is
+  // dropped. A link naming nothing is only removed from the address, as on hashchange: no card is open yet
+  if (fromHash) setTimeout(() => { if (idFromHash() === fromHash && !openFromHash(fromHash)) clearHash(); }, motion ? 600 : 0);
+  // a hash naming nothing (back to an entry without one, an unknown or malformed id, a territory with
+  // «границы» off) closes the card, so the screen matches the address. deselect's replaceState fires no hashchange
+  addEventListener('hashchange', () => { if (!openFromHash(idFromHash())) deselect(); });
 })();

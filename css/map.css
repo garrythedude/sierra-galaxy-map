@@ -29,7 +29,9 @@ html, body {
    the window drawn, so a pan slides in tiles that already exist instead of redrawing.
    The layers are promoted with translateZ(0), not will-change: transform: Chrome keeps the raster
    resolution of a will-change layer fixed and only stretches it, so zooming in through the viewBox made
-   the constantly animated gateway lines (and at times the borders) soft and blurry */
+   the constantly animated gateway lines (and at times the borders) soft and blurry. map.js gives the heavy
+   layers (#map-bg, #map-deco) will-change only while a zoom scales them as a picture, and drops it when they
+   are drawn anew for the new view */
 .layer { transform: translateZ(0); transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
 /* The SVG layers reach a fixed margin (--pad, set by map.js) beyond the window on every side and are clipped
    there: a pan slides in that margin, already drawn, and a pan past it redraws the layers (see apply()).

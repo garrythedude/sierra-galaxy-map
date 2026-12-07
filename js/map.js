@@ -18,7 +18,9 @@
   const bg = document.getElementById('map-bg');
   const deco = document.getElementById('map-deco');
   const gwSvg = document.getElementById('map-gw');
-  const LAYERS = [bg, deco, gwSvg, svg]; // drawn for the current view through their viewBox; moved together while panning
+  // drawn for the current view through their viewBox, in two sets (see the view section): the light layers
+  // anew on every zoom frame, the heavy ones scaled as a picture while a zoom runs and drawn anew once it stops
+  const LIGHT = [gwSvg, svg], HEAVY = [bg, deco];
   const tip = document.getElementById('tip');
   const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -192,7 +194,7 @@
   // (in #map-deco, under the territory tints and borders)
   const emb = el('g', { class: 'emblem mottos' }, decoBase); // FORBIDDEN AREA, the Dionaea motto
   // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
-  // and the whole layer keeps its size on the map and fades out as the map is zoomed in (see commit()).
+  // and the whole layer keeps its size on the map and fades out as the map is zoomed in (see commitHeavy()).
   const flagLayer = el('g', { class: 'emblem flags' }, decoBase);
   const clipOf = {};
   D.territories.forEach(t => {
@@ -539,11 +541,20 @@
   // `view` is where the map is looked at; `shown` is what the SVG layers were last rendered for (their viewBox).
   // A pan only moves the layers as a whole with a CSS transform: the compositor does that on the GPU from
   // tiles it has already drawn, without redrawing a single path, gradient or mask (the layers have
-  // overflow: visible, so the map beyond the window is already there to slide in). A zoom is drawn anew
-  // every frame: labels, markers and line widths keep their size on screen while the map scales, which a
-  // scaled picture of the map could not do: they would swell with it and snap back afterwards.
+  // overflow: visible, so the map beyond the window is already there to slide in).
+  // A zoom draws the light layers (#map: systems and labels, #map-gw: gateways) anew every frame: labels,
+  // markers and line widths keep their size on screen while the map scales, which a scaled picture of the map
+  // could not do: they would swell with it and snap back afterwards. The heavy layers (#map-bg: grid and glows,
+  // #map-deco: flags, masks, tints and borders) are not: redrawing all four window-sized layers on every frame
+  // went past the GPU tile budget on wide windows, and Chrome showed them with tiles missing, dark rectangles
+  // flickering all over the map while zooming. While a zoom runs they are scaled as a picture, which only
+  // swells their lines a little; they are drawn anew once the zoom stops, or sooner when the picture would be
+  // scaled too far (blurry) or no longer cover the window.
   const view = { x: W / 2, y: H / 2, k: 1 };
-  const shown = { x: NaN, y: NaN, k: NaN };
+  const shown = { x: NaN, y: NaN, k: NaN }; // the light layers
+  const shownH = { x: NaN, y: NaN, k: NaN }; // the heavy layers
+  const HEAVY_MAX_SCALE = 1.25, HEAVY_SETTLE_MS = 150;
+  let heavyTimer = 0;
   let fitK = 1;
   let rect = app.getBoundingClientRect(); // not the SVGs' own: their box moves with the transform
   // the SVG layers reach this far beyond the window on every side (see svg.layer in map.css): the margin a pan
@@ -590,25 +601,76 @@
       const off = n.x < x0 - m || n.x > x0 + vw + m || n.y < y0 - m || n.y > y0 + vh + m;
       if (a._off !== off) { a._off = off; a.classList.toggle('off', off); }
     }
+    placeLight(force);
+    placeHeavy(force);
+  }
+  // whole device pixels, as a layer shifted by a fraction of a pixel is resampled and goes soft
+  function slide(layers, dx, dy) {
+    const dpr = devicePixelRatio || 1, px = v => Math.round(v * dpr) / dpr;
+    const t = `translate(${px(dx)}px, ${px(dy)}px) translateZ(0)`;
+    for (const l of layers) l.style.transform = t;
+  }
+  function placeLight(force) {
     if (force || view.k !== shown.k) { commit(); return; } // NaN (first call) commits too
     // a pure pan: the layers slide over their margin; past it they are drawn anew for the new view
     const dx = (shown.x - view.x) * view.k, dy = (shown.y - view.y) * view.k;
     if (Math.abs(dx) > pad || Math.abs(dy) > pad) { commit(); return; }
-    // whole device pixels, as a layer shifted by a fraction of a pixel is resampled and goes soft
-    const dpr = devicePixelRatio || 1, px = v => Math.round(v * dpr) / dpr;
-    const t = `translate(${px(dx)}px, ${px(dy)}px) translateZ(0)`;
-    for (const l of LAYERS) l.style.transform = t;
+    slide(LIGHT, dx, dy);
   }
-  // render the layers for the current view: new viewBox, no transform
-  function commit() {
-    shown.x = view.x; shown.y = view.y; shown.k = view.k;
-    // the layers' box is the window plus `pad` on every side (see svg.layer in map.css)
+  // the heavy layers, drawn for `shownH`, are moved and scaled onto the current view: a map point p drawn at
+  // c + (p - shownH) * shownH.k (c: the window's centre, which is also the layers' transform origin) must be at
+  // c + (p - view) * view.k
+  function placeHeavy(force) {
+    clearTimeout(heavyTimer); heavyTimer = 0;
+    if (force || !(shownH.k > 0)) { commitHeavy(); return; }
+    const s = view.k / shownH.k;
+    const tx = (shownH.x - view.x) * view.k, ty = (shownH.y - view.y) * view.k;
+    // the layer (the window plus `pad` on every side) must still cover the whole window once moved and scaled
+    const hw = rect.width / 2, hh = rect.height / 2;
+    const covers = tx - s * (hw + pad) <= -hw && tx + s * (hw + pad) >= hw &&
+                   ty - s * (hh + pad) <= -hh && ty + s * (hh + pad) >= hh;
+    if (!covers || s > HEAVY_MAX_SCALE || s < 1 / HEAVY_MAX_SCALE) { commitHeavy(); return; }
+    if (s === 1) { slide(HEAVY, tx, ty); return; } // a pan: as sharp as drawn, nothing to redraw later
+    // will-change while scaled: without it Chrome may raster the layer again at every new scale, the very
+    // redraw this saves; with it the tiles drawn for `shownH` are only stretched (see svg.layer in map.css)
+    const t = `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${s.toFixed(5)}) translateZ(0)`;
+    for (const l of HEAVY) { l.style.willChange = 'transform'; l.style.transform = t; }
+    // drawn anew for the view once the zoom has stopped (no new frame for a moment)
+    heavyTimer = setTimeout(() => { heavyTimer = 0; commitHeavy(); }, HEAVY_SETTLE_MS);
+  }
+  // the layers' box is the window plus `pad` on every side (see svg.layer in map.css)
+  function setViewBox(layers, into) {
+    into.x = view.x; into.y = view.y; into.k = view.k;
     const vw = (rect.width + 2 * pad) / view.k, vh = (rect.height + 2 * pad) / view.k;
     const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
-    for (const l of LAYERS) {
+    for (const l of layers) {
       l.style.transform = ''; // back to translateZ(0)
       l.setAttribute('viewBox', vb);
     }
+  }
+  // flags, distance rings and their scale labels are overview furniture: they dissolve while zooming in
+  const overviewOpacity = k => clamp(1 - (k / fitK - 1.4) / 2.2, 0, 1);
+  function fade(g, fo) {
+    setVar(g, 'opacity', fo.toFixed(3));
+    setVar(g, 'visibility', fo > 0 ? 'visible' : 'hidden');
+  }
+  // render the heavy layers for the current view, with what in them depends on the zoom
+  let lastHK = null;
+  function commitHeavy() {
+    for (const l of HEAVY) l.style.willChange = '';
+    setViewBox(HEAVY, shownH);
+    const k = view.k;
+    if (k === lastHK) return;
+    lastHK = k;
+    setVar(corners, '--fs', (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px');
+    // flags: fixed size on the map, they only dissolve while zooming in. The 10 ly ring dissolves with them,
+    // otherwise it lingers around Sol like a leftover of the SCG flag
+    const fo = overviewOpacity(k);
+    [flagLayer, rings].forEach(g => fade(g, fo));
+  }
+  // render the light layers for the current view: new viewBox, no transform
+  function commit() {
+    setViewBox(LIGHT, shown);
     const k = view.k;
     if (k === lastK) return; // nothing zoom-dependent to update
     // the first zoom ends the intro fade-in: ~300 opacity animations on top of a full redraw of every layer
@@ -625,17 +687,10 @@
     layoutRows(k, lsv);
     // each variable is set on the smallest layer that uses it: a change restyles that layer's subtree only
     const fs = (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px';
-    [scaleLayer, gwLayer, corners].forEach(g => setVar(g, '--fs', fs));
-    // flags: fixed size on the map, they only dissolve while zooming in
-    const rel = k / fitK;
-    const fo = clamp(1 - (rel - 1.4) / 2.2, 0, 1);
-    // distance rings and their scale labels are overview furniture too: they dissolve on the same curve,
-    // otherwise the 10 ly ring lingers around Sol like a leftover of the SCG flag
-    [flagLayer, rings, scaleLayer].forEach(g => {
-      setVar(g, 'opacity', fo.toFixed(3));
-      setVar(g, 'visibility', fo > 0 ? 'visible' : 'hidden');
-    });
-    const near = rel > 2.2;
+    [scaleLayer, gwLayer].forEach(g => setVar(g, '--fs', fs));
+    // the rings' scale labels dissolve with the rings (see commitHeavy())
+    fade(scaleLayer, overviewOpacity(k));
+    const near = k / fitK > 2.2;
     if (view$.classList.contains('near') !== near) view$.classList.toggle('near', near); // close-up only details
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
     if (detail !== lastDetail) { view$.dataset.detail = detail; lastDetail = detail; }

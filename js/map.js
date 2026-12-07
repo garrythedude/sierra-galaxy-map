@@ -437,6 +437,21 @@
     return n.desc ? 1 : 2;
   }
 
+  // Systems that stand a few units apart in a horizontal row. Their markers keep their size on screen, so
+  // zoomed out they ran into one another (Luyten's Star, Procyon and its gestalt are 6-7 units apart): while
+  // the real spacing is less than `gap` px the row is spread to an even `gap` about its middle member, and
+  // its labels are centred on the middle of the row, the underline's tick pointing at the label's own
+  // marker. Zoomed in, the markers are back at their real places (see layoutRows()). The middle member never
+  // moves, so its gateways still meet it
+  const ROWS = [{ ids: ['luytens-star', 'procyon', 'gestalt-procyon'], gap: 14 }];
+  const rows = ROWS.map(r => {
+    const ns = r.ids.map(id => NODE.get(id)).sort((a, b) => a.x - b.x);
+    const mid = (ns.length - 1) / 2;
+    return { gap: r.gap, mid, c: ns[Math.round(mid)].x, members: ns.map(n => ({ n })) };
+  });
+  const rowOf = new Map();
+  rows.forEach(r => r.members.forEach(m => { m.row = r; rowOf.set(m.n.id, m); }));
+
   const animNodes = []; // nodes with animated markers: paused while out of view (see apply())
   sorted.forEach(n => {
     const url = wikiUrl(n.wiki);
@@ -448,10 +463,20 @@
     if (url) { a.setAttribute('href', url); a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
     const g = el('g', { transform: `translate(${n.x + 0.5} ${n.y + 0.5})` }, a);
     const s = el('g', { class: 's' }, g);
-    el('circle', { class: 'hit', r: n.kind === 'system' || n.type === 'gestalt' ? 9 : 12 }, s);
-    marker(s, n);
-    if (!n.nolabel) label(s, n);
+    // a row member's marker and label each sit in a group of their own, shifted along the row
+    const rm = rowOf.get(n.id);
+    const ms = rm ? (rm.ms = el('g', null, s)) : s;
+    const r = n.kind === 'system' || n.type === 'gestalt' ? 9 : 12;
+    // hit circles no wider than the spacing: the neighbours' would cover one another
+    el('circle', { class: 'hit', r: rm ? Math.min(r, rm.row.gap / 2) : r }, ms);
+    marker(ms, n);
+    if (!n.nolabel) {
+      const lw = rm ? (rm.lw = el('g', null, s)) : s;
+      label(lw, n);
+      if (rm) rm.ul = toMeasure[toMeasure.length - 1][1];
+    }
     a._n = n; a._url = url;
+    if (rm) rm.a = a;
     nodeEls.set(n.id, a);
     if (n.type !== 'populated' && n.type !== 'empty' && n.type !== 'known' && n.type !== 'dead') animNodes.push(a);
   });
@@ -463,14 +488,39 @@
   let lastLs = ''; // ls is clamped: past its limits the labels are not touched at all
 
   // underline widths need real text metrics
+  // an underline across the label with the tick towards the marker, at tx along it (0: the middle)
+  function ulPath(ul, tx) {
+    const { half, y, below } = ul._m, x = tx.toFixed(1);
+    return `M${-half.toFixed(1)} ${y}H${half.toFixed(1)}M${x} ${y}V${below ? y - 3 : y + 3}`;
+  }
   function measureLabels() {
     toMeasure.forEach(([t, ul, y, below]) => {
       let w = 30;
       try { w = t.getComputedTextLength(); } catch (e) { /* not rendered */ }
-      const half = w / 2 + 1.5;
-      const tick = below ? `M0 ${y}V${y - 3}` : `M0 ${y}V${y + 3}`;
-      ul.setAttribute('d', `M${-half.toFixed(1)} ${y}H${half.toFixed(1)}${tick}`);
+      ul._m = { half: w / 2 + 1.5, y, below };
+      ul.setAttribute('d', ulPath(ul, 0));
     });
+    layoutRows(); // the row labels' ticks need the widths
+  }
+  // place the rows' markers and labels for the zoom (see ROWS). Inside a system's `.s` group the units are
+  // screen pixels; a label is scaled by the label scale on top of that
+  let rowK = 1, rowLs = 1;
+  function layoutRows(k = rowK, lsv = rowLs) {
+    rowK = k; rowLs = lsv;
+    for (const r of rows) for (let i = 0; i < r.members.length; i++) {
+      const m = r.members[i], d = m.n.x - r.c, g = (i - r.mid) * r.gap / k;
+      // whichever is further from the middle: the even spread or the real place
+      const sx = (Math.abs(g) > Math.abs(d) ? g : d) - d; // map units from its real place
+      m.a._dx = sx; // where the card hangs (anchorOf)
+      const ox = sx * k;
+      m.ms.setAttribute('transform', `translate(${ox.toFixed(2)} 0)`);
+      if (!m.ul || !m.ul._m) continue;
+      // centred on the middle of the row, but never so far off that the tick leaves the underline
+      const lim = Math.max(0, (m.ul._m.half - 4) * lsv);
+      const lx = clamp(-d * k, -lim, lim);
+      m.lw.setAttribute('transform', `translate(${lx.toFixed(2)} 0)`);
+      m.ul.setAttribute('d', ulPath(m.ul, (ox - lx) / lsv));
+    }
   }
 
   // ---------- view (pan / zoom) ----------
@@ -558,8 +608,9 @@
     // (~5 ms); the attribute on the ~290 groups that use it costs about a tenth of that
     const inv = `scale(${(1 / k).toFixed(5)})`;
     for (const e of invEls) e.setAttribute('transform', inv);
-    const ls = `scale(${clamp(0.5 + 0.42 * k, 0.78, 1.2).toFixed(3)})`;
+    const lsv = +clamp(0.5 + 0.42 * k, 0.78, 1.2).toFixed(3), ls = `scale(${lsv})`;
     if (ls !== lastLs) { lastLs = ls; for (const e of scaleEls) e.setAttribute('transform', ls); }
+    layoutRows(k, lsv);
     // each variable is set on the smallest layer that uses it: a change restyles that layer's subtree only
     const fs = (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px';
     [scaleLayer, gwLayer, corners].forEach(g => setVar(g, '--fs', fs));
@@ -886,7 +937,7 @@
   }
   function closeTip() {
     clearTimeout(showTimer); showTimer = 0;
-    clearHighlight();
+    releaseHighlight();
     if (!tipOn) return;
     tipOn = false;
     lastHidden = performance.now();
@@ -933,28 +984,39 @@
     tip.classList.remove('pinned');
     closeTip();
   }
-  let hlTimer = 0;
+  let hlTimer = 0, hlFid = null; // hlFid: the faction lit now
   function highlight(fid) {
     clearTimeout(hlTimer); hlTimer = 0;
+    hlFid = fid;
     terrEls.forEach(t => t._fill.classList.toggle('hl', t.dataset.f === fid));
   }
   // hover intent: a pointer only passing over a system or territory (e.g. GCC's Mirania on the way from SCG
   // to the Alliance) must not flash its whole faction, so the highlight waits for the pointer to settle
   const HL_DELAY = 120;
   function hoverHighlight(fid) {
-    clearTimeout(hlTimer);
+    clearTimeout(hlTimer); hlTimer = 0;
+    // already lit: the pointer went from a territory onto one of its own systems, or back. It stays lit,
+    // instead of fading out on leaving one and in again on the other
+    if (fid === hlFid) return;
     hlTimer = setTimeout(() => highlight(fid), HL_DELAY);
   }
   function clearHighlight() {
     clearTimeout(hlTimer); hlTimer = 0;
+    hlFid = null;
     terrEls.forEach(t => t._fill.classList.remove('hl'));
+  }
+  // the pointer left a territory or system: the highlight goes a moment later, so the pointerover of whatever
+  // it moved onto (sent right after the pointerout) can keep it (see hoverHighlight)
+  function releaseHighlight() {
+    clearTimeout(hlTimer);
+    hlTimer = setTimeout(clearHighlight, 40);
   }
 
   // a card hangs on a map point: the system itself, or where its territory was clicked (a pinned
   // territory's `_at`). Returns that point on screen, [x, y]
   function anchorOf(elm) {
     const at = elm._n || elm._at;
-    const p = mapToScreen(at.x, at.y);
+    const p = mapToScreen(at.x + (elm._dx || 0), at.y);
     return [p.x + 6, p.y + 6];
   }
   function positionTipAtNode(a) { placeTip(...anchorOf(a)); }

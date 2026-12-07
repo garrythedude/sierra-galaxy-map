@@ -63,7 +63,29 @@
     return u;
   }
   const wikiTitle = t => (t ? t.replace(/_/g, ' ').replace('#', ' → ') : '');
-  const polyD = pts => 'M' + pts.map(p => (p[0] + 0.5) + ' ' + (p[1] + 0.5)).join('L') + 'Z';
+  const ringD = pts => 'M' + pts.map(p => (p[0] + 0.5) + ' ' + (p[1] + 0.5)).join('L') + 'Z';
+  // a territory's outline plus its holes (drawn with fill-rule / clip-rule evenodd)
+  const polyD = t => [t.points, ...(t.holes || [])].map(ringD).join('');
+  function inPoly(x, y, pts) {
+    let c = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  }
+  // A neutral zone inside a faction's territory (the space around Kharybdis) is no one's space: it is cut
+  // out of the territory around it as a hole, so it looks like the empty space outside all states
+  // (no tint, no flag, no tooltip) and keeps that faction's border around it
+  D.territories = D.territories.filter(z => {
+    if (!(z.zone && z.faction === 'independent')) return true;
+    const cx = z.points.reduce((a, p) => a + p[0], 0) / z.points.length;
+    const cy = z.points.reduce((a, p) => a + p[1], 0) / z.points.length;
+    const host = D.territories.find(t => t !== z && !t.zone && inPoly(cx, cy, t.points));
+    if (!host) return true;
+    (host.holes || (host.holes = [])).push(z.points);
+    return false;
+  });
 
   // ---------- static layers ----------
   const defs = el('defs', null, bg);
@@ -134,7 +156,7 @@
     const g = el('g', { class: 'terr', 'data-f': t.faction, 'data-tid': t.id }, terrLayer);
     const url = wikiUrl(t.wiki);
     const holder = url ? el('a', { href: url, target: '_blank', rel: 'noopener', class: 'terr-link', 'aria-label': t.name }, g) : g;
-    const d = polyD(t.points);
+    const d = polyD(t);
     const fg = el('g', { class: 'terr-f' + (t.zone ? ' zone' : ''), 'data-f': t.faction }, terrFillLayer);
     el('path', { class: 'terr-fill', d, fill: color }, fg);
     el('path', { class: 'terr-hit', d }, holder);
@@ -180,13 +202,13 @@
   // (in #map-deco, under the territory tints and borders)
   const emb = el('g', { class: 'emblem' }, decoBase);
   // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
-  // and the whole layer shrinks a little and fades out as the map is zoomed in (see apply()).
+  // and the whole layer keeps its size on the map and fades out as the map is zoomed in (see commit()).
   const flagLayer = el('g', { class: 'emblem flags' }, decoBase);
   const clipOf = {};
   D.territories.forEach(t => {
     if (t.zone || t.faction === 'independent') return;
     if (!clipOf[t.faction]) clipOf[t.faction] = el('clipPath', { id: 'clip-' + t.faction }, defs);
-    el('path', { d: polyD(t.points) }, clipOf[t.faction]);
+    el('path', { d: polyD(t), 'clip-rule': 'evenodd' }, clipOf[t.faction]);
   });
   function flag(fid, attrs) {
     const outer = el('g', { class: 'flag-wrap', 'data-f': fid, 'clip-path': clipOf[fid] ? `url(#clip-${fid})` : null }, flagLayer);
@@ -460,6 +482,12 @@
     nodeEls.set(n.id, a);
     if (n.type !== 'populated' && n.type !== 'empty' && n.type !== 'known' && n.type !== 'dead') animNodes.push(a);
   });
+  // scaled for the zoom in commit(): each system as a whole keeps its size on screen (1/k), its label and
+  // the unknown-capital mark grow a little with the zoom (ls). Taken from the map only: the legend icons,
+  // drawn by the same marker(), keep their size
+  const invEls = [...nodeLayer.querySelectorAll('.node > g > .s')];
+  const scaleEls = [...nodeLayer.querySelectorAll('.lb, .mk-z')];
+  let lastLs = ''; // ls is clamped: past its limits the labels are not touched at all
 
   // underline widths need real text metrics
   function measureLabels() {
@@ -505,6 +533,19 @@
     target.style.setProperty(name, value);
   }
   let lastK = null;
+  // While the zoom changes, the layers are drawn anew every frame; with overflow: visible that redraw
+  // covers a huge area beyond the window. #view.zooming clips them to the window (see map.css) until the
+  // zoom has settled, then the margin a pan slides in is drawn once more
+  let zooming = false, zoomTimer = 0;
+  function endZooming() {
+    clearTimeout(zoomTimer);
+    if (zooming) { zooming = false; view$.classList.remove('zooming'); }
+  }
+  function markZooming() {
+    if (!zooming) { zooming = true; view$.classList.add('zooming'); }
+    clearTimeout(zoomTimer);
+    zoomTimer = setTimeout(endZooming, 180);
+  }
   function apply(force) {
     clampView();
     requestStars();
@@ -517,7 +558,11 @@
       const off = n.x < x0 - m || n.x > x0 + vw + m || n.y < y0 - m || n.y > y0 + vh + m;
       if (a._off !== off) { a._off = off; a.classList.toggle('off', off); }
     }
+    // a real zoom step (not the first render, where shown.k is NaN, nor a resize at the same zoom)
+    if (view.k !== shown.k && shown.k === shown.k) markZooming();
     if (force || view.k !== shown.k) { commit(); return; } // NaN (first call) commits too
+    // a pan right after a zoom must not wait for the settle timer: it slides in the margin beyond the window
+    endZooming();
     // a pure pan: whole device pixels, as a layer shifted by a fraction of a pixel is resampled and goes soft
     const dpr = devicePixelRatio || 1, px = v => Math.round(v * dpr) / dpr;
     const t = `translate(${px((shown.x - view.x) * view.k)}px, ${px((shown.y - view.y) * view.k)}px) translateZ(0)`;
@@ -534,13 +579,17 @@
     const k = view.k;
     if (k === lastK) return; // nothing zoom-dependent to update
     lastK = k;
+    // Systems are scaled with a transform attribute on each group, not a CSS variable on #nodes: a custom
+    // property is inherited, so changing it restyled all ~1500 elements of the systems on every zoom frame
+    // (~5 ms); the attribute on the ~290 groups that use it costs about a tenth of that
+    const inv = `scale(${(1 / k).toFixed(5)})`;
+    for (const e of invEls) e.setAttribute('transform', inv);
+    const ls = `scale(${clamp(0.5 + 0.42 * k, 0.78, 1.2).toFixed(3)})`;
+    if (ls !== lastLs) { lastLs = ls; for (const e of scaleEls) e.setAttribute('transform', ls); }
     // each variable is set on the smallest layer that uses it: a change restyles that layer's subtree only
-    const ls = clamp(0.5 + 0.42 * k, 0.78, 1.2);
-    setVar(nodeLayer, '--inv', (1 / k).toFixed(5));
-    setVar(nodeLayer, '--ls', ls.toFixed(3));
     const fs = (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px';
     [scaleLayer, gwLayer, corners].forEach(g => setVar(g, '--fs', fs));
-    // flags: full size at overview, then shrink slightly and dissolve while zooming in
+    // flags: fixed size on the map, they only dissolve while zooming in
     const rel = k / fitK;
     const fo = clamp(1 - (rel - 1.4) / 2.2, 0, 1);
     // distance rings and their scale labels are overview furniture too: they dissolve on the same curve,
@@ -553,19 +602,25 @@
     setVar(ringBox, 'display', fo > 0 ? '' : 'none');
     const near = rel > 2.2;
     if (view$.classList.contains('near') !== near) view$.classList.toggle('near', near); // close-up only details
-    setVar(flagLayer, '--flag-s', clamp(1 - (rel - 1) * 0.1, 0.75, 1).toFixed(2));
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
     if (detail !== lastDetail) { view$.dataset.detail = detail; lastDetail = detail; }
   }
-  // Each ring picture is drawn in screen pixels at the current zoom, so it is as crisp as the rest of the
-  // map; it is redrawn only when the zoom changes. While panning it moves with its layer like everything else
-  function placeRings() {
-    const k = view.k;
-    const cx = rect.width / 2 + (600 - view.x) * k, cy = rect.height / 2 + (600 - view.y) * k;
+  // Each ring picture is drawn in screen pixels at the zoom it was last redrawn for, so at rest it is as
+  // crisp as the rest of the map. While the zoom is changing it is NOT redrawn: the GPU only scales the
+  // finished picture (CSS `scale`, on top of the rotation), and it is redrawn once the zoom has settled.
+  // Redrawing these big rotating layers (thousands of pixels across) on every zoom frame overloaded the
+  // GPU, which then dropped tiles of the other layers for a frame: the borders flickered and blinked out.
+  let ringTimer = 0;
+  function placeRings(settled) {
+    // for the view the layers were last rendered for: the settle timer may fire mid-pan, and the pan
+    // offset is already on #map-rings as a transform
+    const k = shown.k;
+    const cx = rect.width / 2 + (600 - shown.x) * k, cy = rect.height / 2 + (600 - shown.y) * k;
+    const moving = !settled && ringEls[0].D > 0 && ringEls[0].k !== k;
     for (const o of ringEls) {
-      const R = o.r * k, D = Math.ceil(R + 4) * 2; // a few pixels of room for the stroke
-      if (o.D !== D || o.R !== R) {
-        o.D = D; o.R = R;
+      if (!moving && o.k !== k) {
+        const R = o.r * k, D = Math.ceil(R + 4) * 2; // a few pixels of room for the stroke
+        o.k = k; o.D = D;
         o.s.setAttribute('width', D);
         o.s.setAttribute('height', D);
         o.s.setAttribute('viewBox', `0 0 ${D} ${D}`);
@@ -573,8 +628,14 @@
         o.c.setAttribute('cy', D / 2);
         o.c.setAttribute('r', R.toFixed(2));
       }
-      // turned about its own centre, which must sit exactly on Sol
-      o.s.style.translate = `${(cx - D / 2).toFixed(2)}px ${(cy - D / 2).toFixed(2)}px`;
+      const s = k / o.k;
+      o.s.style.scale = s === 1 ? '' : s.toFixed(4);
+      // turned (and scaled) about its own centre, which must sit exactly on Sol
+      o.s.style.translate = `${(cx - o.D / 2).toFixed(2)}px ${(cy - o.D / 2).toFixed(2)}px`;
+    }
+    if (moving) {
+      clearTimeout(ringTimer);
+      ringTimer = setTimeout(() => placeRings(true), 160);
     }
   }
   // pointer and wheel events can arrive many times per frame (high polling-rate mice):
@@ -642,8 +703,12 @@
   }
   const resetView = () => flyTo(W / 2, H / 2, fitK);
 
+  // Map input (wheel, drag, pinch, clicks on empty space) is taken on #view, not on the #map layer: a pan
+  // moves #map with a transform and redraws it only on the next zoom, so after a pan its box no longer
+  // covers the whole window. Space where it slid away from could not be grabbed (only the territories,
+  // drawn beyond the box, could). #view never moves; the systems and territories inside still bubble up to it
   // wheel
-  svg.addEventListener('wheel', e => {
+  view$.addEventListener('wheel', e => {
     e.preventDefault();
     if (!wz) stopMotion(); // a fly-to gives way; an eased zoom in progress takes the new notch on board
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
@@ -653,9 +718,13 @@
   // drag + pinch
   const ptrs = new Map();
   let drag = null, moved = false, pinch = null;
-  svg.addEventListener('pointerdown', e => {
+  view$.addEventListener('pointerdown', e => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     stopMotion();
+    // a primary pointer starts a new gesture: drop any pointer whose release never reached us (the button
+    // let go in another tab or window, or over a panel). A stale one made the next click count as the
+    // second finger of a pinch, i.e. a drag, and every click on empty space was swallowed
+    if (e.isPrimary) { ptrs.clear(); pinch = null; }
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (ptrs.size === 1) {
       drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, id: e.pointerId };
@@ -667,7 +736,7 @@
       drag = null;
     }
   });
-  svg.addEventListener('pointermove', e => {
+  view$.addEventListener('pointermove', e => {
     if (!ptrs.has(e.pointerId)) return;
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinch && ptrs.size >= 2) {
@@ -685,8 +754,8 @@
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!moved && Math.hypot(dx, dy) > 5) {
       moved = true;
-      svg.classList.add('dragging');
-      try { svg.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      view$.classList.add('dragging');
+      try { view$.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       hideTip();
     }
     if (moved) {
@@ -703,13 +772,17 @@
   const endPtr = e => {
     ptrs.delete(e.pointerId);
     if (ptrs.size < 2) pinch = null;
-    if (ptrs.size === 0) { drag = null; svg.classList.remove('dragging'); }
+    if (ptrs.size === 0) { drag = null; view$.classList.remove('dragging'); }
   };
-  svg.addEventListener('pointerup', endPtr);
-  svg.addEventListener('pointercancel', endPtr);
+  // on window, not the map: a button released over a panel must still end the gesture
+  addEventListener('pointerup', endPtr);
+  addEventListener('pointercancel', endPtr);
+  const resetPtrs = () => { ptrs.clear(); pinch = null; drag = null; moved = false; view$.classList.remove('dragging'); };
+  addEventListener('blur', resetPtrs);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetPtrs(); });
   // a drag must not open a link
-  svg.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
-  svg.addEventListener('dblclick', e => {
+  view$.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+  view$.addEventListener('dblclick', e => {
     if (e.target.closest('.node') || e.target.closest('.terr')) return;
     e.preventDefault();
     zoomAt(e.clientX, e.clientY, 2);
@@ -925,7 +998,7 @@
 
   const isTouch = e => e.pointerType === 'touch' || e.pointerType === 'pen';
   let lastPointerType = 'mouse';
-  svg.addEventListener('pointerdown', e => { lastPointerType = e.pointerType; }, true);
+  view$.addEventListener('pointerdown', e => { lastPointerType = e.pointerType; }, true);
 
   nodeLayer.addEventListener('pointerover', e => {
     const a = e.target.closest('.node');
@@ -979,7 +1052,7 @@
     pinTerr(g, screenToMap(e.clientX, e.clientY));
   });
   // click on empty space closes cards and drops the anchor from the address
-  svg.addEventListener('click', e => {
+  view$.addEventListener('click', e => {
     if (!e.target.closest('.node') && !e.target.closest('.terr')) deselect();
   });
 
@@ -1127,15 +1200,30 @@
     if (covered) return;
     const w = innerWidth, hgt = innerHeight;
     ctx.clearRect(0, 0, w, hgt);
+    // Parallax with depth: a pan slides each star by a fraction of the map's own shift (fixed fractions of
+    // the overview scale, so a zoom alone does not slide them), and a zoom spreads them out from the centre
+    // of the window, the nearer ones (larger d) more: the field seems to come towards the viewer.
+    // The field repeats every window width/height; when zoomed out below the overview the copies fill the edges
+    const rel = view.k / fitK, hw = w / 2, hh = hgt / 2;
+    const wrap = (v, m) => ((v % m) + m) % m;
     for (const s of stars.list) {
-      const ox = (s.x - view.x * view.k * s.d) % w, oy = (s.y - view.y * view.k * s.d) % hgt;
-      const x = ox < 0 ? ox + w : ox, y = oy < 0 ? oy + hgt : oy;
+      const z = Math.pow(rel, s.d * 1.3);
+      const u = wrap(s.x - view.x * fitK * s.d * 2.5, w) - hw, v = wrap(s.y - view.y * fitK * s.d * 2.5, hgt) - hh;
+      const r = s.r * Math.min(Math.sqrt(z), 2.2);
       const tw = motion ? 0.65 + 0.35 * Math.sin(t * 0.001 * s.s + s.p) : 1;
       ctx.globalAlpha = s.a * tw;
       ctx.fillStyle = s.c;
-      ctx.beginPath();
-      ctx.arc(x, y, s.r, 0, 6.2832);
-      ctx.fill();
+      for (let i = -1; i <= 1; i++) {
+        const x = hw + (u + i * w) * z;
+        if (x < -r || x > w + r) continue;
+        for (let j = -1; j <= 1; j++) {
+          const y = hh + (v + j * hgt) * z;
+          if (y < -r || y > hgt + r) continue;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, 6.2832);
+          ctx.fill();
+        }
+      }
     }
     ctx.globalAlpha = 1;
     // the slow twinkle needs only ~10 frames a second, and none once the visitor has left the map alone

@@ -31,18 +31,24 @@ html, body {
    resolution of a will-change layer fixed and only stretches it, so zooming in through the viewBox made
    the constantly animated gateway lines (and at times the borders) soft and blurry */
 .layer { transform: translateZ(0); overflow: visible; transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
+/* While the zoom is changing every layer is redrawn each frame, and with overflow: visible the browser
+   rasterizes a huge area beyond the window every time (measured: wheel zoom 35 -> 57 fps, frame 28 -> 14 ms).
+   The class is dropped once the zoom settles (see markZooming() in map.js): a pan needs that margin again */
+#view.zooming .layer { overflow: hidden; }
 #stars { pointer-events: none; }
 
-#map {
-  pointer-events: auto;
+/* the map takes its input on #view, which never moves (see map.js): a pan shifts #map's own box aside */
+#view {
   touch-action: none;
   cursor: grab;
   user-select: none;
   -webkit-user-select: none;
-  --inv: 1;
+}
+#view.dragging { cursor: grabbing; }
+#map {
+  pointer-events: auto;
   --fs: 9px;
 }
-#map.dragging { cursor: grabbing; }
 
 /* ---------- map layers ---------- */
 .grid-minor { stroke: #2a1a08; stroke-width: 1; opacity: .55; }
@@ -54,6 +60,7 @@ html, body {
 .corner { fill: #2bff4a; font-size: calc(var(--fs) * 2.2); opacity: .7; }
 .grid-minor, .grid-major, .axis, .ring, .gw, .terr-line, .terr-gap, .stub, .emb-line { vector-effect: non-scaling-stroke; }
 
+.terr-fill, .terr-hit { fill-rule: evenodd; }
 .terr-fill { opacity: .09; transition: opacity .25s; } /* in #map-deco; #map has the invisible .terr-hit copy */
 /* the invisible copy takes the border's width too, so pointing at a border still finds its territory */
 .terr-hit { fill: transparent; stroke: transparent; stroke-width: 4.2; vector-effect: non-scaling-stroke; }
@@ -98,8 +105,8 @@ html, body {
 }
 
 .node { cursor: pointer; outline: none; }
-.node .s { transform: scale(var(--inv)); }
-.node .lb, .node .mk-z { transform: scale(var(--ls, 1)); }
+/* .s, .lb and .mk-z are scaled for the zoom by map.js with a transform attribute (see commit()): no CSS
+   transform on them, it would override the attribute */
 .deco-fixed { text-transform: uppercase; pointer-events: none; }
 .node .hit { fill: transparent; }
 .lbl { letter-spacing: .02em; text-transform: uppercase; paint-order: stroke; stroke: rgba(0,0,0,.85); stroke-width: 2.5px; }
@@ -137,7 +144,6 @@ html, body {
 #app.idle .pulse, #app.idle .throb { animation: none !important; }
 
 .emblem { pointer-events: none; }
-.flag { transform: scale(var(--flag-s, 1)); transform-box: fill-box; transform-origin: center; }
 .deco-text { font-size: calc(var(--fs) * 1.05); letter-spacing: .06em; text-transform: uppercase; pointer-events: none; }
 
 /* intro */

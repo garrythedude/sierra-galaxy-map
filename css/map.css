@@ -67,7 +67,7 @@ svg.layer {
 .grid-minor, .grid-major, .axis, .ring, .gw, .terr-line, .terr-gap { vector-effect: non-scaling-stroke; }
 
 .terr-fill, .terr-hit { fill-rule: evenodd; }
-.terr-fill { opacity: .09; transition: opacity .25s; } /* in #map-deco; #map has the invisible .terr-hit copy */
+.terr-fill { opacity: .09; } /* in #map-deco; #map has the invisible .terr-hit copy */
 /* the invisible copy takes the border's width too, so pointing at a border still finds its territory */
 .terr-hit { fill: transparent; stroke: transparent; stroke-width: 4.2; vector-effect: non-scaling-stroke; }
 .terr-line { fill: none; stroke-width: 4.2; stroke-linejoin: round; opacity: .95; transition: opacity .25s; }
@@ -76,10 +76,16 @@ svg.layer {
 .terr-v.dashed .terr-line { stroke-dasharray: 2.4 2.4; stroke-width: 4.6; stroke-linejoin: miter; opacity: 1; }
 .terr-v.dashed .terr-gap { stroke-width: 1.4; }
 .terr-link { cursor: pointer; }
-.terr-f.hl .terr-fill { opacity: .2; }
+/* the hovered faction's highlight: a second tint in #map-hl, under the .09 one of #map-deco, at .121 so the two
+   add up to .2 (1 - .91 * .879). Only the layer's own opacity fades: a composited fade that redraws nothing,
+   where fading the tints in #map-deco redrew its borders, flags and masks on every frame (see map.js) */
+.hl-t { fill-rule: evenodd; opacity: .121; }
+#map-hl { opacity: 0; transition: opacity .25s; }
+#map-hl.on { opacity: 1; }
 
 /* what a legend filter leaves out steps back, except the pinned system or territory (.active): its card is open */
 #view[data-focus] :is(.terr-v, .terr-f):not(.focus, .active) { opacity: .25; }
+#view[data-focus] .hl-t:not(.focus, .active) { opacity: calc(.121 * .25); }
 #view:is([data-focus], [data-tfocus]) .node:not(.focus, .active) { opacity: .25; }
 #view:is([data-focus], [data-tfocus]) .gw-g { opacity: .35; }
 /* other factions' flags and the background glows step back, so the highlighted one carries the eye */
@@ -92,15 +98,11 @@ svg.layer {
 .gw-working { stroke: #6a3cff; stroke-dasharray: 2 3; }
 .gw-closed { stroke: #ff2f3a; stroke-dasharray: 2 3; opacity: .9; }
 .gw-unstable { stroke: #ffa502; stroke-dasharray: 2 4; opacity: .5; }
-/* working gateway dashes flow only up close; they are alone in #map-gw, so each frame redraws just these lines.
-   Unstable gateways and their '?' marks are static */
-.anim.near .gw-working { animation: flow 3.2s linear infinite; }
+/* gateways are static: the working ones' dashes no longer flow up close */
 .gw-stub { opacity: .28; }
 .gw-noise { opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
 .near .gw-noise { opacity: 1; visibility: visible; transition: opacity .6s; }
 .gw-note { fill: #ffa502; font-size: calc(var(--fs) * 1.2); opacity: .55; }
-/* the offset must be a whole number of dash periods (2+3), or the loop jumps */
-@keyframes flow { to { stroke-dashoffset: -10; } }
 
 .node { cursor: pointer; outline: none; }
 /* .s, .lb and .mk-z are scaled for the zoom by map.js with a transform attribute (see commit()): no CSS
@@ -115,7 +117,7 @@ svg.layer {
 #view.no-markup :is(.plate, .nebulae, .grid-minor, .grid-major, .axis, .rings, .corners, .scale-labels) { display: none !important; }
 /* «границы»: borders and tints of the territories, the faction flags and the mottos that go with them, and
    #territories, their invisible copies in #map: a hidden territory must not answer hover, click or Tab */
-#view.no-territories :is(#territories, .terr-line, .terr-gap, .terr-fill, .flags, .mottos) { display: none; }
+#view.no-territories :is(#territories, #map-hl, .terr-line, .terr-gap, .terr-fill, .flags, .mottos) { display: none; }
 .rank-2 .lbl, .rank-2 .uline { transition: opacity .2s; }
 #view[data-detail="0"] :is(.rank-1, .rank-2) :is(.lbl, .uline) { opacity: 0; }
 #view[data-detail="1"] .rank-2 :is(.lbl, .uline) { opacity: 0; }

@@ -10,15 +10,16 @@
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#05060a">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/map.css?v=24">
+  <link rel="stylesheet" href="css/map.css?v=26">
 </head>
 <body>
   <div id="app">
     <div id="view">
       <canvas id="stars" aria-hidden="true"></canvas>
       <!-- stacked SVG layers, bottom to top; each is its own GPU layer, so whatever animates in one
-           (gateway flow) is redrawn alone, without the gradients, masks and flags of the others -->
+           (the systems' markers) is redrawn alone, without the gradients, masks and flags of the others -->
       <svg id="map-bg" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
+      <svg id="map-hl" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
       <svg id="map-deco" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
       <svg id="map-gw" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
       <svg id="map" class="layer" role="application" aria-label="Галактическая карта" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -79,6 +80,6 @@
 
   <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
   <script src="data/map-data.js?v=14"></script>
-  <script src="js/map.js?v=25"></script>
+  <script src="js/map.js?v=27"></script>
 </body>
 </html>

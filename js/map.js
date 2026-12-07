@@ -9,16 +9,18 @@
   // The map is a stack of SVG layers, each its own GPU layer (see index.html). Whatever moves is kept apart
   // from the heavy static art, so a frame of animation redraws only the few shapes that actually move:
   //   #map-bg    plate, glows, grid, axes, distance rings      (static)
+  //   #map-hl    the hovered faction's extra tint: shown and hidden by fading the whole layer (see highlight())
   //   #map-deco  corner letters, emblems, flags, territory tints and borders
-  //   #map-gw    gateways                                      (dashes flow up close)
+  //   #map-gw    gateways                                      (static)
   //   #map       systems, scale labels and the invisible territory shapes for the pointer (interactive)
   // Shared state (focus, toggled layers, zoom detail) is set on their common container #view.
   const view$ = document.getElementById('view');
   const svg = document.getElementById('map');
   const bg = document.getElementById('map-bg');
+  const hlSvg = document.getElementById('map-hl');
   const deco = document.getElementById('map-deco');
   const gwSvg = document.getElementById('map-gw');
-  const LAYERS = [bg, deco, gwSvg, svg]; // drawn for the current view through their viewBox; moved together while panning
+  const LAYERS = [bg, hlSvg, deco, gwSvg, svg]; // drawn for the current view through their viewBox; moved together while panning
   const tip = document.getElementById('tip');
   const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -125,12 +127,20 @@
   // #map holds only an invisible copy of each shape, for the pointer. What is seen lives in #map-deco: the
   // tinted fills (above the flags once those are drawn) and the borders above them, so a highlight fade
   // or a hover repaints that layer and never the system labels.
+  // The hover highlight is not drawn there: a highlight that faded the tints in #map-deco redrew that whole
+  // layer (every border, flag and edge mask under the faction's tint) on each frame of the fade, and at overview
+  // zoom the borders of all states flickered whenever a system was hovered. It is a second tint of each
+  // territory in #map-hl, under #map-deco, one group per faction: highlight() shows the faction's group while
+  // the layer is invisible and fades the layer's own CSS opacity, which the compositor does without a redraw
   const terrLayer = el('g', { id: 'territories' }, world);
   const terrFillLayer = el('g', { id: 'terr-fills' }, decoBase);
   const terrLineLayer = el('g', { id: 'terr-lines' }, decoBase);
+  const hlBase = el('g', { id: 'hl' }, hlSvg);
+  const hlGroups = {};
   const terrEls = [];
   D.territories.forEach(t => {
     const color = facColor(t.faction);
+    const hg = hlGroups[t.faction] || (hlGroups[t.faction] = el('g', { class: 'hl-f', 'data-f': t.faction, style: 'display:none' }, hlBase));
     const g = el('g', { class: 'terr', 'data-f': t.faction, 'data-tid': t.id }, terrLayer);
     const url = wikiUrl(t.wiki);
     const holder = url ? el('a', { href: url, target: '_blank', rel: 'noopener', class: 'terr-link', 'aria-label': t.name }, g) : g;
@@ -141,7 +151,8 @@
     const lg = el('g', { class: 'terr-v' + (t.dashed ? ' dashed' : ''), 'data-f': t.faction }, terrLineLayer);
     el('path', { class: 'terr-line', d, stroke: color }, lg);
     el('path', { class: 'terr-gap', d }, lg);
-    g._t = t; g._url = url; g._fill = fg; g._line = lg;
+    const hp = el('path', { class: 'hl-t', d, fill: color, 'data-f': t.faction }, hg);
+    g._t = t; g._url = url; g._fill = fg; g._line = lg; g._hl = hp;
     terrEls.push(g);
   });
   // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards the map edge,
@@ -172,6 +183,7 @@
       if (p.some(([x, y]) => x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2)) {
         g._line.setAttribute('mask', 'url(#edge-fade)');
         g._fill.setAttribute('mask', 'url(#edge-fade)');
+        g._hl.setAttribute('mask', 'url(#edge-fade)'); // the mask is in #map-deco's defs: ids are per document
       }
     });
   })();
@@ -336,7 +348,7 @@
   decoBase.append(terrFillLayer, terrLineLayer); // territory tints and borders over the flags and emblems
 
   // gateways
-  // alone in their layer: the dash flow up close redraws these lines and nothing under or over them
+  // alone in their layer, so a change to them redraws nothing under or over them
   const gwLayer = el('g', { class: 'gw-g' }, gwSvg);
   D.gateways.forEach(g => {
     const a = NODE.get(g.a), b = NODE.get(g.b);
@@ -975,7 +987,7 @@
   }
   // a pinned territory is drawn by its fill and border in #map-deco: they take .active with it, so a legend
   // filter leaves what the card shows lit (see map.css)
-  function setActive(elm, on) { [elm, elm._fill, elm._line].forEach(x => x && x.classList.toggle('active', on)); }
+  function setActive(elm, on) { [elm, elm._fill, elm._line, elm._hl].forEach(x => x && x.classList.toggle('active', on)); }
   function unpin() {
     hidePeek();
     if (pinned) setActive(pinned, false);
@@ -985,14 +997,25 @@
     closeTip();
   }
   let hlTimer = 0, hlFid = null; // hlFid: the faction lit now
+  let hlShown = null, hlHideTimer = 0; // the faction group drawn in #map-hl (it stays while the layer fades out)
+  function showHlGroup(fid) {
+    if (hlShown === fid) return;
+    if (hlShown && hlGroups[hlShown]) hlGroups[hlShown].style.display = 'none';
+    hlShown = fid;
+    if (fid && hlGroups[fid]) hlGroups[fid].style.display = '';
+  }
   function highlight(fid) {
     clearTimeout(hlTimer); hlTimer = 0;
+    clearTimeout(hlHideTimer); hlHideTimer = 0;
     hlFid = fid;
-    terrEls.forEach(t => t._fill.classList.toggle('hl', t.dataset.f === fid));
+    // straight from one faction to another the tint changes place at once, with the layer still shown
+    showHlGroup(fid);
+    hlSvg.classList.toggle('on', !!fid && !!hlGroups[fid]);
   }
   // hover intent: a pointer only passing over a system or territory (e.g. GCC's Mirania on the way from SCG
   // to the Alliance) must not flash its whole faction, so the highlight waits for the pointer to settle
   const HL_DELAY = 120;
+  const HL_FADE_MS = 250; // #map-hl's opacity transition in map.css
   function hoverHighlight(fid) {
     clearTimeout(hlTimer); hlTimer = 0;
     // already lit: the pointer went from a territory onto one of its own systems, or back. It stays lit,
@@ -1003,7 +1026,10 @@
   function clearHighlight() {
     clearTimeout(hlTimer); hlTimer = 0;
     hlFid = null;
-    terrEls.forEach(t => t._fill.classList.remove('hl'));
+    hlSvg.classList.remove('on');
+    // once faded out the group is taken away, so a zoom does not redraw the invisible layer's tints
+    clearTimeout(hlHideTimer);
+    hlHideTimer = setTimeout(() => { hlHideTimer = 0; if (!hlFid) showHlGroup(null); }, HL_FADE_MS + 50);
   }
   // the pointer left a territory or system: the highlight goes a moment later, so the pointerover of whatever
   // it moved onto (sent right after the pointerout) can keep it (see hoverHighlight)
@@ -1123,7 +1149,7 @@
   }
   function setFocus(fid) {
     if (fid) view$.dataset.focus = fid; else delete view$.dataset.focus;
-    terrEls.forEach(t => { const on = t.dataset.f === fid; t._line.classList.toggle('focus', on); t._fill.classList.toggle('focus', on); });
+    terrEls.forEach(t => { const on = t.dataset.f === fid; [t._line, t._fill, t._hl].forEach(x => x.classList.toggle('focus', on)); });
     deco.querySelectorAll('.flag-wrap').forEach(g => g.classList.toggle('focus', g.dataset.f === fid));
     lgF.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._fid === fid)));
     applyFilters();
@@ -1348,7 +1374,7 @@
 
   // ---------- idle ----------
   // With nobody touching the map (or the window in the background) the decorative motion stops: the
-  // capitals' pulses, spinners, gateway flow and star twinkle. A static page costs the GPU
+  // capitals' pulses, spinners and star twinkle. A static page costs the GPU
   // nothing; any mouse move, touch, wheel or key brings it all back at once.
   const IDLE_MS = 30000;
   let lastInput = performance.now(), idleTimer = 0;

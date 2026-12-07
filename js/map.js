@@ -855,9 +855,9 @@
 
   const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
   const ICON_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-  const ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+  const ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
   const COPY_TITLE = 'Скопировать ссылку';
-  const PIN_TITLE = 'Карточка закреплена. Нажмите, чтобы открепить';
+  const CLOSE_TITLE = 'Закрыть карточку';
   const linkTo = id => location.href.split('#')[0] + '#' + id;
 
   async function copyText(text) {
@@ -890,22 +890,22 @@
     });
   }
 
-  // shown left of the copy button on a pinned card; a click unpins it, like a click on empty space
-  function pinButton(box) {
-    const b = h('button', 't-copy t-pin', null, box);
+  // the cross in a pinned card's corner, right of the copy button: closes the card, like a click on empty space
+  function closeButton(box) {
+    const b = h('button', 't-copy t-close', null, box);
     b.type = 'button';
-    b.title = PIN_TITLE;
-    b.setAttribute('aria-label', PIN_TITLE);
-    b.innerHTML = ICON_PIN;
+    b.title = CLOSE_TITLE;
+    b.setAttribute('aria-label', CLOSE_TITLE);
+    b.innerHTML = ICON_CLOSE;
     b.addEventListener('click', () => deselect());
   }
 
-  // `pin`: the card is pinned — it gets the pin and copy-link buttons; its title links to the wiki
+  // `pin`: the card is pinned — it gets the copy-link and close buttons; its title links to the wiki
   function fillTip(kind, obj, url, pin, box = tip) {
     box.textContent = '';
     const f = FAC[obj.faction] || FAC.independent;
     box.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
-    if (pin) { pinButton(box); copyButton(obj.id, box); }
+    if (pin) { copyButton(obj.id, box); closeButton(box); }
     let head;
     if (pin && url) {
       // a pinned card's title is a link to the wiki page too

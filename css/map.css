@@ -238,8 +238,7 @@ h1 span { color: var(--accent); }
 .tip.pinned { pointer-events: auto; }
 @keyframes tipin { from { opacity: 0; scale: .97; } }
 .tip .t-name { font-size: 15px; font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: .04em; }
-.tip a.t-name-link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-.tip a.t-name-link:hover, .tip a.t-name-link:focus-visible { color: var(--accent); text-decoration: underline; outline: none; }
+.tip a.t-name-link, .tip a.t-name-link:hover, .tip a.t-name-link:focus-visible { color: var(--accent); text-decoration: none; outline: none; }
 .tip .t-ru { color: var(--muted); font-size: 12px; margin-left: 6px; text-transform: none; font-weight: 400; }
 .tip .t-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0 6px; }
 .tip .t-tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,.08); color: var(--text); }
@@ -258,8 +257,11 @@ h1 span { color: var(--accent); }
 .tip .t-copy.ok { color: #54ff65; border-color: rgba(84,255,101,.45); }
 .tip .t-copy.fail { color: #ff3b3b; border-color: rgba(255,59,59,.45); }
 .tip .t-copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.tip .t-pin { right: 37px; }
-.tip .t-pin + .t-copy + .t-name { padding-right: 62px; }
+/* a pinned card's corner: the copy button, then the close cross at the very edge */
+.tip .t-copy:not(.t-close) { right: 37px; }
+/* room for the copy and close buttons of a pinned card, kept on a hover card too: pinning only fills it,
+   the title wraps the same and the card keeps its size */
+.tip .t-name { padding-right: 62px; }
 
 dialog {
   max-width: 520px; background: #0b0f18; color: var(--text); border: 1px solid var(--panel-border); border-radius: 12px; padding: 18px 20px; font-size: 13px;

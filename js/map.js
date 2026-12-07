@@ -21,6 +21,7 @@
   const SVG_LAYERS = [bg, deco, gwSvg, svg]; // drawn for the current view through their viewBox
   const LAYERS = [bg, deco, gwSvg, svg]; // moved together while panning
   const tip = document.getElementById('tip');
+  const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
   const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
@@ -128,6 +129,8 @@
   const rings = el('g', { class: 'rings' }, base);
   [100, 300, 500].forEach(r => el('circle', { class: 'ring', cx: 600, cy: 600, r }, rings));
   el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.3' }, rings);
+  // 1 parsec (~3.26 ly) on the scale line: three grid squares east of Sol, under its '1 ps' label
+  el('path', { class: 'scale-tick', d: 'M630 596.5V603.5' }, rings);
   const ringLabels = []; // drawn later, above borders
   [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']].forEach(([x, a, t]) => ringLabels.push([x, a, t]));
   const corners = el('g', { class: 'corners' }, decoBase);
@@ -362,14 +365,10 @@
     const a = NODE.get(s.a);
     el('line', { class: 'gw gw-stub gw-' + s.kind, x1: a.x + 0.5, y1: a.y + 0.5, x2: s.to[0], y2: s.to[1] }, gwLayer);
     if (s.note) {
-      // the far end is lost in interference: a few marks around it, shown only up close (see .near),
-      // fade in and out slowly and out of step with each other
+      // the far end is lost in interference: a few static marks around it, shown only up close (see .near)
       const noise = el('g', { class: 'gw-noise' }, gwLayer);
-      [[4, -5, 11, 0], [13, 4, 14, 4.5], [5, 14, 17, 9]].forEach(([dx, dy, dur, delay]) => {
-        const t = el('text', {
-          class: 'gw-note', x: s.to[0] + dx, y: s.to[1] + dy,
-          style: `animation-duration:${dur}s;animation-delay:-${delay}s`,
-        }, noise);
+      [[4, -5], [13, 4], [5, 14]].forEach(([dx, dy]) => {
+        const t = el('text', { class: 'gw-note', x: s.to[0] + dx, y: s.to[1] + dy }, noise);
         t.textContent = s.note;
       });
     }
@@ -538,6 +537,7 @@
     clampView();
     requestStars();
     if (pinned || hovered) positionTipAtNode(pinned || hovered);
+    if (peekNode) placePeek();
     // animated markers out of view are paused: a running animation keeps the map repainting
     const vw = rect.width / view.k, vh = rect.height / view.k;
     const x0 = view.x - vw / 2, y0 = view.y - vh / 2, m = 20 / view.k;
@@ -753,7 +753,9 @@
 
   const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
   const ICON_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
   const COPY_TITLE = 'Скопировать ссылку';
+  const PIN_TITLE = 'Карточка закреплена. Нажмите, чтобы открепить';
   const linkTo = id => location.href.split('#')[0] + '#' + id;
 
   async function copyText(text) {
@@ -769,8 +771,8 @@
     ta.remove();
     return ok;
   }
-  function copyButton(id) {
-    const b = h('button', 't-copy', null, tip);
+  function copyButton(id, box) {
+    const b = h('button', 't-copy', null, box);
     b.type = 'button';
     b.title = COPY_TITLE;
     b.setAttribute('aria-label', COPY_TITLE);
@@ -786,23 +788,33 @@
     });
   }
 
-  // `pin`: the card is pinned — it gets a copy-link button (systems) and a real wiki link
-  function fillTip(kind, obj, url, pin) {
-    tip.textContent = '';
+  // shown left of the copy button on a pinned card; a click unpins it, like a click on empty space
+  function pinButton(box) {
+    const b = h('button', 't-copy t-pin', null, box);
+    b.type = 'button';
+    b.title = PIN_TITLE;
+    b.setAttribute('aria-label', PIN_TITLE);
+    b.innerHTML = ICON_PIN;
+    b.addEventListener('click', () => deselect());
+  }
+
+  // `pin`: the card is pinned — it gets the pin and copy-link buttons; its title links to the wiki
+  function fillTip(kind, obj, url, pin, box = tip) {
+    box.textContent = '';
     const f = FAC[obj.faction] || FAC.independent;
-    tip.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
-    if (pin) copyButton(obj.id);
+    box.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
+    if (pin) { pinButton(box); copyButton(obj.id, box); }
     let head;
     if (pin && url) {
       // a pinned card's title is a link to the wiki page too
-      head = h('div', 't-name', null, tip);
+      head = h('div', 't-name', null, box);
       const a = h('a', 't-name-link', obj.name, head);
       a.href = url; a.target = '_blank'; a.rel = 'noopener';
     } else {
-      head = h('div', 't-name', obj.name, tip);
+      head = h('div', 't-name', obj.name, box);
     }
     if (kind === 'node' && obj.ru && obj.ru.toLowerCase() !== obj.name.toLowerCase()) h('span', 't-ru', obj.ru, head);
-    const meta = h('div', 't-meta', null, tip);
+    const meta = h('div', 't-meta', null, box);
     if (kind === 'node') {
       h('span', 't-tag t-fac', f.id === 'independent' ? 'Независимая' : f.name, meta);
       let ty = TYPE_RU[obj.type] || obj.type;
@@ -818,18 +830,13 @@
       desc = obj.faction === 'independent' ? 'Независимая система вне территорий крупных фракций.'
         : `Система: ${f.full}.`;
     }
-    if (desc) h('p', 't-desc', desc, tip);
-    const foot = h('div', 't-foot', null, tip);
-    if (pin) {
-      if (url) {
-        const a = h('a', 't-wiki', 'Открыть на вики ↗', foot);
-        a.href = url; a.target = '_blank'; a.rel = 'noopener';
-      }
-    } else {
-      foot.append('Клик — ');
-      h('b', null, 'закрепить карточку', foot);
-    }
+    if (desc) h('p', 't-desc', desc, box);
+    const foot = h('div', 't-foot', null, box);
+    // the wiki link is there on a hover card too (it becomes clickable once the card is pinned)
     if (url) {
+      const a = h('a', 't-wiki', 'Открыть на вики ↗', foot);
+      a.href = url; a.target = '_blank'; a.rel = 'noopener';
+      if (!pin) a.tabIndex = -1;
       const src = h('div', null, wikiTitle(obj.wiki), foot);
       src.style.opacity = '.75';
     } else {
@@ -900,7 +907,37 @@
     if (pinned) return;
     closeTip();
   }
+  // While a card is pinned, hovering another system shows its card too, in a second box that follows the
+  // usual hover rules (it goes when the pointer leaves) and leaves the pinned card where it is
+  let peekNode = null, peekTimer = 0;
+  function placePeek() {
+    const p = mapToScreen(peekNode._n.x, peekNode._n.y);
+    const x = p.x + 6, y = p.y + 6, pad = 14;
+    const tw = peek.offsetWidth, th = peek.offsetHeight;
+    let left = x + pad, top = y + pad;
+    if (left + tw > innerWidth - 8) left = x - tw - pad;
+    if (top + th > innerHeight - 8) top = y - th - pad;
+    peek.style.translate = `${Math.round(Math.max(8, left))}px ${Math.round(Math.max(8, top))}px`;
+  }
+  function showPeek(a) {
+    clearTimeout(peekTimer);
+    const again = !peek.hidden; // moving from one system to the next: no entry animation
+    peekNode = a;
+    fillTip('node', a._n, a._url, false, peek);
+    peek.classList.remove('out');
+    peek.classList.toggle('still', again);
+    peek.hidden = false;
+    placePeek();
+  }
+  function hidePeek() {
+    if (!peekNode) return;
+    peekNode = null;
+    peek.classList.add('out');
+    clearTimeout(peekTimer);
+    peekTimer = setTimeout(() => { peek.hidden = true; peek.classList.remove('out'); }, OUT_MS);
+  }
   function unpin() {
+    hidePeek();
     if (pinned) pinned.classList.remove('active');
     pinned = null;
     lockedPlace = null;
@@ -935,6 +972,7 @@
     showTip(p.x + 6, p.y + 6, immediate);
   }
   function pinNode(a) {
+    hidePeek();
     if (pinned && pinned !== a) pinned.classList.remove('active');
     pinned = a;
     lockedPlace = null;
@@ -946,6 +984,7 @@
     showTipAtNode(a, true);
   }
   function pinTerr(g, at) {
+    hidePeek();
     if (pinned && pinned !== g) pinned.classList.remove('active');
     pinned = g;
     lockedPlace = null;
@@ -967,14 +1006,14 @@
     const a = e.target.closest('.node');
     if (!a || drag && moved || isTouch(e)) return;
     hovered = a;
-    if (pinned) return; // a pinned card stays until empty space is clicked
+    if (pinned) { if (a !== pinned) showPeek(a); return; } // the pinned card stays; this one comes beside it
     fillTip('node', a._n, a._url);
     hoverHighlight(a._n.faction);
     showTipAtNode(a); // anchored to the system, not to the cursor: it stays put while reading
   });
   nodeLayer.addEventListener('pointerout', e => {
     const a = e.target.closest('.node');
-    if (a && !a.contains(e.relatedTarget)) { hovered = null; hideTip(); }
+    if (a && !a.contains(e.relatedTarget)) { hovered = null; hidePeek(); hideTip(); }
   });
   nodeLayer.addEventListener('click', e => {
     const a = e.target.closest('.node');
@@ -1189,7 +1228,7 @@
 
   // ---------- idle ----------
   // With nobody touching the map (or the window in the background) the decorative motion stops: the
-  // capitals' pulses, spinners, gateway flow, ring drift and star twinkle. A static page costs the GPU
+  // capitals' pulses, spinners, gateway flow and star twinkle. A static page costs the GPU
   // nothing; any mouse move, touch, wheel or key brings it all back at once.
   const IDLE_MS = 30000;
   let lastInput = performance.now(), idleTimer = 0;

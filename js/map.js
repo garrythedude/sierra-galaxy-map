@@ -106,7 +106,7 @@
   const base = el('g', { id: 'base' }, bg);
   const decoBase = el('g', { id: 'deco' }, deco);
   const world = el('g', { id: 'world' }, svg);
-  el('rect', { class: 'plate', x: 0, y: 0, width: W, height: H, fill: '#06070c', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, base);
+  el('rect', { class: 'plate', x: 0, y: 0, width: W, height: H, fill: 'none', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, base);
 
   // nebulae
   const neb = el('g', { class: 'emblem nebulae' }, base);
@@ -511,10 +511,15 @@
   const shown = { x: NaN, y: NaN, k: NaN };
   let fitK = 1;
   let rect = app.getBoundingClientRect(); // not the SVGs' own: their box moves with the transform
+  // the SVG layers reach this far beyond the window on every side (see svg.layer in map.css): the margin a pan
+  // slides in without a redraw. Bounded, so the GPU never has to hold tiles for the whole zoomed-in map
+  let pad = 0;
 
   function computeFit() {
     rect = app.getBoundingClientRect();
     fitK = Math.min(rect.width / W, rect.height / H) * 0.97;
+    pad = Math.round(Math.max(rect.width, rect.height) * 0.35);
+    view$.style.setProperty('--pad', pad + 'px');
   }
   function clampView() {
     view.k = clamp(view.k, fitK * 0.8, 12);
@@ -533,19 +538,6 @@
     target.style.setProperty(name, value);
   }
   let lastK = null;
-  // While the zoom changes, the layers are drawn anew every frame; with overflow: visible that redraw
-  // covers a huge area beyond the window. #view.zooming clips them to the window (see map.css) until the
-  // zoom has settled, then the margin a pan slides in is drawn once more
-  let zooming = false, zoomTimer = 0;
-  function endZooming() {
-    clearTimeout(zoomTimer);
-    if (zooming) { zooming = false; view$.classList.remove('zooming'); }
-  }
-  function markZooming() {
-    if (!zooming) { zooming = true; view$.classList.add('zooming'); }
-    clearTimeout(zoomTimer);
-    zoomTimer = setTimeout(endZooming, 180);
-  }
   function apply(force) {
     clampView();
     requestStars();
@@ -558,20 +550,20 @@
       const off = n.x < x0 - m || n.x > x0 + vw + m || n.y < y0 - m || n.y > y0 + vh + m;
       if (a._off !== off) { a._off = off; a.classList.toggle('off', off); }
     }
-    // a real zoom step (not the first render, where shown.k is NaN, nor a resize at the same zoom)
-    if (view.k !== shown.k && shown.k === shown.k) markZooming();
     if (force || view.k !== shown.k) { commit(); return; } // NaN (first call) commits too
-    // a pan right after a zoom must not wait for the settle timer: it slides in the margin beyond the window
-    endZooming();
-    // a pure pan: whole device pixels, as a layer shifted by a fraction of a pixel is resampled and goes soft
+    // a pure pan: the layers slide over their margin; past it they are drawn anew for the new view
+    const dx = (shown.x - view.x) * view.k, dy = (shown.y - view.y) * view.k;
+    if (Math.abs(dx) > pad || Math.abs(dy) > pad) { commit(); return; }
+    // whole device pixels, as a layer shifted by a fraction of a pixel is resampled and goes soft
     const dpr = devicePixelRatio || 1, px = v => Math.round(v * dpr) / dpr;
-    const t = `translate(${px((shown.x - view.x) * view.k)}px, ${px((shown.y - view.y) * view.k)}px) translateZ(0)`;
+    const t = `translate(${px(dx)}px, ${px(dy)}px) translateZ(0)`;
     for (const l of LAYERS) l.style.transform = t;
   }
   // render the layers for the current view: new viewBox, no transform
   function commit() {
     shown.x = view.x; shown.y = view.y; shown.k = view.k;
-    const vw = rect.width / view.k, vh = rect.height / view.k;
+    // the layers' box is the window plus `pad` on every side (see svg.layer in map.css)
+    const vw = (rect.width + 2 * pad) / view.k, vh = (rect.height + 2 * pad) / view.k;
     const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
     for (const l of LAYERS) l.style.transform = ''; // back to translateZ(0)
     for (const l of SVG_LAYERS) l.setAttribute('viewBox', vb);
@@ -837,7 +829,15 @@
     const f = FAC[obj.faction] || FAC.independent;
     tip.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
     if (pin) copyButton(obj.id);
-    const head = h('div', 't-name', kind === 'node' ? obj.name : obj.name, tip);
+    let head;
+    if (pin && url) {
+      // a pinned card's title is a link to the wiki page too
+      head = h('div', 't-name', null, tip);
+      const a = h('a', 't-name-link', obj.name, head);
+      a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    } else {
+      head = h('div', 't-name', obj.name, tip);
+    }
     if (kind === 'node' && obj.ru && obj.ru.toLowerCase() !== obj.name.toLowerCase()) h('span', 't-ru', obj.ru, head);
     const meta = h('div', 't-meta', null, tip);
     if (kind === 'node') {
@@ -1089,7 +1089,6 @@
   document.querySelectorAll('.toggles input').forEach(inp => {
     inp.addEventListener('change', () => {
       view$.classList.toggle('no-' + inp.dataset.layer, !inp.checked);
-      if (inp.dataset.layer === 'markup') requestStars(); // the plate, which hides the stars, comes and goes
     });
   });
   const lgBtn = document.getElementById('legend-toggle');
@@ -1169,7 +1168,7 @@
   // ---------- starfield ----------
   const canvas = document.getElementById('stars');
   const ctx = canvas.getContext('2d');
-  const stars = { list: [], raf: 0, timer: 0, hidden: false };
+  const stars = { list: [], raf: 0, timer: 0 };
   // drawn on demand (pan / zoom) plus a slow twinkle, instead of a loop that runs for as long as the tab is open
   function requestStars() {
     if (!stars.raf) stars.raf = requestAnimationFrame(drawStars);
@@ -1192,12 +1191,7 @@
   function drawStars(t) {
     stars.raf = 0;
     clearTimeout(stars.timer);
-    // the opaque map plate covers the stars: once it fills the window there is nothing to draw or composite
-    const vw = rect.width / view.k, vh = rect.height / view.k;
-    const covered = !view$.classList.contains('no-markup') &&
-      view.x - vw / 2 >= 0 && view.y - vh / 2 >= 0 && view.x + vw / 2 <= W && view.y + vh / 2 <= H;
-    if (covered !== stars.hidden) { stars.hidden = covered; canvas.style.visibility = covered ? 'hidden' : ''; }
-    if (covered) return;
+    // the map plate is transparent: the stars show through the whole map, so they are always drawn
     const w = innerWidth, hgt = innerHeight;
     ctx.clearRect(0, 0, w, hgt);
     // Parallax with depth: a pan slides each star by a fraction of the map's own shift (fixed fractions of

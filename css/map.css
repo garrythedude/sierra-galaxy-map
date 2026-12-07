@@ -30,11 +30,17 @@ html, body {
    The layers are promoted with translateZ(0), not will-change: transform: Chrome keeps the raster
    resolution of a will-change layer fixed and only stretches it, so zooming in through the viewBox made
    the constantly animated gateway lines (and at times the borders) soft and blurry */
-.layer { transform: translateZ(0); overflow: visible; transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
-/* While the zoom is changing every layer is redrawn each frame, and with overflow: visible the browser
-   rasterizes a huge area beyond the window every time (measured: wheel zoom 35 -> 57 fps, frame 28 -> 14 ms).
-   The class is dropped once the zoom settles (see markZooming() in map.js): a pan needs that margin again */
-#view.zooming .layer { overflow: hidden; }
+.layer { transform: translateZ(0); transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
+/* The SVG layers reach a fixed margin (--pad, set by map.js) beyond the window on every side and are clipped
+   there: a pan slides in that margin, already drawn, and a pan past it redraws the layers (see apply()).
+   They used to be overflow: visible, which at close zoom made each layer tens of thousands of pixels across,
+   and toggled to hidden while zooming: every toggle rebuilt the layers' tiles and the GPU, out of tile
+   memory, dropped tiles of whole layers for a frame or two — black flashes while zooming in */
+svg.layer {
+  overflow: hidden;
+  left: calc(-1 * var(--pad, 0px)); top: calc(-1 * var(--pad, 0px));
+  width: calc(100% + 2 * var(--pad, 0px)); height: calc(100% + 2 * var(--pad, 0px));
+}
 #stars { pointer-events: none; }
 
 /* the map takes its input on #view, which never moves (see map.js): a pan shifts #map's own box aside */
@@ -237,6 +243,8 @@ h1 span { color: var(--accent); }
 .tip.pinned { pointer-events: auto; }
 @keyframes tipin { from { opacity: 0; scale: .97; } }
 .tip .t-name { font-size: 15px; font-weight: 700; color: #fff; text-transform: uppercase; letter-spacing: .04em; }
+.tip a.t-name-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.tip a.t-name-link:hover, .tip a.t-name-link:focus-visible { color: var(--accent); text-decoration: underline; outline: none; }
 .tip .t-ru { color: var(--muted); font-size: 12px; margin-left: 6px; text-transform: none; font-weight: 400; }
 .tip .t-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0 6px; }
 .tip .t-tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,.08); color: var(--text); }

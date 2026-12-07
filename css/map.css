@@ -76,12 +76,12 @@ svg.layer {
 .terr-v.dashed .terr-line { stroke-dasharray: 2.4 2.4; stroke-width: 4.6; stroke-linejoin: miter; opacity: 1; }
 .terr-v.dashed .terr-gap { stroke-width: 1.4; }
 .terr-link { cursor: pointer; }
-/* the hovered faction's highlight: a second tint in #map-hl, under the .09 one of #map-deco, at .121 so the two
-   add up to .2 (1 - .91 * .879). Only the layer's own opacity fades: a composited fade that redraws nothing,
-   where fading the tints in #map-deco redrew its borders, flags and masks on every frame (see map.js) */
+/* the hovered faction's highlight: a second tint at the bottom of #map-gw, over the .09 one of #map-deco, at .121
+   so the two add up to .2 (1 - .91 * .879). Its fade redraws only the light #map-gw, where fading the tints in
+   #map-deco redrew its borders, flags and masks on every frame (see map.js) */
 .hl-t { fill-rule: evenodd; opacity: .121; }
-#map-hl { opacity: 0; transition: opacity .25s; }
-#map-hl.on { opacity: 1; }
+.hl-g { opacity: 0; transition: opacity .25s; }
+.hl-g.on { opacity: 1; }
 
 /* what a legend filter leaves out steps back, except the pinned system or territory (.active): its card is open */
 #view[data-focus] :is(.terr-v, .terr-f):not(.focus, .active) { opacity: .25; }
@@ -117,7 +117,7 @@ svg.layer {
 #view.no-markup :is(.plate, .nebulae, .grid-minor, .grid-major, .axis, .rings, .corners, .scale-labels) { display: none !important; }
 /* «границы»: borders and tints of the territories, the faction flags and the mottos that go with them, and
    #territories, their invisible copies in #map: a hidden territory must not answer hover, click or Tab */
-#view.no-territories :is(#territories, #map-hl, .terr-line, .terr-gap, .terr-fill, .flags, .mottos) { display: none; }
+#view.no-territories :is(#territories, .hl-g, .terr-line, .terr-gap, .terr-fill, .flags, .mottos) { display: none; }
 .rank-2 .lbl, .rank-2 .uline { transition: opacity .2s; }
 #view[data-detail="0"] :is(.rank-1, .rank-2) :is(.lbl, .uline) { opacity: 0; }
 #view[data-detail="1"] .rank-2 :is(.lbl, .uline) { opacity: 0; }

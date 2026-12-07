@@ -8,8 +8,7 @@
   const app = document.getElementById('app');
   // The map is a stack of SVG layers, each its own GPU layer (see index.html). Whatever moves is kept apart
   // from the heavy static art, so a frame of animation redraws only the few shapes that actually move:
-  //   #map-bg    plate, glows, grid, axes                      (static)
-  //   #map-rings distance rings: separate pictures the GPU turns (see placeRings())
+  //   #map-bg    plate, glows, grid, axes, distance rings      (static)
   //   #map-deco  corner letters, emblems, flags, territory tints and borders
   //   #map-gw    gateways                                      (dashes flow up close)
   //   #map       systems, scale labels and the invisible territory shapes for the pointer (interactive)
@@ -17,11 +16,10 @@
   const view$ = document.getElementById('view');
   const svg = document.getElementById('map');
   const bg = document.getElementById('map-bg');
-  const ringBox = document.getElementById('map-rings');
   const deco = document.getElementById('map-deco');
   const gwSvg = document.getElementById('map-gw');
   const SVG_LAYERS = [bg, deco, gwSvg, svg]; // drawn for the current view through their viewBox
-  const LAYERS = [bg, ringBox, deco, gwSvg, svg]; // moved together while panning
+  const LAYERS = [bg, deco, gwSvg, svg]; // moved together while panning
   const tip = document.getElementById('tip');
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
@@ -124,18 +122,12 @@
   el('path', { class: 'grid-major', d: major }, base);
   el('path', { class: 'axis', d: `M600 0V${H}M0 600H${W}` }, base);
 
-  // distance rings + scale
-  // The rings turn very slowly about Sol, neighbours in opposite directions. Each one is a picture of its
-  // own (a small separate <svg> in #map-rings) turned by a CSS animation: the GPU draws it once and then only
-  // rotates the finished image, without redrawing anything, on the compositor thread. A circle turning
-  // inside the map's SVG had to be drawn anew on every frame. They are sized and placed in placeRings()
-  const ringEls = [100, 300, 500].map((r, i) => {
-    const s = el('svg', { class: 'ring-rot', style: `animation-duration:${420 + i * 190}s;animation-direction:${i % 2 ? 'reverse' : 'normal'}` }, ringBox);
-    return { r, s, c: el('circle', { class: 'ring' }, s), D: 0 };
-  });
-  // the scale line along the radius stays put, in the background
+  // distance rings + scale: static, drawn with the rest of the background. They used to turn slowly about
+  // Sol as separate GPU pictures in a layer of their own, which cost a whole extra window-sized layer
+  // (and its raster on every zoom) for an effect hardly anyone noticed
   const rings = el('g', { class: 'rings' }, base);
-  el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.75' }, rings);
+  [100, 300, 500].forEach(r => el('circle', { class: 'ring', cx: 600, cy: 600, r }, rings));
+  el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.3' }, rings);
   const ringLabels = []; // drawn later, above borders
   [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']].forEach(([x, a, t]) => ringLabels.push([x, a, t]));
   const corners = el('g', { class: 'corners' }, decoBase);
@@ -518,7 +510,11 @@
   function computeFit() {
     rect = app.getBoundingClientRect();
     fitK = Math.min(rect.width / W, rect.height / H) * 0.97;
-    pad = Math.round(Math.max(rect.width, rect.height) * 0.35);
+    // Kept small: every layer is rasterized whole, margin included, and a zoom redraws all of them at once
+    // (the old tiles stay on screen until the new ones are ready, so the GPU briefly holds both sets). With a
+    // 35% margin a 2560px-wide window made each of the four layers ~13 MP; past the GPU tile budget Chrome
+    // dropped whole layers for a frame while zooming: the backdrop, the flags or everything blinked out
+    pad = Math.round(Math.min(Math.max(rect.width, rect.height) * 0.12, 240));
     view$.style.setProperty('--pad', pad + 'px');
   }
   function clampView() {
@@ -567,9 +563,11 @@
     const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
     for (const l of LAYERS) l.style.transform = ''; // back to translateZ(0)
     for (const l of SVG_LAYERS) l.setAttribute('viewBox', vb);
-    placeRings();
     const k = view.k;
     if (k === lastK) return; // nothing zoom-dependent to update
+    // the first zoom ends the intro fade-in: ~300 opacity animations on top of a full redraw of every layer
+    // per frame was too much right after load, the layers blinked out on the first zoom
+    if (lastK !== null && view$.classList.contains('intro')) view$.classList.remove('intro');
     lastK = k;
     // Systems are scaled with a transform attribute on each group, not a CSS variable on #nodes: a custom
     // property is inherited, so changing it restyled all ~1500 elements of the systems on every zoom frame
@@ -586,49 +584,14 @@
     const fo = clamp(1 - (rel - 1.4) / 2.2, 0, 1);
     // distance rings and their scale labels are overview furniture too: they dissolve on the same curve,
     // otherwise the 10 ly ring lingers around Sol like a leftover of the SCG flag
-    [flagLayer, rings, scaleLayer, ringBox].forEach(g => {
+    [flagLayer, rings, scaleLayer].forEach(g => {
       setVar(g, 'opacity', fo.toFixed(3));
       setVar(g, 'visibility', fo > 0 ? 'visible' : 'hidden');
     });
-    // gone rings are taken out altogether, so their rotation stops instead of turning unseen
-    setVar(ringBox, 'display', fo > 0 ? '' : 'none');
     const near = rel > 2.2;
     if (view$.classList.contains('near') !== near) view$.classList.toggle('near', near); // close-up only details
     const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
     if (detail !== lastDetail) { view$.dataset.detail = detail; lastDetail = detail; }
-  }
-  // Each ring picture is drawn in screen pixels at the zoom it was last redrawn for, so at rest it is as
-  // crisp as the rest of the map. While the zoom is changing it is NOT redrawn: the GPU only scales the
-  // finished picture (CSS `scale`, on top of the rotation), and it is redrawn once the zoom has settled.
-  // Redrawing these big rotating layers (thousands of pixels across) on every zoom frame overloaded the
-  // GPU, which then dropped tiles of the other layers for a frame: the borders flickered and blinked out.
-  let ringTimer = 0;
-  function placeRings(settled) {
-    // for the view the layers were last rendered for: the settle timer may fire mid-pan, and the pan
-    // offset is already on #map-rings as a transform
-    const k = shown.k;
-    const cx = rect.width / 2 + (600 - shown.x) * k, cy = rect.height / 2 + (600 - shown.y) * k;
-    const moving = !settled && ringEls[0].D > 0 && ringEls[0].k !== k;
-    for (const o of ringEls) {
-      if (!moving && o.k !== k) {
-        const R = o.r * k, D = Math.ceil(R + 4) * 2; // a few pixels of room for the stroke
-        o.k = k; o.D = D;
-        o.s.setAttribute('width', D);
-        o.s.setAttribute('height', D);
-        o.s.setAttribute('viewBox', `0 0 ${D} ${D}`);
-        o.c.setAttribute('cx', D / 2);
-        o.c.setAttribute('cy', D / 2);
-        o.c.setAttribute('r', R.toFixed(2));
-      }
-      const s = k / o.k;
-      o.s.style.scale = s === 1 ? '' : s.toFixed(4);
-      // turned (and scaled) about its own centre, which must sit exactly on Sol
-      o.s.style.translate = `${(cx - o.D / 2).toFixed(2)}px ${(cy - o.D / 2).toFixed(2)}px`;
-    }
-    if (moving) {
-      clearTimeout(ringTimer);
-      ringTimer = setTimeout(() => placeRings(true), 160);
-    }
   }
   // pointer and wheel events can arrive many times per frame (high polling-rate mice):
   // only remember the target view there and redraw once per frame

@@ -59,8 +59,8 @@ svg.layer {
 /* ---------- map layers ---------- */
 .grid-minor { stroke: #2a1a08; stroke-width: 1; opacity: .55; }
 .grid-major { stroke: #0f5a1a; stroke-width: 1; opacity: .7; }
-.axis { stroke: #1d8f2c; stroke-width: 1; opacity: .9; }
-.ring { fill: none; stroke: #ffd800; stroke-width: 1.1; opacity: .5; stroke-dasharray: 7 6; stroke-linecap: butt; } /* dashed: a nominal radius, not a border */
+.axis { stroke: #1d8f2c; stroke-width: 1; opacity: .38; } /* background furniture: must read as under the borders, which it is (#map-bg) */
+.ring { fill: none; stroke: #ffd800; stroke-width: 1; opacity: .2; } /* solid and faint: dashes shimmered while zooming */
 .ring-label { fill: #ffd800; font-size: calc(var(--fs) * 1.05); paint-order: stroke; stroke: #05060a; stroke-width: calc(var(--fs) * .35); stroke-linejoin: round; pointer-events: none; }
 .ring-label.below { dominant-baseline: text-before-edge; }
 .corner { fill: #2bff4a; font-size: calc(var(--fs) * 2.2); opacity: .7; }
@@ -140,13 +140,11 @@ svg.layer {
 @keyframes spin { to { transform: rotate(360deg); } }
 .anim .throb { animation: throb 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes throb { 50% { transform: scale(1.25); opacity: .7; } }
-/* a distance ring: its own little picture, turned by the GPU (see placeRings() in map.js) */
-.ring-rot { position: absolute; left: 0; top: 0; overflow: visible; transform-origin: 50% 50%; animation: spin 600s linear infinite; }
 /* animated markers out of view are paused (see apply() in map.js) */
 .node.off * { animation-play-state: paused !important; }
 /* idle (no input for a while, or the window in the background, see map.js): all decorative motion stops,
    so a page left open costs the GPU nothing. Pulses and throbs go back to rest instead of freezing midway */
-#app.idle :is(svg *, .ring-rot) { animation-play-state: paused !important; }
+#app.idle svg * { animation-play-state: paused !important; }
 #app.idle .pulse, #app.idle .throb { animation: none !important; }
 
 .emblem { pointer-events: none; }

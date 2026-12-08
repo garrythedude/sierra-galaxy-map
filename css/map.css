@@ -58,6 +58,21 @@ svg.layer { overflow: hidden; }
 /* contain: strict clips it at its box as overflow: hidden does (without making it a scroll container), and keeps
    whatever moves inside from being laid out against the rest of the page */
 #labels { contain: strict; }
+/* The first thing painted in the label layer is an invisible dot, and it keeps the labels in that one layer.
+   Chrome draws all a layer's content into as few composited layers as it can, but on a display of ordinary
+   density (device pixel ratio under 1.5: Windows at 100-125%), where it holds on to LCD text, it keeps text it
+   believes to lie on an opaque background apart from text that does not. A label wholly outside the layer's box
+   is clipped away to nothing, and text clipped to nothing passes for text on an opaque background (an empty
+   rectangle lies inside any). Zoomed in, the labels painted first are such ones (they come in the order of the
+   data, not of the view), so Chrome took the whole layer for text on an opaque background and refused it every
+   label in view after them: each went into a composited layer of its own or of a few neighbours, ~50 at mid zoom,
+   30, 10, 6 closer in. Each of those was rasterized apart, and Chrome sorted them out anew on every redraw of the
+   labels and every frame of a pan: its compositing update on the main thread took 1.5-4 times as long (up to 2 ms a
+   frame with a card pinned), and zooming lost a few more frames. Text painted first and inside the box, if only a
+   transparent dot, settles that the layer's text lies on no opaque background, and nothing is split off.
+   It draws nothing (transparent, and without the labels' dark stroke), sits in the middle of the box where it is
+   never clipped away, and takes no pointer (#labels takes none, see .layer) */
+#labels::before { content: '.'; position: absolute; left: 50%; top: 50%; color: transparent; -webkit-text-stroke: 0; }
 #stars { pointer-events: none; }
 
 /* the map takes its input on #view, which never moves (see map.js): a pan shifts #map's own box aside */
@@ -145,8 +160,12 @@ svg.layer { overflow: hidden; }
 
 /* a system hovered (also by its label: .hover, see nodeOf() in map.js), pinned or focused from the keyboard */
 .node:is(:hover, .hover, .active, :focus-visible) .mk { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px currentColor); }
-.ring-hover { fill: none; stroke: #fff; stroke-width: 1; opacity: 0; transition: opacity .2s; }
-.node:is(:hover, .hover, .active, :focus-visible) .ring-hover { opacity: .8; }
+/* The ring is not drawn at all while it is transparent: visibility: hidden once it has faded out, visible at once when
+   it fades in. Drawn transparent, it was still painted after the animated parts of its marker, and Chrome put it in
+   a composited layer of its own (see moving() in map.js). pointer-events: stroke keeps its stroke under the pointer
+   as before, whatever its visibility */
+.ring-hover { fill: none; stroke: #fff; stroke-width: 1; opacity: 0; visibility: hidden; pointer-events: stroke; transition: opacity .2s, visibility 0s .2s; }
+.node:is(:hover, .hover, .active, :focus-visible) .ring-hover { opacity: .8; visibility: visible; transition: opacity .2s; }
 
 /* ---------- system labels ----------
    HTML in #labels, one link per system (see label() in map.js), placed by map.js with a transform: translated to
@@ -207,6 +226,14 @@ svg.layer { overflow: hidden; }
 .lb.rank-2 > * { transition: opacity .2s, display .2s allow-discrete; }
 @starting-style { .lb.rank-2 > * { opacity: 0; } }
 
+/* The animated parts of the markers. On the map in Chromium each class is on an HTML box (.mv, in a foreignObject,
+   see moving() in map.js) with the part drawn in an SVG inside it, centred in it; in other browsers and in the
+   legend, on an SVG group. For a box, fill-box is its content box, whose centre is the marker's centre. The foreignObject, the box and its SVG take no
+   pointer (each would take it all over its square), the shapes in them do, as they did when they were in #map's SVG
+   themselves (pointer-events is inherited) */
+.mk foreignObject, .mv, .mv > svg { pointer-events: none; }
+.mv > svg { display: block; }
+.mv > svg > * { pointer-events: visiblePainted; }
 .pulse { fill: none; stroke-width: 1.2; transform-box: fill-box; transform-origin: center; opacity: 0; }
 .anim .pulse { animation: pulse 3s ease-out infinite; }
 @keyframes pulse { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(3.2); opacity: 0; } }
@@ -218,7 +245,8 @@ svg.layer { overflow: hidden; }
 /* animated markers out of view are paused (see apply() in map.js) */
 .node.off * { animation-play-state: paused !important; }
 /* idle (no input for a while, or the window in the background, see map.js): all decorative motion stops,
-   so a page left open costs the GPU nothing. Pulses and throbs go back to rest instead of freezing midway */
+   so a page left open costs the GPU nothing (svg *: the markers' HTML boxes too, they are inside #map). Pulses and
+   throbs go back to rest instead of freezing midway */
 #app.idle svg * { animation-play-state: paused !important; }
 #app.idle .pulse, #app.idle .throb { animation: none !important; }
 

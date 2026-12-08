@@ -414,33 +414,71 @@
   function plus(parent, x, y, color) {
     el('path', { d: `M${x - 2.6} ${y}H${x + 2.6}M${x} ${y - 2.6}V${y + 2.6}`, stroke: color, 'stroke-width': 1.7, 'stroke-linecap': 'square' }, parent);
   }
-  function marker(parent, n) {
+  // The animated parts of the markers (a capital's pulse and spinner, the black hole's swirl, a gestalt's throb, the
+  // unknown capital's dashed ring) are each drawn in a small SVG of its own inside an HTML box, in a <foreignObject>
+  // where the part used to be, and it is the box that CSS animates (.pulse and the others in map.css).
+  // Chrome runs the transform animation of an HTML box on the GPU and nothing else; that of an SVG shape it runs
+  // there too, but it also keeps the page busy for as long as the animation plays: style, paint and a hit test at
+  // the pointer on every frame (~170 a second on a 170 Hz display, at rest too), and every part that changes size
+  // (the pulses and the throbs) was rasterized anew on every frame, ~1500 tiles a second at the overview. Paused (out of
+  // view, see apply()), the box is no longer a composited layer either; the SVG shape stayed one. The box is drawn
+  // once, at the largest size it reaches, and the GPU scales that: the pulse, small, comes out a little crisper than
+  // Chrome drew it as a shape.
+  // The box reaches MOVE units from the marker's centre each way, room enough for the pulse at its widest (5 x 3.2,
+  // with its stroke under 18). The foreignObject clips at it, and that clip is what keeps the rest of #map in one
+  // layer: Chrome takes an animated part to cover, at some point, anything inside its clip, and whatever was drawn
+  // after it and overlapped that went into a composited layer of its own (21 of them at the overview, besides the 18
+  // of the animations). So within a marker the parts that do not move are drawn before those that do: where that
+  // changed the order (a capital's centre, a gestalt's outline, the '?') the parts are of one colour, and the order
+  // shows in no pixel. The hover ring after them is not drawn at all while it is transparent (see .ring-hover).
+  // The boxes are used in Chromium only (Chrome, Edge, Opera...: the engine this was measured in, and the only one
+  // with navigator.userAgentData). WebKit (Safari, every browser on iOS) has long put composited content inside a
+  // foreignObject out of place, without the SVG transforms around it, so elsewhere the parts stay SVG groups, as
+  // they were. So do the legend's icons (live false), which are not animated
+  const MOVE = 20, BOXES = 'userAgentData' in navigator;
+  // `delay`: the animation's delay (a CSS time); `oy`: how far below the marker's centre the part turns and scales
+  // about, as an HTML box (an SVG group does it about the middle of its own box, transform-box: fill-box)
+  function moving(mk, cls, live, delay, oy) {
+    if (!live || !BOXES) {
+      const g = el('g', { class: cls }, mk);
+      if (delay) g.style.animationDelay = delay;
+      return g;
+    }
+    const fo = el('foreignObject', { x: -MOVE, y: -MOVE, width: 2 * MOVE, height: 2 * MOVE }, mk);
+    const box = h('div', 'mv ' + cls, null, fo);
+    box.style.cssText = `width:${2 * MOVE}px;height:${2 * MOVE}px` + (delay ? `;animation-delay:${delay}` : '') +
+      (oy ? `;transform-origin:${MOVE}px ${MOVE + oy}px` : '');
+    return el('svg', { width: 2 * MOVE, height: 2 * MOVE, viewBox: `${-MOVE} ${-MOVE} ${2 * MOVE} ${2 * MOVE}` }, box);
+  }
+  function marker(parent, n, live) {
     const color = TYPE_COLOR[n.type] || '#fff';
     const mk = el('g', { class: 'mk', style: `color:${color}` }, parent);
     if (n.type === 'capital') {
-      el('circle', { class: 'pulse', r: 5, stroke: color, style: `animation-delay:${(Math.random() * 3).toFixed(2)}s` }, mk);
-      const sp = el('g', { class: 'spin' }, mk);
+      el('circle', { r: 2.6, fill: color }, mk);
+      el('circle', { r: 5, stroke: color }, moving(mk, 'pulse', live, (Math.random() * 3).toFixed(2) + 's'));
+      const sp = moving(mk, 'spin', live);
       let d = '';
       for (let i = 0; i < 8; i++) {
         const a = i * Math.PI / 4, r1 = 2.6, r2 = i % 2 ? 5.4 : 7.2;
         d += `M${(r1 * Math.cos(a)).toFixed(2)} ${(r1 * Math.sin(a)).toFixed(2)}L${(r2 * Math.cos(a)).toFixed(2)} ${(r2 * Math.sin(a)).toFixed(2)}`;
       }
       el('path', { d, stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }, sp);
-      el('circle', { r: 2.6, fill: color }, mk);
     } else if (n.type === 'blackhole') {
       el('circle', { r: 6.5, fill: '#000', stroke: color, 'stroke-width': 1.2 }, mk);
-      const sp = el('g', { class: 'spin-fast' }, mk);
+      // the swirl turns about the middle of its own box, which runs from -5 to 2.5 up and down: 1.25 above the black
+      // hole's centre (an HTML box is told so, see moving())
+      const sp = moving(mk, 'spin-fast', live, null, -1.25);
       el('path', { d: 'M-5 0A5 5 0 0 1 5 0M5 0A2.5 2.5 0 0 1 0 0M-5 0A2.5 2.5 0 0 0 0 0', fill: 'none', stroke: color, 'stroke-width': 1.3 }, sp);
     } else if (n.type === 'gestalt') {
       // kept small: the Procyon gestalt sits among SCG systems and must not cover them
-      el('path', { class: 'throb', d: 'M0 -3L3 0L0 3L-3 0Z', fill: color }, mk);
       el('path', { d: 'M0 -4.6L4.6 0L0 4.6L-4.6 0Z', fill: 'none', stroke: color, 'stroke-width': 0.9 }, mk);
+      el('path', { d: 'M0 -3L3 0L0 3L-3 0Z', fill: color }, moving(mk, 'throb', live));
     } else if (n.type === 'unknown-capital') {
       // smaller than the other capitals and shrinks with the labels when zoomed out (see .mk-z)
       const z = el('g', { class: 'mk-z' }, mk);
-      el('circle', { class: 'spin', r: 5, fill: 'none', stroke: color, 'stroke-width': 1, 'stroke-dasharray': '1.6 2' }, z);
       const q = el('text', { 'text-anchor': 'middle', y: 2.6, fill: color, 'font-size': 7.5, 'font-weight': 700 }, z);
       q.textContent = '?';
+      el('circle', { r: 5, fill: 'none', stroke: color, 'stroke-width': 1, 'stroke-dasharray': '1.6 2' }, moving(z, 'spin', live));
     } else {
       const pos = n.mult === 3 ? [[-2.9, 1.8], [2.9, 1.8], [0, -2.6]] : n.mult === 2 ? [[-2.9, 0], [2.9, 0]] : [[0, 0]];
       // ordinary systems stay still: 130 twinkling markers kept the whole map repainting every frame
@@ -525,7 +563,7 @@
     const r = n.kind === 'system' || n.type === 'gestalt' ? 9 : 12;
     // hit circles no wider than the spacing: the neighbours' would cover one another
     el('circle', { class: 'hit', r: rm ? Math.min(r, rm.row.gap / 2) : r }, ms);
-    marker(ms, n);
+    marker(ms, n, true);
     a._n = n; a._url = url;
     if (!n.nolabel) {
       const lb = label(n, a, !!rm);
@@ -635,7 +673,8 @@
     requestStars();
     if (pinned || hovered) positionTipAtNode(pinned || hovered);
     if (peekNode) placePeek();
-    // animated markers out of view are paused: a running animation keeps the map repainting
+    // animated markers out of view are paused: a running animation keeps the compositor drawing frames, and the box
+    // of a paused one is not a composited layer of its own (see moving())
     const vw = rect.width / view.k, vh = rect.height / view.k;
     const x0 = view.x - vw / 2, y0 = view.y - vh / 2, m = 20 / view.k;
     for (const a of animNodes) {
@@ -682,9 +721,10 @@
   // placeHeavy(). It is kept on through the drawings in between, until the zoom stops: put on and taken off on every
   // few frames, it made Chrome rasterize again, at each change, the small layers of the animated markers inside
   // #map (and those overlapping them): 50-60 tiles per drawing at 170 Hz, against 7-19 with it kept on (and ~40
-  // when every frame was drawn). Drawings made with it are rasterized at the scale it was put on at, a few % off
-  // and a little soft, which no one sees while the map moves; it is taken off when the zoom stops, and the map is
-  // then rasterized as sharp as ever (see lightTick())
+  // when every frame was drawn); that was while the markers' moving parts were SVG shapes (see moving()). Drawings
+  // made with it are rasterized at the scale it was put on at, a few % off and a little soft, which no one sees
+  // while the map moves; it is taken off when the zoom stops, and the map is then rasterized as sharp as ever (see
+  // lightTick())
   function setLightWill(on) {
     if (lightWill === on) return;
     lightWill = on;

@@ -8,8 +8,8 @@
   const app = document.getElementById('app');
   // The map is a stack of layers, each its own GPU layer (see index.html). Whatever moves is kept apart
   // from the heavy static art, so a frame of animation redraws only the few shapes that actually move:
-  //   #map-bg    plate, glows, grid, axes, distance rings      (static)
-  //   #map-deco  corner letters, emblems, flags, territory tints and borders
+  //   #map-bg    plate, glows, grid, axes, distance rings, corner letters, mottos  (static)
+  //   #map-deco  flags (the factions' emblems), territory tints and borders
   //   #map-gw    the hovered faction's extra tint, gateways (static)
   //   #map       systems' markers, scale labels and the invisible territory shapes for the pointer (interactive)
   //   #labels    the systems' names and captions: HTML, not SVG (see label())
@@ -121,7 +121,14 @@
   // 1 parsec (~3.26 ly) on the scale line: three grid squares east of Sol, under its '1 ps' label
   el('path', { class: 'scale-tick', d: 'M630 596.5V603.5' }, rings);
   const ringLabels = [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']]; // drawn later, above borders
-  const corners = el('g', { class: 'corners' }, decoBase);
+  // The corner letters and the mottos (see the emblems) belong at the very bottom of #map-deco's picture, and they
+  // are drawn at the end of #map-bg instead, the layer right under it: the stacking is the same. In #map-deco they
+  // split it up close. Chrome merges a layer's shapes into one picture only while that stays compact: up close the
+  // four letters in the map's corners and the mottos along its top edge lie thousands of pixels apart and outside
+  // the window, so the mottos and everything drawn after them (tints, borders, the edge-faded territories) went
+  // into extra composited layers, each rasterized anew on every redraw of a zoom, and left a little soft by it.
+  // In #map-bg nothing is drawn after them: at most the letters themselves split off near the top edge
+  const corners = el('g', { class: 'corners' }, base);
   [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']].forEach(([x, y, t, a]) => {
     const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, corners); tx.textContent = t;
   });
@@ -178,7 +185,13 @@
     };
     grad('fade-t', 0, 0, 0, FT); grad('fade-b', 0, H, 0, H - FB);
     grad('fade-l', 0, 0, FL, 0); grad('fade-r', W, 0, W - FR, 0);
-    const m = el('mask', { id: 'edge-fade', maskUnits: 'userSpaceOnUse', x: -20, y: -20, width: W + 40, height: H + 40 }, fd);
+    // The mask's region is each masked territory's own box with a quarter of it to spare on every side (its content
+    // stays in map units). A mask is drawn as a pass of its own over the whole of its region, in every tile that
+    // region touches: spanning the whole map, as it did, every tile of #map-deco went through the six masks of the
+    // three edge territories on each redraw, wherever they were. The spare quarter is far more than a border's
+    // half width at the farthest zoom out (2.3 px, under 10 map units even on a phone; Ascent's box, the
+    // smallest, is 83 high), and outside the map the gradients fade to nothing anyway: the fade is unchanged
+    const m = el('mask', { id: 'edge-fade', maskUnits: 'objectBoundingBox', x: -0.25, y: -0.25, width: 1.5, height: 1.5 }, fd);
     el('rect', { x: -20, y: -20, width: W + 40, height: H + 40, fill: '#fff' }, m);
     el('rect', { x: -20, y: -20, width: W + 40, height: FT + 20, fill: 'url(#fade-t)' }, m);
     el('rect', { x: -20, y: H - FB, width: W + 40, height: FB + 20, fill: 'url(#fade-b)' }, m);
@@ -195,8 +208,9 @@
   })();
 
   // emblems (decoration)
-  // (in #map-deco, under the territory tints and borders)
-  const emb = el('g', { class: 'mottos' }, decoBase); // FORBIDDEN AREA, the Dionaea motto
+  // The flags are in #map-deco, under the territory tints and borders; the mottos at the end of #map-bg, under
+  // all of #map-deco, as the first thing drawn in it used to be (see the corner letters)
+  const emb = el('g', { class: 'mottos' }, base); // FORBIDDEN AREA, the Dionaea motto
   // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
   // and the whole layer keeps its size on the map and fades out as the map is zoomed in (see commitHeavy()).
   const flagLayer = el('g', { class: 'flags' }, decoBase);
@@ -206,9 +220,18 @@
     if (!clipOf[t.faction]) clipOf[t.faction] = el('clipPath', { id: 'clip-' + t.faction }, defs);
     el('path', { d: polyD(t), 'clip-rule': 'evenodd' }, clipOf[t.faction]);
   });
+  // The fade-out is an opacity on each flag (`.flag-fo`, inside its clip), not one on the whole layer of flags.
+  // Chrome could not draw that group opacity into #map-deco's picture with the clipped (and the Alliance's masked)
+  // flags inside it: while it was below 1, at the zooms where the flags fade, every flag and every tint after
+  // them became a composited layer of its own (about a dozen extra layers), all rasterized anew on each redraw of
+  // the zoom, with the group's opacity laid over them as a whole. Each flag stays inside its own territory and no two
+  // territories overlap, so fading the flags one by one draws exactly what fading them as a group did
+  const flagFades = [];
   function flag(fid, attrs) {
     const outer = el('g', { class: 'flag-wrap', 'data-f': fid, 'clip-path': clipOf[fid] ? `url(#clip-${fid})` : null }, flagLayer);
-    return el('g', Object.assign({ class: 'flag' }, attrs || {}), outer);
+    const fo = el('g', { class: 'flag-fo' }, outer);
+    flagFades.push(fo);
+    return el('g', Object.assign({ class: 'flag' }, attrs || {}), fo);
   }
   // left branch of the SCG laurel wreath, traced leaf by leaf from the SCG flag (sun centred on 600 600)
   const LAUREL_L = 'M554.1 549L554.7 549L554.7 549.6L554.1 550.2L553.5 555L550.5 561.6L546.9 565.2L543.3 567L540.9 567L539.7 567.6L539.7 562.2L540.3 561.6L540.3 560.4L541.5 558L546.3 553.2L548.1 552.6L549.3 551.4ZM532.5 553.8L534.3 556.8L534.3 558L536.1 561.6L536.1 563.4L536.7 564L536.7 570L536.1 570.6L536.1 571.8L534.9 574.2L531.9 577.2L530.1 575.4L528.3 571.8L528.3 570L527.7 569.4L527.7 565.2L528.3 564.6L528.3 562.8L528.9 562.2L529.5 559.2L530.7 557.4L530.7 556.2ZM549.9 567.6L551.7 567.6L551.1 568.2L550.5 571.2L548.7 574.2L548.7 575.4L547.5 576.6L546.3 579L542.1 582.6L540.9 582.6L538.5 583.8L534.9 583.8L534.9 580.2L535.5 579.6L535.5 578.4L536.7 576L540.9 571.8L541.5 571.8L542.7 570.6L545.1 569.4L546.3 569.4L548.1 568.2L549.3 568.2ZM522.3 573L522.9 573L522.9 573.6L524.7 575.4L524.7 576L527.1 579L528.3 581.4L528.3 582.6L529.5 584.4L529.5 591L527.1 595.8L525.9 595.8L522.9 592.8L522.9 592.2L521.7 591L521.7 589.8L520.5 587.4L520.5 579.6L521.1 579L521.1 576.6L521.7 576L521.7 574.2ZM541.5 585L542.1 585L542.1 589.2L541.5 589.8L541.5 593.4L540.9 594L539.7 598.8L536.1 603L535.5 603L533.1 604.8L530.1 605.4L529.5 604.2L529.5 599.4L530.1 598.8L530.1 597L531.3 594.6L532.5 593.4L532.5 592.8L537.3 588L537.9 588ZM515.1 594L516.9 594.6L518.1 595.8L520.5 597L525.9 602.4L527.7 606L527.7 608.4L528.3 609L528.3 610.2L527.7 610.8L527.7 613.8L525.9 613.8L522.3 612L518.7 608.4L516.9 604.8L516.9 603.6L516.3 603L516.3 601.2L515.7 600.6L515.7 597.6L515.1 597ZM540.9 601.8L541.5 601.8L541.5 603.6L542.1 604.2L542.1 607.8L542.7 608.4L542.1 615.6L541.5 616.2L541.5 617.4L540.3 619.8L537.3 622.8L536.7 622.8L535.5 624L534.3 624L533.1 622.2L533.1 620.4L532.5 619.8L532.5 615L533.1 614.4L533.7 611.4L534.9 610.2L535.5 608.4ZM513.3 613.8L520.5 615L527.7 618.6L528.9 619.8L531.3 624L531.9 627.6L530.7 628.2L528.3 628.2L527.7 627.6L525.3 627.6L521.7 625.8L515.7 619.2ZM544.5 619.2L545.1 619.2L545.7 620.4L545.7 622.2L546.3 622.8L546.3 624.6L546.9 625.2L546.9 628.8L547.5 629.4L547.5 631.8L546.9 632.4L546.9 634.8L545.1 638.4L541.5 642L540.3 642L539.1 640.2L539.1 639L537.9 636.6L537.9 631.8L538.5 631.2L539.1 628.2L541.5 623.4L544.5 619.8ZM516.3 629.4L524.7 630L525.3 630.6L526.5 630.6L527.1 631.2L528.3 631.2L530.7 632.4L533.7 634.8L536.7 640.8L536.1 641.4L531.3 642L530.7 641.4L528.3 641.4L524.7 639.6L518.7 633.6L518.7 633L516.9 631.2ZM552.3 630L552.9 630L555.9 636L556.5 639.6L557.1 640.2L557.1 646.8L556.5 647.4L555.9 649.8L552.9 653.4L551.7 652.8L551.7 652.2L549.3 649.2L549.3 648L548.7 647.4L548.7 644.4L548.1 643.8L548.7 642.6L548.7 639L549.3 638.4L550.5 633.6ZM561.3 639.6L566.7 645L566.7 645.6L567.9 646.8L570.3 651L570.3 652.8L570.9 653.4L570.9 657L570.3 657.6L570.3 659.4L569.1 661.8L566.7 661.2L563.1 657.6L561.3 654L561.3 651.6L560.7 651L560.7 642L561.3 641.4ZM530.7 644.4L535.5 644.4L536.1 645L539.1 645L539.7 645.6L540.9 645.6L543.3 647.4L543.9 647.4L545.7 649.2L547.5 652.8L545.7 654L543.9 654L543.3 654.6L539.1 654.6L538.5 654L536.7 654L531.3 651L525.3 645.6L525.9 645L530.1 645ZM573.3 652.2L577.5 652.8L578.1 653.4L581.1 654L585.9 656.4L589.5 660L590.7 662.4L590.7 663.6L591.3 664.2L591.3 667.2L585.9 667.2L582.3 665.4L578.1 661.2L578.1 660.6L575.7 657.6L574.5 655.2L574.5 654ZM547.5 656.4L552.3 656.4L552.9 657L554.7 657L558.9 659.4L561.3 662.4L560.1 663.6L557.7 664.8L556.5 664.8L555.9 665.4L549.9 665.4L549.3 664.8L547.5 664.8L544.5 663L543.3 663L542.1 661.8L540.3 661.2L538.5 659.4L537.9 659.4L538.5 658.8L539.7 658.8L542.1 657.6L546.9 657ZM564.3 665.4L571.5 665.4L572.1 666L574.5 666.6L576.9 668.4L573.3 672L569.7 673.8L567.3 673.8L566.7 674.4L559.5 673.8L558.9 673.2L557.1 673.2L556.5 672.6L553.5 672L553.5 671.4L554.1 671.4L557.7 668.4ZM585.3 670.8L591.3 672L593.7 673.8L590.1 678L586.5 679.8L585.3 679.8L584.7 680.4L576.3 680.4L575.7 679.8L570.9 679.2L570.9 678.6L572.7 676.8L573.3 676.8L576.9 673.8L580.5 672L581.7 672L582.3 671.4L584.7 671.4Z';
@@ -351,7 +374,7 @@
     return d;
   }
 
-  decoBase.append(terrFillLayer, terrLineLayer); // territory tints and borders over the flags and emblems
+  decoBase.append(terrFillLayer, terrLineLayer); // territory tints and borders over the flags
 
   // gateways
   // in their own layer with only the hover tint under them (see the territories), away from the heavy art
@@ -741,9 +764,12 @@
     lastHK = k;
     setVar(corners, '--fs', (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px');
     // flags: fixed size on the map, they only dissolve while zooming in. The 10 ly ring dissolves with them,
-    // otherwise it lingers around Sol like a leftover of the SCG flag
+    // otherwise it lingers around Sol like a leftover of the SCG flag. The flags' opacity is set on each flag, their
+    // visibility on the layer of flags (see flag())
     const fo = overviewOpacity(k);
-    [flagLayer, rings].forEach(g => fade(g, fo));
+    fade(rings, fo);
+    setVar(flagLayer, 'visibility', fo > 0 ? 'visible' : 'hidden');
+    for (const g of flagFades) setVar(g, 'opacity', fo.toFixed(3));
   }
   // the label scale: the labels (and the unknown-capital mark) grow a little with the zoom. In steps of 1/50, so
   // that a zoom changes it only now and then: text drawn at a new size has its glyphs rasterized anew

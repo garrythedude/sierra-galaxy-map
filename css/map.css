@@ -33,8 +33,17 @@ html, body {
    the constantly animated gateway lines (and at times the borders) soft and blurry. map.js gives the heavy
    layers (#map-bg, #map-deco) will-change only while a zoom scales them as a picture, and drops it when they
    are drawn anew for the new view; the light ones have it while a zoom shows them as a picture between their
-   drawings on a fast display, and lose it when the zoom stops (see placeLight()) */
-.layer { transform: translateZ(0); transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
+   drawings on a fast display, and lose it when the zoom stops (see placeLight()).
+   translateZ(0) alone is not enough to keep a layer its own: Chrome treats a 3D transform that is really a 2D
+   translation as a weak reason, and a layer with nothing composited inside it (no running animation, no
+   overlapping layer of its own) may be "decomposited", its transform folded into a layer of the page. A pan then
+   moves its content inside that page layer instead of moving a layer, and Chrome rasterizes the whole of it again
+   on every frame of the drag: which layer it was depended on the view (#map-gw with the gateways and the hovered
+   or pinned faction's tint, #map-deco with all the borders and tints, ...). Up close with a faction's tint shown
+   that was the whole window, 170 times a second (GPU ~26% against ~13%), which is why panning lagged only with
+   «границы» on. backface-visibility: hidden is a strong reason that changes nothing on screen (the layers are
+   never turned around) and, unlike will-change, leaves the raster resolution free to follow the zoom */
+.layer { transform: translateZ(0); backface-visibility: hidden; transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
 /* The SVG layers reach a fixed margin (--pad, set by map.js) beyond the window on every side and are clipped
    there: a pan slides in that margin, already drawn, and a pan past it redraws the layers (see placeLight() in map.js).
    They used to be overflow: visible, which at close zoom made each layer tens of thousands of pixels across,
@@ -76,8 +85,14 @@ svg.layer { overflow: hidden; }
 
 .terr-fill, .terr-hit { fill-rule: evenodd; }
 .terr-fill { opacity: .09; } /* in #map-deco; #map has the invisible .terr-hit copy */
-/* the invisible copy takes the border's width too, so pointing at a border still finds its territory */
-.terr-hit { fill: transparent; stroke: transparent; stroke-width: 4.2; vector-effect: non-scaling-stroke; }
+/* The invisible copy takes the border's width too, so pointing at a border still finds its territory.
+   It is not drawn at all: visibility: hidden keeps it out of the picture, and pointer-events: all keeps its fill and
+   its stroke under the pointer just the same (the values of fill, stroke and visibility do not count for `all`).
+   Only painted in transparent colours, it was still drawn into every tile of #map it covers, and up close a
+   territory covers them all: each redraw of the light layers (~60 a second while a zoom runs, and every pan past
+   `pad`) rasterized the whole of #map instead of the few tiles that hold markers. The transparent fill and stroke
+   stay: the focus ring of a territory link reached by Tab is drawn around them, stroke included */
+.terr-hit { fill: transparent; stroke: transparent; visibility: hidden; pointer-events: all; stroke-width: 4.2; vector-effect: non-scaling-stroke; }
 .terr-line { fill: none; stroke-width: 4.2; stroke-linejoin: round; opacity: .95; }
 .terr-gap { fill: none; stroke: var(--bg); stroke-width: 1.6; stroke-linejoin: round; }
 /* dotted double line, like the Forbidden area on Baymap.png: square dots in two rows split by the gap line */

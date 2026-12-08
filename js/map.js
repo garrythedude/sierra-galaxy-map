@@ -6,21 +6,24 @@
   const NS = 'http://www.w3.org/2000/svg';
   const W = D.size[0], H = D.size[1];
   const app = document.getElementById('app');
-  // The map is a stack of SVG layers, each its own GPU layer (see index.html). Whatever moves is kept apart
+  // The map is a stack of layers, each its own GPU layer (see index.html). Whatever moves is kept apart
   // from the heavy static art, so a frame of animation redraws only the few shapes that actually move:
   //   #map-bg    plate, glows, grid, axes, distance rings      (static)
   //   #map-deco  corner letters, emblems, flags, territory tints and borders
   //   #map-gw    the hovered faction's extra tint, gateways (static)
-  //   #map       systems, scale labels and the invisible territory shapes for the pointer (interactive)
+  //   #map       systems' markers, scale labels and the invisible territory shapes for the pointer (interactive)
+  //   #labels    the systems' names and captions: HTML, not SVG (see label())
   // Shared state (focus, toggled layers, zoom detail) is set on their common container #view.
   const view$ = document.getElementById('view');
   const svg = document.getElementById('map');
   const bg = document.getElementById('map-bg');
   const deco = document.getElementById('map-deco');
   const gwSvg = document.getElementById('map-gw');
-  // drawn for the current view through their viewBox, in two sets (see the view section): the light layers
-  // anew on every zoom frame, the heavy ones scaled as a picture while a zoom runs and drawn anew once it stops
-  const LIGHT = [gwSvg, svg], HEAVY = [bg, deco];
+  const lblLayer = document.getElementById('labels');
+  // drawn for the current view, in two sets (see the view section): the light layers anew up to ~60 times a
+  // second while a zoom runs (the SVG ones through their viewBox, the labels by commit()), the heavy ones scaled
+  // as a picture while a zoom runs and drawn anew once it stops
+  const LIGHT = [gwSvg, svg, lblLayer], HEAVY = [bg, deco];
   const tip = document.getElementById('tip');
   const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -94,7 +97,7 @@
   el('rect', { class: 'plate', x: 0, y: 0, width: W, height: H, fill: 'none', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, base);
 
   // nebulae
-  const neb = el('g', { class: 'emblem nebulae' }, base);
+  const neb = el('g', { class: 'nebulae' }, base);
   [[790, 640, 260, 'g-neb-red'], [600, 600, 330, 'g-neb-org'], [220, 560, 230, 'g-neb-teal'], [1000, 230, 300, 'g-neb-yel'],
    [910, 470, 120, 'g-neb-pur'], [430, 800, 120, 'g-neb-org']]
     .forEach(([cx, cy, r, f]) => el('circle', { cx, cy, r, fill: `url(#${f})` }, neb));
@@ -157,6 +160,7 @@
     g._t = t; g._url = url; g._fill = fg; g._line = lg; g._hl = hp;
     terrEls.push(g);
   });
+  const TERR = new Map(terrEls.map(g => [g._t.id, g])); // by id, for deep links and the layer toggle
   // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards the map edge,
   // so they read as going on beyond it instead of ending at a hard line
   (function edgeFade() {
@@ -192,10 +196,10 @@
 
   // emblems (decoration)
   // (in #map-deco, under the territory tints and borders)
-  const emb = el('g', { class: 'emblem mottos' }, decoBase); // FORBIDDEN AREA, the Dionaea motto
+  const emb = el('g', { class: 'mottos' }, decoBase); // FORBIDDEN AREA, the Dionaea motto
   // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
   // and the whole layer keeps its size on the map and fades out as the map is zoomed in (see commitHeavy()).
-  const flagLayer = el('g', { class: 'emblem flags' }, decoBase);
+  const flagLayer = el('g', { class: 'flags' }, decoBase);
   const clipOf = {};
   D.territories.forEach(t => {
     if (t.faction === 'independent') return;
@@ -306,16 +310,16 @@
     el('path', { d: 'M70 237L210 131', 'stroke-width': 7, 'stroke-linecap': 'round' }, vx);
     el('path', { d: 'M140 118V250', 'stroke-width': 14 }, vx);
 
-    const deco = (x, y, txt, color, size, extra) => {
+    const decoText = (x, y, txt, color, size, extra) => {
       const t = el('text', Object.assign({ x, y, fill: color, 'font-size': size, 'text-anchor': 'middle', class: 'deco-fixed' }, extra || {}), emb);
       t.textContent = txt;
       return t;
     };
-    deco(940, 24, 'Born into darkness to wander amongst the dark void between the light of stars without end', '#7fae6a', 7.2,
+    decoText(940, 24, 'Born into darkness to wander amongst the dark void between the light of stars without end', '#7fae6a', 7.2,
       { textLength: 474, lengthAdjust: 'spacingAndGlyphs', 'letter-spacing': '.04em' });
-    deco(541, 28, 'FORBIDDEN', '#a3262f', 13, { 'font-weight': 700 });
-    deco(541, 44, 'AREA', '#a3262f', 13, { 'font-weight': 700 });
-    deco(541, 62, '!', '#a3262f', 15, { 'font-weight': 700 });
+    decoText(541, 28, 'FORBIDDEN', '#a3262f', 13, { 'font-weight': 700 });
+    decoText(541, 44, 'AREA', '#a3262f', 13, { 'font-weight': 700 });
+    decoText(541, 62, '!', '#a3262f', 15, { 'font-weight': 700 });
   })();
 
   function arcSector(cx, cy, r, a0, a1) {
@@ -383,7 +387,6 @@
   const order = { independent: 0, special: 2, capital: 3 };
   const sorted = D.nodes.slice().sort((a, b) => (order[a.kind] || 1) - (order[b.kind] || 1));
   const nodeEls = new Map();
-  const toMeasure = [];
 
   function plus(parent, x, y, color) {
     el('path', { d: `M${x - 2.6} ${y}H${x + 2.6}M${x} ${y - 2.6}V${y + 2.6}`, stroke: color, 'stroke-width': 1.7, 'stroke-linecap': 'square' }, parent);
@@ -422,33 +425,49 @@
     }
     el('circle', { class: 'ring-hover', r: n.kind === 'system' || n.type === 'gestalt' ? 7.5 : 10 }, parent);
   }
-  function label(parent, n) {
-    const color = n.faction === 'independent' ? '#ffffff' : facColor(n.faction);
-    const lb = el('g', { class: 'lb' }, parent);
+  function rankOf(n) {
+    if (n.kind !== 'system') return 0;
+    return n.desc ? 1 : 2;
+  }
+  // The systems' names are HTML, in a layer of their own above #map (#labels), each placed at its system in
+  // screen pixels by commit() with a CSS transform. As SVG text in #map they were laid out anew whenever its
+  // viewBox or the scale of a group around them changed, i.e. on every zoom frame: with ~160 labels shown that
+  // was three times the style and layout of the rest of the layer (1.65 ms against 0.56 ms). An HTML label
+  // moved by a transform is not laid out at all, only restyled (~0.4 ms for all of them, see the labels in map.css).
+  // A label is a link to its system's wiki page and stands for its system to the pointer (see nodeOf()), but it
+  // is aria-hidden and never takes the focus: the system's <a class="node"> keeps its name for assistive
+  // technology and its place in the Tab order
+  const labels = []; // { el, x, y: the system's map point, in: last placed in or near the layer's box }
+  function label(n, a, row) {
     const below = n.label === 'b';
     const big = n.kind !== 'system';
+    const lb = h('a', `lb rank-${rankOf(n)}${big ? ' big' : ''}${below ? ' below' : ''}${row ? ' row' : ''}`, null, lblLayer);
+    lb.dataset.id = n.id;
+    lb.style.color = n.faction === 'independent' ? '#ffffff' : facColor(n.faction);
+    if (a._url) { lb.href = a._url; lb.target = '_blank'; lb.rel = 'noopener'; }
+    lb.tabIndex = -1;
+    lb.draggable = false; // a drag that starts on a label pans the map, it must not drag the link away
+    // a line of text with its baseline at y, in the units of the label: pixels at label scale 1, the system's
+    // marker at 0 0 (map.css puts the baseline there and draws the name's underline)
+    const line = (cls, text, y) => {
+      const s = h('span', cls, null, lb);
+      s.style.top = y + 'px';
+      h('span', null, text, s);
+    };
     const off = big ? 10 : 6;
     const tY = below ? off + 10 : -off - 4;
-    const lY = below ? off : -off - 1.5;
-    const t = el('text', { class: 'lbl', x: 0, y: tY, 'text-anchor': 'middle', fill: color, 'font-size': big ? 11 : 10, 'font-weight': big ? 700 : 400 }, lb);
-    t.textContent = n.name;
-    const ul = el('path', { class: 'uline', stroke: color, opacity: 0.85 }, lb);
-    toMeasure.push([t, ul, lY, below]);
+    line('lt', n.name, tY);
     if (n.aff) {
       // faction caption, one line per entry, under the marker. affAbove puts the lines above the name
       // instead (A'Neech's three lines: below the marker they ran into Gaunt's label)
       const aff = n.aff;
       const up = n.affAbove && !below;
-      aff.forEach((s, i) => {
-        const y = up ? tY - 12 - (aff.length - 1 - i) * 10.5 : off + 11 + i * 11;
-        const a = el('text', { class: 'lbl aff', x: 0, y, 'text-anchor': 'middle', fill: color, 'font-size': 9.5 }, lb);
-        a.textContent = s;
-      });
+      aff.forEach((s, i) => line('la', s, up ? tY - 12 - (aff.length - 1 - i) * 10.5 : off + 11 + i * 11));
     }
-  }
-  function rankOf(n) {
-    if (n.kind !== 'system') return 0;
-    return n.desc ? 1 : 2;
+    h('i', 'tk', null, lb); // the tick from the underline to the marker, drawn over the text as the SVG one was
+    lb._a = a; a._lb = lb;
+    labels.push({ el: lb, x: n.x + 0.5, y: n.y + 0.5, in: true });
+    return lb;
   }
 
   // Systems that stand a few units apart in a horizontal row. Their markers keep their size on screen, so
@@ -477,50 +496,31 @@
     if (url) { a.setAttribute('href', url); a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
     const g = el('g', { transform: `translate(${n.x + 0.5} ${n.y + 0.5})` }, a);
     const s = el('g', { class: 's' }, g);
-    // a row member's marker and label each sit in a group of their own, shifted along the row
+    // a row member's marker sits in a group of its own, shifted along the row
     const rm = rowOf.get(n.id);
     const ms = rm ? (rm.ms = el('g', null, s)) : s;
     const r = n.kind === 'system' || n.type === 'gestalt' ? 9 : 12;
     // hit circles no wider than the spacing: the neighbours' would cover one another
     el('circle', { class: 'hit', r: rm ? Math.min(r, rm.row.gap / 2) : r }, ms);
     marker(ms, n);
-    if (!n.nolabel) {
-      const lw = rm ? (rm.lw = el('g', null, s)) : s;
-      label(lw, n);
-      if (rm) rm.ul = toMeasure[toMeasure.length - 1][1];
-    }
     a._n = n; a._url = url;
+    if (!n.nolabel) {
+      const lb = label(n, a, !!rm);
+      if (rm) rm.lb = lb;
+    }
     if (rm) rm.a = a;
     nodeEls.set(n.id, a);
     if (n.type !== 'populated' && n.type !== 'empty' && n.type !== 'known' && n.type !== 'dead') animNodes.push(a);
   });
-  // scaled for the zoom in commit(): each system as a whole keeps its size on screen (1/k), its label and
-  // the unknown-capital mark grow a little with the zoom (ls). Taken from the map only: the legend icons,
-  // drawn by the same marker(), keep their size
+  // scaled for the zoom in commit(): each system as a whole keeps its size on screen (1/k), the unknown-capital
+  // mark grows a little with the zoom, as the labels do (the label scale). Taken from the map only: the legend
+  // icons, drawn by the same marker(), keep their size
   const invEls = [...nodeLayer.querySelectorAll('.node > g > .s')];
-  const scaleEls = [...nodeLayer.querySelectorAll('.lb, .mk-z')];
-  let lastLs = ''; // ls is clamped: past its limits the labels are not touched at all
+  const scaleEls = [...nodeLayer.querySelectorAll('.mk-z')];
 
-  // underline widths need real text metrics
-  // an underline across the label with the tick towards the marker, at tx along it (0: the middle)
-  function ulPath(ul, tx) {
-    const { half, y, below } = ul._m, x = tx.toFixed(1);
-    return `M${-half.toFixed(1)} ${y}H${half.toFixed(1)}M${x} ${y}V${below ? y - 3 : y + 3}`;
-  }
-  function measureLabels() {
-    toMeasure.forEach(([t, ul, y, below]) => {
-      let w = 30;
-      try { w = t.getComputedTextLength(); } catch (e) { /* not rendered */ }
-      ul._m = { half: w / 2 + 1.5, y, below };
-      ul.setAttribute('d', ulPath(ul, 0));
-    });
-    layoutRows(); // the row labels' ticks need the widths
-  }
   // place the rows' markers and labels for the zoom (see ROWS). Inside a system's `.s` group the units are
-  // screen pixels; a label is scaled by the label scale on top of that
-  let rowK = 1, rowLs = 1;
-  function layoutRows(k = rowK, lsv = rowLs) {
-    rowK = k; rowLs = lsv;
+  // screen pixels; inside a label, pixels at label scale 1 (`labelScale`)
+  function layoutRows(k, labelScale) {
     for (const r of rows) for (let i = 0; i < r.members.length; i++) {
       const m = r.members[i], d = m.n.x - r.c, g = (i - r.mid) * r.gap / k;
       // whichever is further from the middle: the even spread or the real place
@@ -528,33 +528,52 @@
       m.a._dx = sx; // where the card hangs (anchorOf)
       const ox = sx * k;
       m.ms.setAttribute('transform', `translate(${ox.toFixed(2)} 0)`);
-      if (!m.ul || !m.ul._m) continue;
-      // centred on the middle of the row, but never so far off that the tick leaves the underline
-      const lim = Math.max(0, (m.ul._m.half - 4) * lsv);
-      const lx = clamp(-d * k, -lim, lim);
-      m.lw.setAttribute('transform', `translate(${lx.toFixed(2)} 0)`);
-      m.ul.setAttribute('d', ulPath(m.ul, (ox - lx) / lsv));
+      if (!m.lb) continue;
+      // centred on the middle of the row (--dx from its system's real place), its tick pointing at the marker
+      // (--ox). How far the label may go before the tick would leave the underline depends on the width of the
+      // name: map.css works it out (.row), so nothing here has to measure text
+      m.lb.style.setProperty('--dx', (-d * k / labelScale).toFixed(2) + 'px');
+      m.lb.style.setProperty('--ox', (ox / labelScale).toFixed(2) + 'px');
     }
   }
 
   // ---------- view (pan / zoom) ----------
-  // `view` is where the map is looked at; `shown` is what the SVG layers were last rendered for (their viewBox).
+  // `view` is where the map is looked at; `shown` is what the light layers were last rendered for (the SVG ones'
+  // viewBox, the labels' places).
   // A pan only moves the layers as a whole with a CSS transform: the compositor does that on the GPU from
-  // tiles it has already drawn, without redrawing a single path, gradient or mask (the layers have
-  // overflow: visible, so the map beyond the window is already there to slide in).
-  // A zoom draws the light layers (#map: systems and labels, #map-gw: gateways) anew every frame: labels,
-  // markers and line widths keep their size on screen while the map scales, which a scaled picture of the map
-  // could not do: they would swell with it and snap back afterwards. The heavy layers (#map-bg: grid and glows,
-  // #map-deco: flags, masks, tints and borders) are not: redrawing all four window-sized layers on every frame
+  // tiles it has already drawn, without redrawing a single path, gradient or mask (the layers reach `pad`
+  // beyond the window, so the map just beyond it is already there to slide in; a pan past `pad` draws the
+  // light layers anew, and the heavy ones when the picture would no longer cover the window).
+  // A zoom draws the light layers (#map: systems, #labels: their names, #map-gw: gateways) anew as it goes:
+  // labels, markers and line widths keep their size on screen while the map scales, which a scaled picture of the
+  // map could not do: they would swell with it and snap back afterwards. The heavy layers (#map-bg: grid and glows,
+  // #map-deco: flags, masks, tints and borders) are not: redrawing all the window-sized layers on every frame
   // went past the GPU tile budget on wide windows, and Chrome showed them with tiles missing, dark rectangles
   // flickering all over the map while zooming. While a zoom runs they are scaled as a picture, which only
   // swells their lines a little; they are drawn anew once the zoom stops, or sooner when the picture would be
   // scaled too far (blurry) or no longer cover the window.
+  // Even the light layers are not drawn anew on every frame of a fast display: each drawing is rasterized again
+  // whole, and at 170 frames a second that kept the GPU busy for nothing the eye could tell from 60. They are
+  // drawn anew about 60 times a second (LIGHT_COMMIT_MS), and on the frames between, the last drawing is
+  // moved and scaled onto the view as a picture, the way the heavy layers are: the motion stays as smooth as the
+  // display, and markers and labels only swell by a few % until the next drawing. The drawing for the exact
+  // view where the zoom stops follows within one interval (see lightTick()).
   const view = { x: W / 2, y: H / 2, k: 1 };
   const shown = { x: NaN, y: NaN, k: NaN }; // the light layers
   const shownH = { x: NaN, y: NaN, k: NaN }; // the heavy layers
   const HEAVY_MAX_SCALE = 1.25, HEAVY_SETTLE_MS = 150;
   let heavyTimer = 0;
+  // While a zoom runs the light layers are drawn anew on the frame nearest to this long after their last drawing
+  // (see lightDue()): about 60 times a second, on a 60 Hz display every frame and on a faster one every 2nd to
+  // 4th (55-75 a second, as the display's frames fall). Between drawings they are a picture scaled by up to
+  // LIGHT_MAX_SCALE: a zoom faster than that (a hard spin of the wheel) is drawn anew sooner, so the markers and
+  // labels never swell by more than 10%
+  const LIGHT_COMMIT_MS = 1000 / 60, LIGHT_MAX_SCALE = 1.1;
+  let lightAt = -Infinity;  // frame time of the light layers' last drawing
+  let lightScaled = false;  // they show a scaled picture of `shown`: a drawing for the view is due
+  let lightWill = false;    // they have will-change: from the first scaled frame of a zoom until it stops
+  let lightRaf = 0;         // lightTick() waiting for its frame
+  let frameAt = 0, frameDt = 0; // frame time of the last placeLight() and how long after the frame before it
   let fitK = 1;
   let rect = app.getBoundingClientRect(); // not the SVGs' own: their box moves with the transform
   // the SVG layers reach this far beyond the window on every side (see svg.layer in map.css): the margin a pan
@@ -610,42 +629,100 @@
     const t = `translate(${px(dx)}px, ${px(dy)}px) translateZ(0)`;
     for (const l of layers) l.style.transform = t;
   }
+  // the time of the frame being drawn (in a rAF callback the same as its timestamp), or of the last one
+  const frameTime = () => document.timeline.currentTime ?? performance.now();
   function placeLight(force) {
-    if (force || view.k !== shown.k) { commit(); return; } // NaN (first call) commits too
-    // a pure pan: the layers slide over their margin; past it they are drawn anew for the new view
-    const dx = (shown.x - view.x) * view.k, dy = (shown.y - view.y) * view.k;
-    if (Math.abs(dx) > pad || Math.abs(dy) > pad) { commit(); return; }
-    slide(LIGHT, dx, dy);
+    const now = frameTime();
+    if (now > frameAt) { frameDt = now - frameAt; frameAt = now; }
+    if (force || !(shown.k > 0)) { setLightWill(false); commit(); return; } // NaN (first call) commits too
+    if (view.k === shown.k && !lightScaled) {
+      // a pure pan: the layers slide over their margin; past it they are drawn anew for the new view.
+      // A zoom just before it is over: its will-change goes, as it would a frame later (see lightTick())
+      setLightWill(false);
+      const dx = (shown.x - view.x) * view.k, dy = (shown.y - view.y) * view.k;
+      if (Math.abs(dx) > pad || Math.abs(dy) > pad) { commit(); return; }
+      slide(LIGHT, dx, dy);
+      return;
+    }
+    // a zoom: drawn anew when a drawing is due (see LIGHT_COMMIT_MS), else the last one is scaled onto the view
+    // as a picture. On a 60 Hz display every frame is due, and nothing here differs from drawing every frame
+    const t = pictureOf(shown, LIGHT_MAX_SCALE);
+    if (!t || lightDue(now)) commit(); // '': back at the zoom drawn, only moved
+    else {
+      setLightWill(true);
+      for (const l of LIGHT) l.style.transform = t;
+      lightScaled = true;
+    }
+    if (lightWill && !lightRaf) lightRaf = requestAnimationFrame(lightTick);
   }
-  // the heavy layers, drawn for `shownH`, are moved and scaled onto the current view: a map point p drawn at
-  // c + (p - shownH) * shownH.k (c: the window's centre, which is also the layers' transform origin) must be at
-  // c + (p - view) * view.k
-  function placeHeavy(force) {
-    clearTimeout(heavyTimer); heavyTimer = 0;
-    if (force || !(shownH.k > 0)) { commitHeavy(); return; }
-    const s = view.k / shownH.k;
-    const tx = (shownH.x - view.x) * view.k, ty = (shownH.y - view.y) * view.k;
-    // the layer (the window plus `pad` on every side) must still cover the whole window once moved and scaled
+  // Will-change on the light layers while a zoom shows them as a scaled picture, for the reason given in
+  // placeHeavy(). It is kept on through the drawings in between, until the zoom stops: put on and taken off on every
+  // few frames, it made Chrome rasterize again, at each change, the small layers of the animated markers inside
+  // #map (and those overlapping them): 50-60 tiles per drawing at 170 Hz, against 7-19 with it kept on (and ~40
+  // when every frame was drawn). Drawings made with it are rasterized at the scale it was put on at, a few % off
+  // and a little soft, which no one sees while the map moves; it is taken off when the zoom stops, and the map is
+  // then rasterized as sharp as ever (see lightTick())
+  function setLightWill(on) {
+    if (lightWill === on) return;
+    lightWill = on;
+    for (const l of LIGHT) l.style.willChange = on ? 'transform' : '';
+  }
+  // A drawing is due on the frame nearest to LIGHT_COMMIT_MS after the last one: when waiting for the next frame
+  // would overshoot by more than this one falls short. Frames 16.7 ms apart (60 Hz) are all drawn, with half a
+  // frame (8 ms) to spare for jitter in their timing, and so are those of 75 Hz; at 120 and 144 Hz every 2nd is,
+  // at 165-170 Hz every 3rd, at 240 Hz every 4th
+  function lightDue(now) {
+    return now - lightAt >= LIGHT_COMMIT_MS - Math.min(frameDt, LIGHT_COMMIT_MS) / 2;
+  }
+  // Runs every frame while the light layers have will-change, to see the zoom stop (an eased zoom or fly-to
+  // landed, a pinch held still or let go): then will-change goes, and if they still show a scaled picture they
+  // are drawn for the exact view, sharp, on the frame where that drawing is due. While a zoom frame is still to
+  // come (`anim`, `applyQueued`: its apply() runs in this frame or the next) the drawing is left to it, so a
+  // drawing is always of the view as it stands, never of the frame before
+  function lightTick(now) {
+    lightRaf = 0;
+    if (!lightWill) return;
+    if (anim || applyQueued || lightScaled && !lightDue(now)) { lightRaf = requestAnimationFrame(lightTick); return; }
+    setLightWill(false); // first: the drawing below is then rasterized at its true scale
+    if (lightScaled) commit();
+  }
+  // A layer drawn for `from` is moved and scaled onto the current view: a map point p drawn at
+  // c + (p - from) * from.k (c: the window's centre, which is also the layers' transform origin) must be at
+  // c + (p - view) * view.k. Returns that transform, or null when it would scale by more than `max` or leave a
+  // part of the window uncovered by the layer (the window plus `pad` on every side): then it is drawn anew
+  function pictureOf(from, max) {
+    const s = view.k / from.k;
+    const tx = (from.x - view.x) * view.k, ty = (from.y - view.y) * view.k;
     const hw = rect.width / 2, hh = rect.height / 2;
     const covers = tx - s * (hw + pad) <= -hw && tx + s * (hw + pad) >= hw &&
                    ty - s * (hh + pad) <= -hh && ty + s * (hh + pad) >= hh;
-    if (!covers || s > HEAVY_MAX_SCALE || s < 1 / HEAVY_MAX_SCALE) { commitHeavy(); return; }
-    if (s === 1) { slide(HEAVY, tx, ty); return; } // a pan: as sharp as drawn, nothing to redraw later
+    if (!covers || s > max || s < 1 / max) return null;
+    if (s === 1) return ''; // a pan (see slide())
+    return `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${s.toFixed(5)}) translateZ(0)`;
+  }
+  // the heavy layers, drawn for `shownH`, are moved and scaled onto the current view (see pictureOf())
+  function placeHeavy(force) {
+    clearTimeout(heavyTimer); heavyTimer = 0;
+    if (force || !(shownH.k > 0)) { commitHeavy(); return; }
+    const t = pictureOf(shownH, HEAVY_MAX_SCALE);
+    if (t === null) { commitHeavy(); return; }
+    // a pan: as sharp as drawn, nothing to redraw later
+    if (t === '') { slide(HEAVY, (shownH.x - view.x) * view.k, (shownH.y - view.y) * view.k); return; }
     // will-change while scaled: without it Chrome may raster the layer again at every new scale, the very
     // redraw this saves; with it the tiles drawn for `shownH` are only stretched (see svg.layer in map.css)
-    const t = `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${s.toFixed(5)}) translateZ(0)`;
     for (const l of HEAVY) { l.style.willChange = 'transform'; l.style.transform = t; }
     // drawn anew for the view once the zoom has stopped (no new frame for a moment)
     heavyTimer = setTimeout(() => { heavyTimer = 0; commitHeavy(); }, HEAVY_SETTLE_MS);
   }
-  // the layers' box is the window plus `pad` on every side (see svg.layer in map.css)
+  // the layers' box is the window plus `pad` on every side (see svg.layer in map.css). The label layer has no
+  // viewBox: commit() places the labels in it
   function setViewBox(layers, into) {
     into.x = view.x; into.y = view.y; into.k = view.k;
     const vw = (rect.width + 2 * pad) / view.k, vh = (rect.height + 2 * pad) / view.k;
     const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
     for (const l of layers) {
       l.style.transform = ''; // back to translateZ(0)
-      l.setAttribute('viewBox', vb);
+      if (l !== lblLayer) l.setAttribute('viewBox', vb);
     }
   }
   // flags, distance rings and their scale labels are overview furniture: they dissolve while zooming in
@@ -668,32 +745,62 @@
     const fo = overviewOpacity(k);
     [flagLayer, rings].forEach(g => fade(g, fo));
   }
-  // render the light layers for the current view: new viewBox, no transform
+  // the label scale: the labels (and the unknown-capital mark) grow a little with the zoom. In steps of 1/50, so
+  // that a zoom changes it only now and then: text drawn at a new size has its glyphs rasterized anew
+  let lsv = 1;
+  // render the light layers for the current view: new viewBox, no transform, the labels in their new places.
+  // The one place where the labels are moved
   function commit() {
+    lightScaled = false;
+    lightAt = frameTime();
     setViewBox(LIGHT, shown);
     const k = view.k;
-    if (k === lastK) return; // nothing zoom-dependent to update
-    // the first zoom ends the intro fade-in: ~300 opacity animations on top of a full redraw of every layer
-    // per frame was too much right after load, the layers blinked out on the first zoom
-    if (lastK !== null && view$.classList.contains('intro')) view$.classList.remove('intro');
-    lastK = k;
-    // Systems are scaled with a transform attribute on each group, not a CSS variable on #nodes: a custom
-    // property is inherited, so changing it restyled all ~1500 elements of the systems on every zoom frame
-    // (~5 ms); the attribute on the ~290 groups that use it costs about a tenth of that
-    const inv = `scale(${(1 / k).toFixed(5)})`;
-    for (const e of invEls) e.setAttribute('transform', inv);
-    const lsv = +clamp(0.5 + 0.42 * k, 0.78, 1.2).toFixed(3), ls = `scale(${lsv})`;
-    if (ls !== lastLs) { lastLs = ls; for (const e of scaleEls) e.setAttribute('transform', ls); }
-    layoutRows(k, lsv);
-    // each variable is set on the smallest layer that uses it: a change restyles that layer's subtree only
-    const fs = (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px';
-    [scaleLayer, gwLayer].forEach(g => setVar(g, '--fs', fs));
-    // the rings' scale labels dissolve with the rings (see commitHeavy())
-    fade(scaleLayer, overviewOpacity(k));
-    const near = k / fitK > 2.2;
-    if (view$.classList.contains('near') !== near) view$.classList.toggle('near', near); // close-up only details
-    const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
-    if (detail !== lastDetail) { view$.dataset.detail = detail; lastDetail = detail; }
+    if (k !== lastK) { // what depends on the zoom (a pan past the margin changes none of it)
+      // the first zoom ends the intro fade-in: ~300 opacity animations on top of a full redraw of every layer
+      // per frame was too much right after load, the layers blinked out on the first zoom
+      if (lastK !== null && view$.classList.contains('intro')) view$.classList.remove('intro');
+      lastK = k;
+      // Systems are scaled with a transform attribute on each group, not a CSS variable on #nodes: a custom
+      // property is inherited, so changing it restyled all ~1500 elements of the systems on every zoom frame
+      // (~5 ms); the attribute on the ~290 groups that use it costs about a tenth of that
+      const inv = `scale(${(1 / k).toFixed(5)})`;
+      for (const e of invEls) e.setAttribute('transform', inv);
+      const ls = Math.round(clamp(0.5 + 0.42 * k, 0.78, 1.2) * 50) / 50;
+      if (ls !== lsv) { lsv = ls; for (const e of scaleEls) e.setAttribute('transform', `scale(${ls})`); }
+      layoutRows(k, lsv);
+      // each variable is set on the smallest layer that uses it: a change restyles that layer's subtree only
+      const fs = (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px';
+      [scaleLayer, gwLayer].forEach(g => setVar(g, '--fs', fs));
+      // the rings' scale labels dissolve with the rings (see commitHeavy())
+      fade(scaleLayer, overviewOpacity(k));
+      const near = k / fitK > 2.2;
+      if (view$.classList.contains('near') !== near) view$.classList.toggle('near', near); // close-up only details
+      const detail = k < 0.5 ? 0 : k < 0.78 ? 1 : 2;
+      if (detail !== lastDetail) { view$.dataset.detail = detail; lastDetail = detail; }
+    }
+    placeLabels(k);
+  }
+  // A label further than this many pixels outside the label layer's box cannot slide into the window before the
+  // next commit (a pan slides the layer by `pad` at most), and is not moved at all: up close that is nearly every
+  // label. Enough for the widest name or caption plus a row's shift (see ROWS)
+  const LABEL_REACH = 160;
+  let lblBox = '';
+  // each label at its system, in screen pixels from the corner of the label layer (the window plus `pad` on every
+  // side, as the SVG layers' viewBox), scaled by the label scale
+  function placeLabels(k) {
+    const w = rect.width + 2 * pad, ht = rect.height + 2 * pad, R = LABEL_REACH;
+    const x0 = w / 2 - view.x * k, y0 = ht / 2 - view.y * k;
+    // a new box (the window resized): a label last placed out of reach of the old one may be inside this one
+    const box = w + ' ' + ht, all = box !== lblBox;
+    lblBox = box;
+    const sc = `px) scale(${lsv})`;
+    for (const L of labels) {
+      const x = x0 + L.x * k, y = y0 + L.y * k;
+      const inside = x > -R && x < w + R && y > -R && y < ht + R;
+      if (!inside && !L.in && !all) continue; // where it was last placed it is out of reach still
+      L.in = inside;
+      L.el.style.transform = `translate(${x.toFixed(2)}px, ${y.toFixed(2)}${sc}`;
+    }
   }
   // pointer and wheel events can arrive many times per frame (high polling-rate mice):
   // only remember the target view there and redraw once per frame
@@ -737,12 +844,12 @@
     view.x = wz.p.x - (wz.sx - rect.left - rect.width / 2) / k;
     view.y = wz.p.y - (wz.sy - rect.top - rect.height / 2) / k;
     apply();
-    if (done) wz = null; else anim = requestAnimationFrame(zoomStep);
+    if (done) { wz = null; anim = 0; } else anim = requestAnimationFrame(zoomStep);
   }
 
-  let anim = null;
+  let anim = 0; // the next frame of a fly-to or eased zoom, 0 when none is under way (see lightTick())
   // stop any running fly-to or eased zoom, e.g. when the map is grabbed
-  function stopMotion() { cancelAnimationFrame(anim); wz = null; }
+  function stopMotion() { cancelAnimationFrame(anim); anim = 0; wz = null; }
   function flyTo(x, y, k, ms = 750, done) {
     stopMotion();
     const s = { x: view.x, y: view.y, k: view.k };
@@ -755,16 +862,16 @@
       view.y = s.y + (y - s.y) * e;
       view.k = Math.exp(Math.log(s.k) + (Math.log(k) - Math.log(s.k)) * e);
       apply();
-      if (t < 1) anim = requestAnimationFrame(step); else done && done();
+      if (t < 1) anim = requestAnimationFrame(step); else { anim = 0; done && done(); }
     };
     anim = requestAnimationFrame(step);
   }
   const resetView = () => flyTo(W / 2, H / 2, fitK);
 
   // Map input (wheel, drag, pinch, clicks on empty space) is taken on #view, not on the #map layer: a pan
-  // moves #map with a transform and redraws it only on the next zoom, so after a pan its box no longer
-  // covers the whole window. Space where it slid away from could not be grabbed (only the territories,
-  // drawn beyond the box, could). #view never moves; the systems and territories inside still bubble up to it
+  // moves #map with a transform and redraws it only once the pan goes past `pad` (or on the next zoom), so its
+  // box, `pad` larger than the window on every side, is shifted away from the window's. #view never moves and
+  // is the window's own box; the systems and territories inside still bubble up to it
   // wheel
   view$.addEventListener('wheel', e => {
     e.preventDefault();
@@ -774,8 +881,24 @@
 
   // drag + pinch
   const ptrs = new Map();
-  let drag = null, moved = false, pinch = null;
+  // `moved`: the gesture under way has moved the map (set from the first move past 5 px of a drag, and for the
+  // whole of a pinch); cleared when it ends, so nothing of it holds back hover cards afterwards.
+  // `releasedAt`: time stamp of the release that ended a gesture which moved the map, the click it brings is
+  // swallowed (see the click handler below)
+  let drag = null, moved = false, pinch = null, releasedAt = -Infinity;
+  // Two contacts closer than this are on one spot (real fingertips cannot be): there is no spread to scale by,
+  // d / 0 made the zoom Infinity or NaN, and a spread of a pixel or two made it jump. Until the fingers are this
+  // far apart a pinch only pans, and its scale counts from the spread they then have (see pointermove)
+  const PINCH_MIN = 16;
+  // both start from where the pointers are now and from the view as it is: started in mid-gesture (a finger
+  // lifted, see endPtr) they carry on from there, without a jump
+  const startDrag = (id, p) => { drag = { x: p.x, y: p.y, vx: view.x, vy: view.y, id }; };
+  const startPinch = () => {
+    const [a, b] = [...ptrs.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: view.k, mid: screenToMap((a.x + b.x) / 2, (a.y + b.y) / 2) };
+  };
   view$.addEventListener('pointerdown', e => {
+    releasedAt = -Infinity; // a new press: the click that may follow is its own
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     stopMotion();
     // a primary pointer starts a new gesture: drop any pointer whose release never reached us (the button
@@ -784,11 +907,10 @@
     if (e.isPrimary) { ptrs.clear(); pinch = null; }
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (ptrs.size === 1) {
-      drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, id: e.pointerId };
+      startDrag(e.pointerId, ptrs.get(e.pointerId));
       moved = false;
     } else if (ptrs.size === 2) {
-      const [a, b] = [...ptrs.values()];
-      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: view.k, mid: screenToMap((a.x + b.x) / 2, (a.y + b.y) / 2) };
+      startPinch();
       moved = true;
       drag = null;
     }
@@ -799,7 +921,8 @@
     if (pinch && ptrs.size >= 2) {
       const [a, b] = [...ptrs.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
-      const nk = clamp(pinch.k * d / pinch.d, fitK * 0.8, 12);
+      if (pinch.d < PINCH_MIN) pinch.d = d; // not apart yet: the scale will count from here
+      const nk = pinch.d < PINCH_MIN ? pinch.k : clamp(pinch.k * d / pinch.d, fitK * 0.8, 12);
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       view.k = nk;
       view.x = pinch.mid.x - (mx - rect.left - rect.width / 2) / nk;
@@ -827,9 +950,19 @@
     }
   });
   const endPtr = e => {
-    ptrs.delete(e.pointerId);
-    if (ptrs.size < 2) pinch = null;
-    if (ptrs.size === 0) { drag = null; view$.classList.remove('dragging'); }
+    if (!ptrs.delete(e.pointerId)) return; // not one of this gesture's (pressed elsewhere, or dropped as stale)
+    if (ptrs.size === 0) {
+      if (moved && e.type === 'pointerup') releasedAt = e.timeStamp; // a cancelled pointer brings no click
+      drag = null; pinch = null; moved = false; view$.classList.remove('dragging');
+      return;
+    }
+    // A finger lifted from a pinch: the gesture goes on with the ones left, as map apps do, instead of ignoring
+    // them until they are lifted too. Two or more left: the pinch starts over on the first two, as the lifted
+    // finger may have been one of the pair, whose spread and midpoint then no longer apply (kept, the map jumped
+    // on the next move). One left: it pans. `moved` stays set, so its release does not count as a tap
+    if (!pinch) return;
+    if (ptrs.size >= 2) startPinch();
+    else { pinch = null; const [[id, p]] = ptrs; startDrag(id, p); }
   };
   // on window, not the map: a button released over a panel must still end the gesture
   addEventListener('pointerup', endPtr);
@@ -837,10 +970,19 @@
   const resetPtrs = () => { ptrs.clear(); pinch = null; drag = null; moved = false; view$.classList.remove('dragging'); };
   addEventListener('blur', resetPtrs);
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetPtrs(); });
-  // a drag must not open a link
-  view$.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+  // A drag must not open, pin or deselect anything: the click its release brings is swallowed, and only that one.
+  // The browser makes it from the release's own input, with the same time stamp (a mouse's at once, a touch's, if
+  // any, a task later), so it is told by the stamp (half a second's leeway), and is never one from the keyboard
+  // (detail 0) or a script (not trusted). The first click after the release, or a new press, ends the chance.
+  // `moved` itself kept until the next press swallowed the first Enter after a touch pan or pinch (no click
+  // follows those) and held back hover cards until then
+  view$.addEventListener('click', e => {
+    const own = e.isTrusted && e.detail > 0 && e.timeStamp - releasedAt < 500;
+    releasedAt = -Infinity;
+    if (own) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
   view$.addEventListener('dblclick', e => {
-    if (e.target.closest('.node') || e.target.closest('.terr')) return;
+    if (e.target.closest('.node, .lb, .terr')) return;
     e.preventDefault();
     zoomAt(e.clientX, e.clientY, 2);
   });
@@ -900,14 +1042,14 @@
     b.addEventListener('click', () => deselect());
   }
 
-  // `pin`: the card is pinned — it gets the copy-link and close buttons; its title links to the wiki
-  function fillTip(kind, obj, url, pin, box = tip) {
+  // `isPinned`: the card is pinned — it gets the copy-link and close buttons; its title links to the wiki
+  function fillTip(kind, obj, url, isPinned, box = tip) {
     box.textContent = '';
     const f = FAC[obj.faction] || FAC.independent;
     box.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
-    if (pin) { copyButton(obj.id, box); closeButton(box); }
+    if (isPinned) { copyButton(obj.id, box); closeButton(box); }
     let head;
-    if (pin && url) {
+    if (isPinned && url) {
       // a pinned card's title is a link to the wiki page too
       head = h('div', 't-name', null, box);
       const a = h('a', 't-name-link', obj.name, head);
@@ -938,7 +1080,7 @@
     if (url) {
       const a = h('a', 't-wiki', 'Открыть на вики ↗', foot);
       a.href = url; a.target = '_blank'; a.rel = 'noopener';
-      if (!pin) a.tabIndex = -1;
+      if (!isPinned) a.tabIndex = -1;
       const src = h('div', null, wikiTitle(obj.wiki), foot);
       src.style.opacity = '.75';
     } else {
@@ -1040,9 +1182,9 @@
     clearTimeout(peekTimer);
     peekTimer = setTimeout(() => { peek.hidden = true; peek.classList.remove('out'); }, OUT_MS);
   }
-  // a pinned territory is drawn by its fill and border in #map-deco: they take .active with it, so a legend
-  // filter leaves what the card shows lit (see map.css)
-  function setActive(elm, on) { [elm, elm._fill, elm._line, elm._hl].forEach(x => x && x.classList.toggle('active', on)); }
+  // a pinned territory is drawn by its fill and border in #map-deco, a pinned system's name by its label in
+  // #labels: they take .active with it, so a legend filter leaves what the card shows lit (see map.css)
+  function setActive(elm, on) { [elm, elm._fill, elm._line, elm._hl, elm._lb].forEach(x => x && x.classList.toggle('active', on)); }
   function unpin() {
     hidePeek();
     if (pinned) setActive(pinned, false);
@@ -1134,23 +1276,61 @@
     });
   }
 
-  nodeLayer.addEventListener('pointerover', e => {
-    const a = e.target.closest('.node');
-    if (!a || drag && moved || isTouch(e)) return;
+  // A system is its <a class="node"> in #map plus its label in #labels (see label()): to the pointer they are
+  // one. nodeOf() gives the node an event is about, whichever of the two it came from; going from one to the
+  // other is not leaving the system. The label shows what CSS :hover and :focus-visible show on the node
+  // through classes: .hover (set here) and .kbd (below); .active and .focus come with the node's own
+  const nodeOf = t => {
+    const e = t instanceof Element ? t.closest('.node, .lb') : null;
+    return e && (e._a || e);
+  };
+  function setHovered(a) {
+    if (hovered === a) return;
+    for (const x of [hovered, a]) if (x) {
+      x.classList.toggle('hover', x === a);
+      if (x._lb) x._lb.classList.toggle('hover', x === a);
+    }
     hovered = a;
-    if (pinned) { if (a !== pinned) showPeek(a); return; } // the pinned card stays; this one comes beside it
-    fillTip('node', a._n, a._url);
-    hoverHighlight(a._n.faction);
-    showTipAtNode(a); // anchored to the system, not to the cursor: it stays put while reading
+  }
+  for (const layer of [nodeLayer, lblLayer]) {
+    layer.addEventListener('pointerover', e => {
+      const a = nodeOf(e.target);
+      // no card while a drag or pinch moves the map (`moved` lasts only until it ends); the same for territories
+      if (!a || moved || isTouch(e)) return;
+      setHovered(a);
+      if (pinned) { if (a !== pinned) showPeek(a); return; } // the pinned card stays; this one comes beside it
+      fillTip('node', a._n, a._url);
+      hoverHighlight(a._n.faction);
+      showTipAtNode(a); // anchored to the system, not to the cursor: it stays put while reading
+    });
+    layer.addEventListener('pointerout', e => {
+      const a = nodeOf(e.target);
+      if (a && nodeOf(e.relatedTarget) !== a) { setHovered(null); hidePeek(); hideTip(); }
+    });
+    pinOnClick(layer, '.node, .lb', t => pinNode(t._a || t));
+  }
+  // A press on a label focuses its system's node, as a press on the node itself does: the label is a link of
+  // its own, but aria-hidden, and must not take the focus. Focus given by a script counts as keyboard focus
+  // (:focus-visible) unless told otherwise, which would pin the card on every press, a drag or a ctrl-click
+  // included; `pressed` covers browsers that ignore focusVisible
+  let pressed = null;
+  lblLayer.addEventListener('mousedown', e => {
+    const a = e.button === 0 && nodeOf(e.target);
+    if (!a) return;
+    e.preventDefault();
+    pressed = a;
+    a.focus({ preventScroll: true, focusVisible: false });
+    pressed = null;
   });
-  nodeLayer.addEventListener('pointerout', e => {
-    const a = e.target.closest('.node');
-    if (a && !a.contains(e.relatedTarget)) { hovered = null; hidePeek(); hideTip(); }
-  });
-  pinOnClick(nodeLayer, '.node', pinNode);
   nodeLayer.addEventListener('focusin', e => {
     const a = e.target.closest('.node');
-    if (a && a.matches(':focus-visible')) pinNode(a);
+    if (!a || a === pressed || !a.matches(':focus-visible')) return;
+    if (a._lb) a._lb.classList.add('kbd');
+    pinNode(a);
+  });
+  nodeLayer.addEventListener('focusout', e => {
+    const a = e.target.closest('.node');
+    if (a && a._lb) a._lb.classList.remove('kbd');
   });
 
   terrLayer.addEventListener('pointerover', e => {
@@ -1177,7 +1357,7 @@
   });
   // click on empty space closes cards and drops the anchor from the address
   view$.addEventListener('click', e => {
-    if (!e.target.closest('.node') && !e.target.closest('.terr')) deselect();
+    if (!e.target.closest('.node, .lb, .terr')) deselect();
   });
 
   // ---------- legend ----------
@@ -1200,7 +1380,11 @@
   function applyFilters() {
     const fid = view$.dataset.focus || null, test = typeFilter && TYPE_FILTERS[typeFilter];
     if (typeFilter) view$.dataset.tfocus = typeFilter; else delete view$.dataset.tfocus;
-    nodeEls.forEach(a => a.classList.toggle('focus', (!fid || a.dataset.f === fid) && (!test || test(a._n))));
+    nodeEls.forEach(a => {
+      const on = (!fid || a.dataset.f === fid) && (!test || test(a._n));
+      a.classList.toggle('focus', on);
+      if (a._lb) a._lb.classList.toggle('focus', on); // its label steps back with it
+    });
   }
   function setFocus(fid) {
     if (fid) view$.dataset.focus = fid; else delete view$.dataset.focus;
@@ -1214,21 +1398,23 @@
     lgT.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._key === key)));
     applyFilters();
   }
-  const TYPE_FILTERS = {
-    populated: n => n.type === 'populated',
-    empty: n => n.type === 'empty',
-    known: n => n.type === 'known',
-    dead: n => n.type === 'dead',
-    double: n => n.mult === 2,
-    triple: n => n.mult === 3,
-    capital: n => n.type === 'capital' || n.type === 'unknown-capital',
-    gestalt: n => n.type === 'gestalt',
-    blackhole: n => n.type === 'blackhole',
-  };
+  // One table drives the legend rows and the kind filter: [key, marker type, mult, text, predicate].
+  // The text comes from TYPE_RU / MULT_RU so the tooltip and the legend never disagree.
+  const TYPE_ROWS = [
+    ['populated', 'populated', 1, TYPE_RU.populated, n => n.type === 'populated'],
+    ['empty', 'empty', 1, TYPE_RU.empty, n => n.type === 'empty'],
+    ['known', 'known', 1, TYPE_RU.known, n => n.type === 'known'],
+    ['dead', 'dead', 1, TYPE_RU.dead, n => n.type === 'dead'],
+    ['double', 'known', 2, MULT_RU[2], n => n.mult === 2],
+    ['triple', 'known', 3, MULT_RU[3], n => n.mult === 3],
+    // «столица» covers the unlocated capital too, but keeps the short text
+    ['capital', 'capital', 1, TYPE_RU.capital, n => n.type === 'capital' || n.type === 'unknown-capital'],
+    ['gestalt', 'gestalt', 1, TYPE_RU.gestalt, n => n.type === 'gestalt'],
+    ['blackhole', 'blackhole', 1, TYPE_RU.blackhole, n => n.type === 'blackhole'],
+  ];
+  const TYPE_FILTERS = Object.fromEntries(TYPE_ROWS.map(r => [r[0], r[4]]));
   const lgT = document.getElementById('lg-types');
-  [['populated', 'populated', 1, 'заселённая'], ['empty', 'empty', 1, 'пустая'], ['known', 'known', 1, 'известная'],
-   ['dead', 'dead', 1, 'мёртвая'], ['double', 'known', 2, 'двойная'], ['triple', 'known', 3, 'тройная'],
-   ['capital', 'capital', 1, 'столица'], ['gestalt', 'gestalt', 1, 'гештальт'], ['blackhole', 'blackhole', 1, 'чёрная дыра']]
+  TYPE_ROWS
     .forEach(([key, type, mult, text]) => {
       const li = h('li', null, null, lgT);
       const b = h('button', null, null, li);
@@ -1336,7 +1522,10 @@
     else if (e.key === '-' || e.key === '_') flyTo(view.x, view.y, view.k / 1.5, 250);
     else if (e.key === '0') resetView();
     else if (e.key === 'Escape') { deselect(); setTypeFilter(null); setFocus(null); }
-    else if (e.key.startsWith('Arrow') && !e.target.closest('.node')) {
+    // Arrows pan wherever focus is, a system included: a click pins a card and also focuses that system's
+    // <a class="node">, and an arrow handler that skipped nodes left the keys dead until a click on empty space.
+    // Nothing else uses arrows on a system (no widget role, no roving focus), so a keyboard-focused one pans too
+    else if (e.key.startsWith('Arrow')) {
       const step = 80 / view.k;
       const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
       flyTo(view.x + d[0], view.y + d[1], view.k, 200);
@@ -1472,15 +1661,12 @@
   seedStars();
   apply(true);
   idleTimer = setTimeout(checkIdle, IDLE_MS);
-  measureLabels();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(measureLabels);
   if (motion) {
     view$.classList.add('anim', 'intro');
     setTimeout(() => view$.classList.remove('intro'), 2600);
   }
 
   // a territory link shows the whole territory and pins its card at a point inside it
-  const TERR = new Map(terrEls.map(g => [g._t.id, g]));
   function focusTerr(g) {
     const xs = g._t.points.map(p => p[0]), ys = g._t.points.map(p => p[1]);
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -1504,11 +1690,11 @@
   }
 
   const idFromHash = () => {
-    let h = (location.hash || '').slice(1);
+    let raw = (location.hash || '').slice(1);
     // a malformed escape (`#%E0%A4%A`) throws, which at boot would also lose the hashchange listener below.
     // The raw text names no id, so it is handled as an unknown one
-    try { h = decodeURIComponent(h); } catch (e) { /* keep the raw text */ }
-    return h.toLowerCase();
+    try { raw = decodeURIComponent(raw); } catch (e) { /* keep the raw text */ }
+    return raw.toLowerCase();
   };
   // returns whether the id opened a card
   function openFromHash(id) {

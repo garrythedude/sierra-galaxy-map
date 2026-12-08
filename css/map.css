@@ -24,25 +24,31 @@ html, body {
 #app, #view { position: fixed; inset: 0; }
 
 #stars, .layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-/* Each SVG layer is its own compositor layer (see index.html): an animation in one never repaints the others.
-   A pan moves the layers with a transform (see apply() in map.js); overflow: visible keeps the map beyond
-   the window drawn, so a pan slides in tiles that already exist instead of redrawing.
+/* Each layer (the SVG ones and #labels) is its own compositor layer (see index.html): an animation in one never
+   repaints the others.
+   A pan moves the layers with a transform (see placeLight() in map.js), so what it slides in is tiles that
+   already exist, not a redraw (the margin they are drawn with is described below).
    The layers are promoted with translateZ(0), not will-change: transform: Chrome keeps the raster
    resolution of a will-change layer fixed and only stretches it, so zooming in through the viewBox made
    the constantly animated gateway lines (and at times the borders) soft and blurry. map.js gives the heavy
    layers (#map-bg, #map-deco) will-change only while a zoom scales them as a picture, and drops it when they
-   are drawn anew for the new view */
+   are drawn anew for the new view; the light ones have it while a zoom shows them as a picture between their
+   drawings on a fast display, and lose it when the zoom stops (see placeLight()) */
 .layer { transform: translateZ(0); transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
 /* The SVG layers reach a fixed margin (--pad, set by map.js) beyond the window on every side and are clipped
-   there: a pan slides in that margin, already drawn, and a pan past it redraws the layers (see apply()).
+   there: a pan slides in that margin, already drawn, and a pan past it redraws the layers (see placeLight() in map.js).
    They used to be overflow: visible, which at close zoom made each layer tens of thousands of pixels across,
    and toggled to hidden while zooming: every toggle rebuilt the layers' tiles and the GPU, out of tile
-   memory, dropped tiles of whole layers for a frame or two — black flashes while zooming in */
-svg.layer {
-  overflow: hidden;
+   memory, dropped tiles of whole layers for a frame or two — black flashes while zooming in.
+   The label layer is one of them (map.js places the labels in the same box) */
+svg.layer, #labels {
   left: calc(-1 * var(--pad, 0px)); top: calc(-1 * var(--pad, 0px));
   width: calc(100% + 2 * var(--pad, 0px)); height: calc(100% + 2 * var(--pad, 0px));
 }
+svg.layer { overflow: hidden; }
+/* contain: strict clips it at its box as overflow: hidden does (without making it a scroll container), and keeps
+   whatever moves inside from being laid out against the rest of the page */
+#labels { contain: strict; }
 #stars { pointer-events: none; }
 
 /* the map takes its input on #view, which never moves (see map.js): a pan shifts #map's own box aside */
@@ -62,7 +68,7 @@ svg.layer {
 .grid-major { stroke: #0f5a1a; stroke-width: 1; opacity: .7; }
 .axis { stroke: #1d8f2c; stroke-width: 1; opacity: .38; } /* background furniture: must read as under the borders, which it is (#map-bg) */
 .ring { fill: none; stroke: #ffc400; stroke-width: 1; opacity: .3; } /* solid and faint: dashes shimmered while zooming */
-.scale-tick { fill: none; stroke: #ffd800; stroke-width: 1.5; opacity: .75; vector-effect: non-scaling-stroke; }
+.scale-tick { stroke: #ffd800; stroke-width: 1.5; opacity: .75; vector-effect: non-scaling-stroke; }
 .ring-label { fill: #ffd800; font-size: calc(var(--fs) * 1.05); paint-order: stroke; stroke: #05060a; stroke-width: calc(var(--fs) * .35); stroke-linejoin: round; pointer-events: none; }
 .ring-label.below { dominant-baseline: text-before-edge; }
 .corner { fill: #2bff4a; font-size: calc(var(--fs) * 2.2); opacity: .7; }
@@ -72,7 +78,7 @@ svg.layer {
 .terr-fill { opacity: .09; } /* in #map-deco; #map has the invisible .terr-hit copy */
 /* the invisible copy takes the border's width too, so pointing at a border still finds its territory */
 .terr-hit { fill: transparent; stroke: transparent; stroke-width: 4.2; vector-effect: non-scaling-stroke; }
-.terr-line { fill: none; stroke-width: 4.2; stroke-linejoin: round; opacity: .95; transition: opacity .25s; }
+.terr-line { fill: none; stroke-width: 4.2; stroke-linejoin: round; opacity: .95; }
 .terr-gap { fill: none; stroke: var(--bg); stroke-width: 1.6; stroke-linejoin: round; }
 /* dotted double line, like the Forbidden area on Baymap.png: square dots in two rows split by the gap line */
 .terr-v.dashed .terr-line { stroke-dasharray: 2.4 2.4; stroke-width: 4.6; stroke-linejoin: miter; opacity: 1; }
@@ -89,6 +95,9 @@ svg.layer {
 #view[data-focus] :is(.terr-v, .terr-f):not(.focus, .active) { opacity: .25; }
 #view[data-focus] .hl-t:not(.focus, .active) { opacity: calc(.121 * .25); }
 #view:is([data-focus], [data-tfocus]) .node:not(.focus, .active) { opacity: .25; }
+/* a label's own opacity fades it in and out with the zoom (see the labels below): it steps back by its parts,
+   the lines of text and the tick */
+#view:is([data-focus], [data-tfocus]) .lb:not(.focus, .active) > * { opacity: .25; }
 #view:is([data-focus], [data-tfocus]) .gw-g { opacity: .35; }
 /* other factions' flags and the background glows step back, so the highlighted one carries the eye */
 #view[data-focus] .flag-wrap:not(.focus) { opacity: .1; }
@@ -96,7 +105,7 @@ svg.layer {
 .flag-wrap, .nebulae { transition: opacity .3s; }
 .terr-v, .terr-f, .node { transition: opacity .3s; }
 
-.gw { fill: none; stroke-width: 1.4; stroke-linecap: round; }
+.gw { stroke-width: 1.4; stroke-linecap: round; }
 .gw-working { stroke: #6a3cff; stroke-dasharray: 2 3; }
 .gw-closed { stroke: #ff2f3a; stroke-dasharray: 2 3; opacity: .9; }
 .gw-unstable { stroke: #ffa502; stroke-dasharray: 2 4; opacity: .5; }
@@ -107,28 +116,81 @@ svg.layer {
 .gw-note { fill: #ffa502; font-size: calc(var(--fs) * 1.2); opacity: .55; }
 
 .node { cursor: pointer; outline: none; }
-/* .s, .lb and .mk-z are scaled for the zoom by map.js with a transform attribute (see commit()): no CSS
+/* .s and .mk-z are scaled for the zoom by map.js with a transform attribute (see commit()): no CSS
    transform on them, it would override the attribute */
-.deco-fixed { text-transform: uppercase; pointer-events: none; }
+.deco-fixed { text-transform: uppercase; }
 .node .hit { fill: transparent; }
-.lbl { letter-spacing: .02em; text-transform: uppercase; paint-order: stroke; stroke: rgba(0,0,0,.85); stroke-width: 2.5px; }
-.uline { stroke-width: 1; }
-#view.no-labels :is(.lbl, .uline) { display: none; }
+#view.no-labels #labels { display: none; }
 #view.no-gateways .gw-g { display: none; }
 /* «разметка»: grid, axes, distance rings with their scale labels, corner letters and the background plate with its glows */
 #view.no-markup :is(.plate, .nebulae, .grid-minor, .grid-major, .axis, .rings, .corners, .scale-labels) { display: none !important; }
 /* «границы»: borders and tints of the territories, the faction flags and the mottos that go with them, and
    #territories, their invisible copies in #map: a hidden territory must not answer hover, click or Tab */
 #view.no-territories :is(#territories, .hl-g, .terr-line, .terr-gap, .terr-fill, .flags, .mottos) { display: none; }
-.rank-2 .lbl, .rank-2 .uline { transition: opacity .2s; }
-#view[data-detail="0"] :is(.rank-1, .rank-2) :is(.lbl, .uline) { opacity: 0; }
-#view[data-detail="1"] .rank-2 :is(.lbl, .uline) { opacity: 0; }
 
-.node:hover .mk, .node.active .mk, .node:focus-visible .mk { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px currentColor); }
-.node:hover .lbl, .node.active .lbl, .node:focus-visible .lbl { fill: #fff; opacity: 1 !important; }
-.node:hover .uline, .node.active .uline, .node:focus-visible .uline { opacity: 1 !important; }
+/* a system hovered (also by its label: .hover, see nodeOf() in map.js), pinned or focused from the keyboard */
+.node:is(:hover, .hover, .active, :focus-visible) .mk { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px currentColor); }
 .ring-hover { fill: none; stroke: #fff; stroke-width: 1; opacity: 0; transition: opacity .2s; }
-.node:hover .ring-hover, .node.active .ring-hover, .node:focus-visible .ring-hover { opacity: .8; }
+.node:is(:hover, .hover, .active, :focus-visible) .ring-hover { opacity: .8; }
+
+/* ---------- system labels ----------
+   HTML in #labels, one link per system (see label() in map.js), placed by map.js with a transform: translated to
+   the system in screen pixels and scaled by the label scale about it. Inside a label the units are pixels at
+   label scale 1, the system's marker at 0 0.
+   A zoom frame restyles every label (its transform changes), so a label itself carries as little as possible:
+   the text's look is inherited from the layer, its colour is a plain value (no custom property), and its
+   underline and tick hang off its children, not off the label (a pseudo-element is restyled with its element).
+   That keeps a frame's restyle of ~150 labels near 0.4 ms instead of ~0.9 ms */
+#labels {
+  font-size: 10px; line-height: 0; letter-spacing: .02em; text-transform: uppercase;
+  /* a dark halo that keeps the names legible over borders and gateways: the stroke goes under the fill, so only
+     its outer half (1.25px) shows */
+  -webkit-text-stroke: 2.5px rgba(0,0,0,.85); paint-order: stroke fill;
+}
+/* color: the faction's (set by map.js); the text turns white on hover, the underline and tick keep it */
+.lb { position: absolute; left: 0; top: 0; transform-origin: 0 0; text-decoration: none; outline: none; }
+/* A line of text, centred on the system. map.js sets its `top` to where its baseline goes: the empty
+   inline-block before the text is 20px tall and stands on the baseline (an empty inline-block's baseline is its
+   bottom edge), and with line-height 0 nothing else reaches higher, so whatever the font the baseline is 20px
+   below the top of the line's box */
+.lb > span { position: absolute; left: 0; margin-top: -20px; white-space: nowrap; translate: -50% 0; }
+.lb > span::before { content: ''; display: inline-block; height: 20px; }
+.lb > * { transition: opacity .3s; } /* a legend filter (above) */
+/* only the text itself takes the pointer, as SVG text did, not the tall box around it (the label and its lines of
+   text take none: #labels is a .layer, and pointer-events is inherited) */
+.lb > span > span { pointer-events: auto; cursor: pointer; }
+.big > .lt { font-size: 11px; font-weight: 700; } /* capitals and special objects */
+.la { font-size: 9.5px; } /* the faction caption */
+/* The name's underline (.lt::after), 1.5px past it on either side and 2.5px below its baseline (10px above it for
+   a label under its system, .below), and the 2.5px tick from it to the marker (.tk: the label's own 0 0 is the
+   marker). Boxes are drawn snapped to whole pixels of the label, so the half pixels of that geometry are moved and
+   scaled in with a transform, which is not snapped */
+.lt { padding: 0 1.5px; }
+.lt::after, .tk { position: absolute; pointer-events: auto; background: color-mix(in srgb, currentColor 85%, transparent); }
+.lt::after { content: ''; left: 0; right: 0; top: 22px; height: 1px; }
+.below > .lt::after { top: 9px; translate: 0 .5px; }
+.tk { left: 0; top: -7px; width: 1px; height: 3px; transform-origin: 0 0; translate: -.5px 0; scale: 1 .8333; }
+.big > .tk { top: -11px; }
+.below > .tk { top: 3px; }
+.big.below > .tk { top: 7px; }
+/* A row's labels (see ROWS in map.js) are shifted by --dx towards the middle of the row, but no further than
+   keeps the tick on the underline: 4px short of its end (50% of the line's box, the padding included, is half
+   the underline). The tick points at the marker, --ox from the system's real place */
+.row > .lt { translate: calc(-50% + clamp(min(0px, 4px - 50%), var(--dx, 0px), max(0px, 50% - 4px))) 0; }
+.row > .tk { translate: calc(var(--ox, 0px) - .5px) 0; }
+/* the label of a system hovered, pinned or focused (.kbd: its node has the keyboard focus) is white, its
+   underline and tick full strength, and it shows even where its rank is hidden (below) */
+.lb:is(:hover, .hover, .active, .kbd) > span > span { color: #fff; }
+.lb:is(:hover, .hover, .active, .kbd) > .lt::after, .lb:is(:hover, .hover, .active, .kbd) > .tk { background: currentColor; }
+/* Zoomed out, the lesser systems' labels are taken away: display: none, not transparent, so a hidden label is
+   neither laid out nor painted and does not catch the pointer. It is done to the label's parts, not to the label:
+   the label is restyled on every zoom frame, and a transition declared on it would be looked at every time.
+   The rank-2 ones fade in and out on the way (allow-discrete keeps a part shown until it has faded out;
+   @starting-style fades it in) */
+#view[data-detail="0"] .lb:is(.rank-1, .rank-2):not(.hover, .active, .kbd) > *,
+#view[data-detail="1"] .lb.rank-2:not(.hover, .active, .kbd) > * { display: none; opacity: 0; }
+.lb.rank-2 > * { transition: opacity .2s, display .2s allow-discrete; }
+@starting-style { .lb.rank-2 > * { opacity: 0; } }
 
 .pulse { fill: none; stroke-width: 1.2; transform-box: fill-box; transform-origin: center; opacity: 0; }
 .anim .pulse { animation: pulse 3s ease-out infinite; }
@@ -145,12 +207,10 @@ svg.layer {
 #app.idle svg * { animation-play-state: paused !important; }
 #app.idle .pulse, #app.idle .throb { animation: none !important; }
 
-.emblem { pointer-events: none; }
-
 /* intro */
 .intro .terr-v, .intro .terr-f { animation: fadein 1.2s ease both; }
 .intro .gw-g { animation: fadein 1.6s .5s ease both; }
-.intro .node { animation: fadein .8s ease both; }
+.intro :is(.node, .lb) { animation: fadein .8s ease both; }
 @keyframes fadein { from { opacity: 0; } }
 
 /* ---------- UI panels ---------- */

@@ -91,6 +91,21 @@
   radial('g-fa-dark', [[0, '#05070a', 0.45], [0.3, '#05070a', 0.32], [0.55, '#05070a', 0.16], [0.8, '#05070a', 0.05], [1, '#05070a', 0]], { gradientUnits: 'userSpaceOnUse', cx: 232, cy: 545, r: 100 });
   radial('g-dion', [[0, '#6fbf5a', 0.45], [1, '#6fbf5a', 0]]);
 
+  // The first thing drawn in #map-bg is an invisible dot, and it keeps the corner letters and the mottos (the only
+  // text in this layer, drawn at its end, see below) in the layer's one picture. It is the label layer's trouble
+  // (see #labels::before in map.css): on a display of ordinary density Chrome keeps text it believes to lie on an
+  // opaque background apart from text that does not, and text clipped away to nothing passes for the former. The
+  // corner letters are the first text drawn here, and zoomed in they lie outside the layer's box: whatever text was
+  // in view after them, another corner letter or a motto, went into a composited layer of its own, from 3-4 notches
+  // in near the top edge or a corner of the map (the Dionaea motto, FORBIDDEN AREA, β or δ), rasterized apart on
+  // each redraw of the layer. Text drawn first and in view settles that this layer's text lies on no opaque
+  // background. The dot has to stay in the box at every view, and the box is the view plus `pad`, which a fixed
+  // map point leaves up close: commitHeavy() puts it at the middle of the view whenever it draws the layer anew,
+  // and in between the layer is only moved or scaled as a picture, dot and all. It draws nothing (transparent),
+  // and neither «разметка» nor «границы» hides it: with it gone, the letters or mottos they leave would split off
+  const bgDot = el('text', { fill: 'transparent', 'font-size': 10 }, bg);
+  bgDot.textContent = '.';
+
   const base = el('g', { id: 'base' }, bg);
   const decoBase = el('g', { id: 'deco' }, deco);
   const world = el('g', { id: 'world' }, svg);
@@ -127,7 +142,8 @@
   // four letters in the map's corners and the mottos along its top edge lie thousands of pixels apart and outside
   // the window, so the mottos and everything drawn after them (tints, borders, the edge-faded territories) went
   // into extra composited layers, each rasterized anew on every redraw of a zoom, and left a little soft by it.
-  // In #map-bg nothing is drawn after them: at most the letters themselves split off near the top edge
+  // In #map-bg nothing is drawn after them, and the letters and mottos themselves no longer split off either (see
+  // bgDot above)
   const corners = el('g', { class: 'corners' }, base);
   [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']].forEach(([x, y, t, a]) => {
     const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, corners); tx.textContent = t;
@@ -799,6 +815,9 @@
   function commitHeavy() {
     for (const l of HEAVY) l.style.willChange = '';
     setViewBox(HEAVY, shownH);
+    // the invisible dot at the middle of the new view, where it is never clipped away (see bgDot)
+    bgDot.setAttribute('x', view.x.toFixed(1));
+    bgDot.setAttribute('y', view.y.toFixed(1));
     const k = view.k;
     if (k === lastHK) return;
     lastHK = k;

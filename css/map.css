@@ -207,10 +207,8 @@ svg.layer { overflow: hidden; }
 .big > .tk { top: -11px; }
 .below > .tk { top: 3px; }
 .big.below > .tk { top: 7px; }
-/* A row's labels (see ROWS in map.js) are shifted by --dx towards the middle of the row, but no further than
-   keeps the tick on the underline: 4px short of its end (50% of the line's box, the padding included, is half
-   the underline). The tick points at the marker, --ox from the system's real place */
-.row > .lt { translate: calc(-50% + clamp(min(0px, 4px - 50%), var(--dx, 0px), max(0px, 50% - 4px))) 0; }
+/* A row's labels (see ROWS in map.js) move with their markers, --ox from the system's real place */
+.row > .lt { translate: calc(-50% + var(--ox, 0px)) 0; }
 .row > .tk { translate: calc(var(--ox, 0px) - .5px) 0; }
 /* the label of a system hovered, pinned or focused (.kbd: its node has the keyboard focus) is white, its
    underline and tick full strength, and it shows even where its rank is hidden (below) */

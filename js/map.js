@@ -34,11 +34,12 @@
   const TYPE_RU = {
     populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая',
     capital: 'столица', blackhole: 'чёрная дыра', gestalt: 'гештальт', 'unknown-capital': 'столица (местоположение неизвестно)',
+    dyson: 'сфера Дайсона',
   };
   const MULT_RU = { 2: 'двойная', 3: 'тройная' };
   const TYPE_COLOR = {
     populated: '#c040ff', empty: '#54ff65', known: '#ffffff', dead: '#ff6a00',
-    capital: '#c040ff', blackhole: '#ff3b3b', gestalt: '#ff2a2a', 'unknown-capital': '#c3c3c3',
+    capital: '#c040ff', blackhole: '#ff3b3b', gestalt: '#ff2a2a', 'unknown-capital': '#c3c3c3', dyson: '#ff3b3b',
   };
 
   // ---------- helpers ----------
@@ -431,8 +432,9 @@
     el('path', { d: `M${x - 2.6} ${y}H${x + 2.6}M${x} ${y - 2.6}V${y + 2.6}`, stroke: color, 'stroke-width': 1.7, 'stroke-linecap': 'square' }, parent);
   }
   // The animated parts of the markers (a capital's pulse and spinner, the black hole's swirl, a gestalt's throb, the
-  // unknown capital's dashed ring) are each drawn in a small SVG of its own inside an HTML box, in a <foreignObject>
-  // where the part used to be, and it is the box that CSS animates (.pulse and the others in map.css).
+  // Dyson sphere's shell and star, the unknown capital's dashed ring) are each drawn in a small SVG of its own inside
+  // an HTML box, in a <foreignObject> where the part used to be, and it is the box that CSS animates (.pulse and the
+  // others in map.css).
   // Chrome runs the transform animation of an HTML box on the GPU and nothing else; that of an SVG shape it runs
   // there too, but it also keeps the page busy for as long as the animation plays: style, paint and a hit test at
   // the pointer on every frame (~170 a second on a 170 Hz display, at rest too), and every part that changes size
@@ -466,10 +468,24 @@
       (oy ? `;transform-origin:${MOVE}px ${MOVE + oy}px` : '');
     return el('svg', { width: 2 * MOVE, height: 2 * MOVE, viewBox: `${-MOVE} ${-MOVE} ${2 * MOVE} ${2 * MOVE}` }, box);
   }
+  // The Dyson sphere's shell (see marker()): the six sides of a hexagon 3.9 across from its centre, a vertex up,
+  // each cut short by 13% at either end, the shell's panels (the article's «статиты»)
+  const DYSON_SHELL = (() => {
+    let d = '';
+    for (let i = 0; i < 6; i++) {
+      const a = (i * 60 - 90) * Math.PI / 180, b = a + Math.PI / 3;
+      const p = [Math.cos(a), Math.sin(a)].map(v => v * 3.9), q = [Math.cos(b), Math.sin(b)].map(v => v * 3.9);
+      const at = t => (p[0] + (q[0] - p[0]) * t).toFixed(2) + ' ' + (p[1] + (q[1] - p[1]) * t).toFixed(2);
+      d += `M${at(0.13)}L${at(0.87)}`;
+    }
+    return d;
+  })();
   function marker(parent, n, live) {
-    const color = TYPE_COLOR[n.type] || '#fff';
+    // a system with a Dyson sphere around its star (Procyon) is drawn as the sphere, whatever its type
+    const type = n.dyson ? 'dyson' : n.type;
+    const color = TYPE_COLOR[type] || '#fff';
     const mk = el('g', { class: 'mk', style: `color:${color}` }, parent);
-    if (n.type === 'capital') {
+    if (type === 'capital') {
       el('circle', { r: 2.6, fill: color }, mk);
       el('circle', { r: 5, stroke: color }, moving(mk, 'pulse', live, (Math.random() * 3).toFixed(2) + 's'));
       const sp = moving(mk, 'spin', live);
@@ -479,17 +495,24 @@
         d += `M${(r1 * Math.cos(a)).toFixed(2)} ${(r1 * Math.sin(a)).toFixed(2)}L${(r2 * Math.cos(a)).toFixed(2)} ${(r2 * Math.sin(a)).toFixed(2)}`;
       }
       el('path', { d, stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }, sp);
-    } else if (n.type === 'blackhole') {
+    } else if (type === 'blackhole') {
       el('circle', { r: 6.5, fill: '#000', stroke: color, 'stroke-width': 1.2 }, mk);
       // the swirl turns about the middle of its own box, which runs from -5 to 2.5 up and down: 1.25 above the black
       // hole's centre (an HTML box is told so, see moving())
       const sp = moving(mk, 'spin-fast', live, null, -1.25);
       el('path', { d: 'M-5 0A5 5 0 0 1 5 0M5 0A2.5 2.5 0 0 1 0 0M-5 0A2.5 2.5 0 0 0 0 0', fill: 'none', stroke: color, 'stroke-width': 1.3 }, sp);
-    } else if (n.type === 'gestalt') {
-      // kept small: the Procyon gestalt sits among SCG systems and must not cover them
+    } else if (type === 'gestalt') {
       el('path', { d: 'M0 -4.6L4.6 0L0 4.6L-4.6 0Z', fill: 'none', stroke: color, 'stroke-width': 0.9 }, mk);
       el('path', { d: 'M0 -3L3 0L0 3L-3 0Z', fill: color }, moving(mk, 'throb', live));
-    } else if (n.type === 'unknown-capital') {
+    } else if (type === 'dyson') {
+      // between the black hole and the gestalt: a dark disc with the shell's panels turning slowly on it, and the
+      // star inside, a four-pointed spark, throbbing. Kept small: Procyon sits among SCG systems, and the
+      // underline of Luyten's Star, the label beside it, runs under it 4.6 px below the centre at the closest
+      // (the shell reaches 4.3 px down at most, as it turns)
+      el('circle', { r: 4.2, fill: '#000' }, mk);
+      el('path', { d: DYSON_SHELL, fill: 'none', stroke: color, 'stroke-width': 1.1 }, moving(mk, 'spin', live));
+      el('path', { d: 'M0 -2.1L.59 -.59L2.1 0L.59 .59L0 2.1L-.59 .59L-2.1 0L-.59 -.59Z', fill: color }, moving(mk, 'throb', live));
+    } else if (type === 'unknown-capital') {
       // smaller than the other capitals and shrinks with the labels when zoomed out (see .mk-z)
       const z = el('g', { class: 'mk-z' }, mk);
       const q = el('text', { 'text-anchor': 'middle', y: 2.6, fill: color, 'font-size': 7.5, 'font-weight': 700 }, z);
@@ -548,16 +571,15 @@
   }
 
   // Systems that stand a few units apart in a horizontal row. Their markers keep their size on screen, so
-  // zoomed out they ran into one another (Luyten's Star, Procyon and its gestalt are 6-7 units apart): while
-  // the real spacing is less than `gap` px the row is spread to an even `gap` about its middle member, and
-  // its labels are centred on the middle of the row, the underline's tick pointing at the label's own
-  // marker. Zoomed in, the markers are back at their real places (see layoutRows()). The middle member never
-  // moves, so its gateways still meet it
-  const ROWS = [{ ids: ['luytens-star', 'procyon', 'gestalt-procyon'], gap: 14 }];
+  // zoomed out they ran into one another (Luyten's Star and Procyon are 7 units apart): while the real spacing
+  // is less than `gap` px the row is spread to an even `gap` from its `fixed` member, which never moves, so its
+  // gateways still meet it. Each label moves with its marker, centred on it. Zoomed in, the markers are back at
+  // their real places (see layoutRows())
+  const ROWS = [{ ids: ['luytens-star', 'procyon'], fixed: 'procyon', gap: 14 }];
   const rows = ROWS.map(r => {
     const ns = r.ids.map(id => NODE.get(id)).sort((a, b) => a.x - b.x);
-    const mid = (ns.length - 1) / 2;
-    return { gap: r.gap, mid, c: ns[Math.round(mid)].x, members: ns.map(n => ({ n })) };
+    const mid = ns.findIndex(n => n.id === r.fixed);
+    return { gap: r.gap, mid, c: ns[mid].x, members: ns.map(n => ({ n })) };
   });
   const rowOf = new Map();
   rows.forEach(r => r.members.forEach(m => { m.row = r; rowOf.set(m.n.id, m); }));
@@ -587,7 +609,7 @@
     }
     if (rm) rm.a = a;
     nodeEls.set(n.id, a);
-    if (n.type !== 'populated' && n.type !== 'empty' && n.type !== 'known' && n.type !== 'dead') animNodes.push(a);
+    if (n.dyson || (n.type !== 'populated' && n.type !== 'empty' && n.type !== 'known' && n.type !== 'dead')) animNodes.push(a);
   });
   // scaled for the zoom in commit(): each system as a whole keeps its size on screen (1/k), the unknown-capital
   // mark grows a little with the zoom, as the labels do (the label scale). Taken from the map only: the legend
@@ -605,12 +627,8 @@
       m.a._dx = sx; // where the card hangs (anchorOf)
       const ox = sx * k;
       m.ms.setAttribute('transform', `translate(${ox.toFixed(2)} 0)`);
-      if (!m.lb) continue;
-      // centred on the middle of the row (--dx from its system's real place), its tick pointing at the marker
-      // (--ox). How far the label may go before the tick would leave the underline depends on the width of the
-      // name: map.css works it out (.row), so nothing here has to measure text
-      m.lb.style.setProperty('--dx', (-d * k / labelScale).toFixed(2) + 'px');
-      m.lb.style.setProperty('--ox', (ox / labelScale).toFixed(2) + 'px');
+      // the label goes with the marker (.row in map.css)
+      if (m.lb) m.lb.style.setProperty('--ox', (ox / labelScale).toFixed(2) + 'px');
     }
   }
 
@@ -1149,6 +1167,7 @@
       let ty = TYPE_RU[obj.type] || obj.type;
       if (MULT_RU[obj.mult]) ty += ' · ' + MULT_RU[obj.mult];
       h('span', 't-tag', ty, meta);
+      if (obj.dyson) h('span', 't-tag', TYPE_RU.dyson, meta);
     } else {
       h('span', 't-tag t-fac', 'Территория', meta);
       if (f.id !== 'independent' && f.name !== obj.name) h('span', 't-tag', f.name, meta);
@@ -1294,8 +1313,8 @@
     showHlGroup(fid);
     hlBase.classList.toggle('on', !!fid && !!hlGroups[fid]);
   }
-  // hover intent: a pointer only passing over a system or territory (e.g. GCC's Mirania on the way from SCG
-  // to the Alliance) must not flash its whole faction, so the highlight waits for the pointer to settle
+  // hover intent: a pointer only passing over a system or territory (e.g. a lone system
+  // on the way from one faction to another) must not flash its whole faction, so the highlight waits for the pointer to settle
   const HL_DELAY = 120;
   const HL_FADE_MS = 250; // .hl-g's opacity transition in map.css
   function hoverHighlight(fid) {
@@ -1495,6 +1514,7 @@
     // «столица» covers the unlocated capital too, but keeps the short text
     ['capital', 'capital', 1, TYPE_RU.capital, n => n.type === 'capital' || n.type === 'unknown-capital'],
     ['gestalt', 'gestalt', 1, TYPE_RU.gestalt, n => n.type === 'gestalt'],
+    ['dyson', 'dyson', 1, TYPE_RU.dyson, n => !!n.dyson],
     ['blackhole', 'blackhole', 1, TYPE_RU.blackhole, n => n.type === 'blackhole'],
   ];
   const TYPE_FILTERS = Object.fromEntries(TYPE_ROWS.map(r => [r[0], r[4]]));

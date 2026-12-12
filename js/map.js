@@ -83,11 +83,6 @@
     stops.forEach(([o, c, a]) => el('stop', { offset: o, 'stop-color': c, 'stop-opacity': a }, g));
   }
   radial('g-sun', [[0, '#ffb020', 0.55], [0.7, '#ff8a00', 0.35], [1, '#ff6a00', 0]]);
-  radial('g-neb-red', [[0, '#ff1030', 0.16], [1, '#ff1030', 0]]);
-  radial('g-neb-org', [[0, '#ff7a00', 0.11], [1, '#ff7a00', 0]]);
-  radial('g-neb-teal', [[0, '#2aa3c9', 0.10], [1, '#2aa3c9', 0]]);
-  radial('g-neb-yel', [[0, '#d4d000', 0.07], [1, '#d4d000', 0]]);
-  radial('g-neb-pur', [[0, '#7a3cff', 0.10], [1, '#7a3cff', 0]]);
   radial('g-fa-blue', [[0, '#4aa8d0', 0.42], [0.3, '#3c8bac', 0.3], [0.55, '#3c8bac', 0.16], [0.8, '#3c8bac', 0.05], [1, '#3c8bac', 0]], { gradientUnits: 'userSpaceOnUse', cx: 232, cy: 545, r: 100 });
   radial('g-fa-dark', [[0, '#05070a', 0.45], [0.3, '#05070a', 0.32], [0.55, '#05070a', 0.16], [0.8, '#05070a', 0.05], [1, '#05070a', 0]], { gradientUnits: 'userSpaceOnUse', cx: 232, cy: 545, r: 100 });
   radial('g-dion', [[0, '#6fbf5a', 0.45], [1, '#6fbf5a', 0]]);
@@ -112,11 +107,34 @@
   const world = el('g', { id: 'world' }, svg);
   el('rect', { class: 'plate', x: 0, y: 0, width: W, height: H, fill: 'none', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, base);
 
-  // nebulae
+  // nebulae: six soft glows (centre colour at its opacity, fading to nothing at r), baked once at boot into one
+  // small bitmap, ~1 px per 4 map units. As six overlapping gradient circles they were filled again, 2-3 deep
+  // over the whole window, on every redraw of #map-bg; one upscaled image is a single cheap draw, and a glow
+  // this soft looks the same stretched
   const neb = el('g', { class: 'nebulae' }, base);
-  [[790, 640, 260, 'g-neb-red'], [600, 600, 330, 'g-neb-org'], [220, 560, 230, 'g-neb-teal'], [1000, 230, 300, 'g-neb-yel'],
-   [910, 470, 120, 'g-neb-pur'], [430, 800, 120, 'g-neb-org']]
-    .forEach(([cx, cy, r, f]) => el('circle', { cx, cy, r, fill: `url(#${f})` }, neb));
+  const NEB = [[790, 640, 260, '255,16,48', 0.16], [600, 600, 330, '255,122,0', 0.11], [220, 560, 230, '42,163,201', 0.10],
+    [1000, 230, 300, '212,208,0', 0.07], [910, 470, 120, '122,60,255', 0.10], [430, 800, 120, '255,122,0', 0.11]];
+  {
+    const S = 4; // map units per pixel
+    // the glows reach past the map (the yellow one to y -70): the union of the circles, out to whole pixels
+    // plus one blank pixel all round, so the image's edge is fully transparent
+    const x0 = Math.floor(Math.min(...NEB.map(n => n[0] - n[2])) / S) * S - S;
+    const y0 = Math.floor(Math.min(...NEB.map(n => n[1] - n[2])) / S) * S - S;
+    const cw = Math.ceil((Math.max(...NEB.map(n => n[0] + n[2])) - x0) / S) + 1;
+    const ch = Math.ceil((Math.max(...NEB.map(n => n[1] + n[2])) - y0) / S) + 1;
+    const cv = document.createElement('canvas');
+    cv.width = cw; cv.height = ch;
+    const nc = cv.getContext('2d');
+    nc.setTransform(1 / S, 0, 0, 1 / S, -x0 / S, -y0 / S);
+    NEB.forEach(([cx, cy, r, rgb, a]) => {
+      const g = nc.createRadialGradient(cx, cy, 0, cx, cy, r);
+      g.addColorStop(0, `rgba(${rgb},${a})`);
+      g.addColorStop(1, `rgba(${rgb},0)`);
+      nc.fillStyle = g;
+      nc.beginPath(); nc.arc(cx, cy, r, 0, 2 * Math.PI); nc.fill();
+    });
+    el('image', { href: cv.toDataURL(), x: x0, y: y0, width: cw * S, height: ch * S, preserveAspectRatio: 'none' }, neb);
+  }
 
   // grid
   let minor = '', major = '';
@@ -186,41 +204,100 @@
   });
   const TERR = new Map(terrEls.map(g => [g._t.id, g])); // by id, for deep links and the layer toggle
   // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards the map edge,
-  // so they read as going on beyond it instead of ending at a hard line
+  // so they read as going on beyond it instead of ending at a hard line.
+  // The fade is in the paint: a gradient fill or stroke is drawn in the same single pass as a flat one, where the
+  // mask it used to be cost offscreen passes of its own (content, mask, composite) in every tile it touched, on
+  // each redraw of #map-deco, the heaviest layer
   (function edgeFade() {
     // wide enough to read as a soft fade at overview zoom too; the right side is narrower so Rezomi
     // (only ~140 wide) keeps most of its border
-    const FT = 110, FR = 75, FL = 75, FB = 75;
+    const FT = 110, FR = 75, FL = 75, FB = 75, BG = '#05060a'; // BG: var(--bg), the colour of .terr-gap
     const fd = el('defs', null, deco);
-    const grad = (id, x1, y1, x2, y2) => {
-      const g = el('linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1, y1, x2, y2 }, fd);
-      // smoothstep: fully transparent at the edge, easing in and out, so the fade has no visible start or end
-      for (let i = 0; i <= 8; i++) {
-        const t = i / 8, s = t * t * (3 - 2 * t);
-        el('stop', { offset: t, 'stop-color': '#000', 'stop-opacity': (1 - s).toFixed(3) }, g);
+    // per edge: [band width, 1 for a horizontal edge, the edge's coordinate]
+    const E = { t: [FT, 1, 0], b: [FB, 1, H], l: [FL, 0, 0], r: [FR, 0, W] };
+    const inBand = (e, [x, y]) => { const [F, hz, at] = E[e]; return Math.abs((hz ? y : x) - at) < F; };
+    const onEdge = (e, [x, y]) => ({ t: y <= 1, b: y >= H - 2, l: x <= 1, r: x >= W - 2 })[e];
+    // smoothstep from transparent at the map edge to the full colour past the band (inverted for the mask), so
+    // the fade has no visible start or end. ids are per document: #map-gw's highlights use these defs too
+    const grads = {};
+    const paint = (e, color, inv) => {
+      const key = e + color + (inv ? 'i' : ''), id = 'fade-' + Object.keys(grads).length;
+      if (!grads[key]) {
+        const [F, hz, at] = E[e], to = at ? at - F : F;
+        const g = el('linearGradient', { id, gradientUnits: 'userSpaceOnUse', x1: hz ? 0 : at, y1: hz ? at : 0, x2: hz ? 0 : to, y2: hz ? to : 0 }, fd);
+        for (let i = 0; i <= 8; i++) {
+          const t = i / 8, s = t * t * (3 - 2 * t);
+          el('stop', { offset: t, 'stop-color': color, 'stop-opacity': (inv ? 1 - s : s).toFixed(3) }, g);
+        }
+        grads[key] = 'url(#' + id + ')';
       }
+      return grads[key];
     };
-    grad('fade-t', 0, 0, 0, FT); grad('fade-b', 0, H, 0, H - FB);
-    grad('fade-l', 0, 0, FL, 0); grad('fade-r', W, 0, W - FR, 0);
-    // The mask's region is each masked territory's own box with a quarter of it to spare on every side (its content
-    // stays in map units). A mask is drawn as a pass of its own over the whole of its region, in every tile that
-    // region touches: spanning the whole map, as it did, every tile of #map-deco went through the six masks of the
-    // three edge territories on each redraw, wherever they were. The spare quarter is far more than a border's
-    // half width at the farthest zoom out (2.3 px, under 10 map units even on a phone; Ascent's box, the
-    // smallest, is 83 high), and outside the map the gradients fade to nothing anyway: the fade is unchanged
-    const m = el('mask', { id: 'edge-fade', maskUnits: 'objectBoundingBox', x: -0.25, y: -0.25, width: 1.5, height: 1.5 }, fd);
-    el('rect', { x: -20, y: -20, width: W + 40, height: H + 40, fill: '#fff' }, m);
-    el('rect', { x: -20, y: -20, width: W + 40, height: FT + 20, fill: 'url(#fade-t)' }, m);
-    el('rect', { x: -20, y: H - FB, width: W + 40, height: FB + 20, fill: 'url(#fade-b)' }, m);
-    el('rect', { x: -20, y: -20, width: FL + 20, height: H + 40, fill: 'url(#fade-l)' }, m);
-    el('rect', { x: W - FR, y: -20, width: FR + 20, height: H + 40, fill: 'url(#fade-r)' }, m);
-    terrEls.forEach(g => {
-      const p = g._t.points;
-      if (p.some(([x, y]) => x <= 1 || y <= 1 || x >= W - 2 || y >= H - 2)) {
-        g._line.setAttribute('mask', 'url(#edge-fade)');
-        g._fill.setAttribute('mask', 'url(#edge-fade)');
-        g._hl.setAttribute('mask', 'url(#edge-fade)'); // the mask is in #map-deco's defs: ids are per document
+    // the old mask, kept only for shapes the paint can't fade (holes, more than one corner): none in the data
+    let mask;
+    const masked = g => {
+      if (!mask) {
+        mask = el('mask', { id: 'edge-fade', maskUnits: 'objectBoundingBox', x: -0.25, y: -0.25, width: 1.5, height: 1.5 }, fd);
+        el('rect', { x: -20, y: -20, width: W + 40, height: H + 40, fill: '#fff' }, mask);
+        for (const e in E) {
+          const [F, hz, at] = E[e], a = at ? at - F : -20;
+          el('rect', hz ? { x: -20, y: a, width: W + 40, height: F + 20 } : { x: a, y: -20, width: F + 20, height: H + 40 }, mask).setAttribute('fill', paint(e, '#000', 1));
+        }
       }
+      [g._line, g._fill, g._hl].forEach(x => x.setAttribute('mask', 'url(#edge-fade)'));
+    };
+    const D2 = pts => 'M' + pts.map(p => +p[0].toFixed(2) + ' ' + +p[1].toFixed(2)).join('L');
+    terrEls.forEach(g => {
+      const t = g._t, p = t.points, color = facColor(t.faction);
+      if (!p.some(q => Object.keys(E).some(e => onEdge(e, q)))) return;
+      const es = Object.keys(E).filter(e => p.some(q => inBand(e, q)));
+      if (es.length === 1) { // one gradient across the band, on every part
+        const f = paint(es[0], color);
+        g._fill.firstChild.setAttribute('fill', f); g._hl.setAttribute('fill', f);
+        g._line.firstChild.setAttribute('stroke', f);
+        g._line.lastChild.style.stroke = paint(es[0], BG); // .terr-gap's CSS stroke beats an attribute
+        return;
+      }
+      // Two edges meeting in a corner (Skrell): one linear gradient can't be the product of two fades, so the shape
+      // is cut in two, each half faded towards its own edge
+      const [eh, ev] = [es.find(e => E[e][1]), es.find(e => !E[e][1])];
+      if (t.holes || es.length !== 2 || !eh || !ev) return masked(g);
+      const n = p.length, seg = i => [p[i], p[(i + 1) % n]], edgeSeg = i => es.some(e => seg(i).every(q => onEdge(e, q)));
+      // the border: the stretch along the map edge would be faded to nothing, so it is left out, and the rest is an
+      // open line from one edge to the other, cut at the middle of a straight run outside both bands: butt caps
+      // meet there on a collinear cut, and each half lies in the band of its own edge only
+      const k = p.findIndex((q, i) => edgeSeg(i) && !edgeSeg((i + 1) % n));
+      if (k < 0) return masked(g);
+      const r = p.slice(k + 1).concat(p.slice(0, k + 1)).map(q => [q[0] + 0.5, q[1] + 0.5]); // as ringD draws it
+      while (r.length > 2 && es.some(e => r.slice(-2).every(q => onEdge(e, [q[0] - 0.5, q[1] - 0.5])))) r.pop();
+      const e0 = es.find(e => onEdge(e, p[(k + 1) % n])), e1 = es.find(e => e !== e0);
+      const a = r.reduce((m, q, i) => (inBand(e0, q) ? i : m), -1), b = r.findIndex(q => inBand(e1, q));
+      if (!onEdge(e1, [r[r.length - 1][0] - 0.5, r[r.length - 1][1] - 0.5]) || b - a < 3) return masked(g);
+      const i = (a + b + 1) >> 1, mid = [(r[i - 1][0] + r[i][0]) / 2, (r[i - 1][1] + r[i][1]) / 2];
+      const halves = [[r.slice(0, i).concat([mid]), e0], [[mid].concat(r.slice(i)), e1]];
+      g._line.textContent = ''; // lines first, then the gap over both
+      halves.forEach(([q, e]) => el('path', { class: 'terr-line', d: D2(q), stroke: paint(e, color) }, g._line));
+      halves.forEach(([q, e]) => el('path', { class: 'terr-gap', d: D2(q), style: 'stroke:' + paint(e, BG) }, g._line));
+      // the tints: cut along the line from the map corner through the inner corner of the two bands. Outside
+      // the corner square of the two bands the other edge's fade is 1, so the halves match the mask exactly; inside
+      // it each takes its own edge's fade instead of the product of both, unseen at a tint of 9-12%
+      const cx = E[ev][2], cy = E[eh][2], dx = (cx ? -1 : 1) * E[ev][0], dy = (cy ? -1 : 1) * E[eh][0];
+      const side = ([x, y]) => dx * (y - cy) - dy * (x - cx), sgn = Math.sign(side([cx + dx * 2, cy])); // + : eh's side
+      const clip = (pts, f) => pts.reduce((o, c, j) => {
+        const d = pts[(j + 1) % pts.length], fc = f(c), fd2 = f(d);
+        if (fc >= 0) o.push(c);
+        if ((fc >= 0) !== (fd2 >= 0)) { const s = fc / (fc - fd2); o.push([c[0] + s * (d[0] - c[0]), c[1] + s * (d[1] - c[1])]); }
+        return o;
+      }, []);
+      const pp = p.map(q => [q[0] + 0.5, q[1] + 0.5]);
+      const tint = [[clip(pp, q => sgn * side(q)), eh], [clip(pp, q => -sgn * side(q)), ev]];
+      g._fill.textContent = '';
+      tint.forEach(([q, e]) => el('path', { class: 'terr-fill', d: D2(q) + 'Z', fill: paint(e, color) }, g._fill));
+      // the highlight becomes a group of the two halves (classes are toggled on g._hl): its opacity is then one
+      // offscreen pass, and only while that faction is hovered, in the light #map-gw
+      const hg = el('g', { class: 'hl-t', 'data-f': t.faction });
+      tint.forEach(([q, e]) => el('path', { d: D2(q) + 'Z', fill: paint(e, color) }, hg));
+      g._hl.replaceWith(hg); g._hl = hg;
     });
   })();
 
@@ -360,6 +437,70 @@
     decoText(541, 28, 'FORBIDDEN', '#a3262f', 13, { 'font-weight': 700 });
     decoText(541, 44, 'AREA', '#a3262f', 13, { 'font-weight': 700 });
     decoText(541, 62, '!', '#a3262f', 15, { 'font-weight': 700 });
+  })();
+
+  // Each flag is then baked into a bitmap of its own: clip, mask, gradients and nested opacities drawn once, into
+  // a canvas. As vectors every redraw of #map-deco (each pan past `pad`, each zoom) paid an offscreen pass for
+  // each clip, mask and group opacity in every tile a flag touched; a group opacity over one image needs none, so
+  // `.flag-wrap` (focus) and `.flag-fo` (fade) stay and only their content becomes one image. It has to go through
+  // a canvas: an SVG put straight into <image> is still drawn as vectors, tile by tile. Async, so each flag stays
+  // vector until its bitmap is ready, and keeps its vectors for good if its bake fails
+  (async function bakeFlags() {
+    await new Promise(r => setTimeout(r)); // after boot: the first picture does not wait on it
+    const urlRefs = s => [...(s || '').matchAll(/url\(#([^)]+)\)/g)].map(m => m[1]);
+    // the defs a subtree uses (clip-path, mask, fill...), and the ones those use in turn
+    function refsOf(root, out = new Set()) {
+      for (const e of [root, ...root.querySelectorAll('*')]) {
+        for (const a of e.attributes) {
+          const ids = a.name === 'href' || a.name === 'xlink:href' ? (a.value[0] === '#' ? [a.value.slice(1)] : []) : urlRefs(a.value);
+          for (const id of ids) {
+            const d = document.getElementById(id);
+            if (d && !out.has(d)) { out.add(d); refsOf(d, out); }
+          }
+        }
+      }
+      return out;
+    }
+    // where the flags are fully opaque (up to 1.4 x fit) that is ~2 device px per map unit on a 1440x900 retina
+    // window; 3 px leaves room for bigger windows. Some 1-2 megapixels for all eight together
+    const S = Math.min(3, 2 * (devicePixelRatio || 1));
+    const M = 6; // map units around the shapes for their strokes (getBBox leaves them out): Vox's 14 x .33 with miters
+    for (const wrap of flagLayer.querySelectorAll('.flag-wrap')) {
+      try {
+        const fid = wrap.dataset.f, fo = wrap.querySelector('.flag-fo'), b = fo.getBBox();
+        if (!b.width || !b.height) continue; // not rendered (hidden at boot): stays vector
+        let [x0, y0, x1, y1] = [b.x - M, b.y - M, b.x + b.width + M, b.y + b.height + M];
+        const terr = D.territories.filter(t => t.faction === fid).flatMap(t => t.points);
+        if (terr.length && wrap.hasAttribute('clip-path')) { // no wider than the territory it is clipped to (+1: ringD's half-unit offset)
+          x0 = Math.max(x0, Math.min(...terr.map(p => p[0]))); x1 = Math.min(x1, Math.max(...terr.map(p => p[0])) + 1);
+          y0 = Math.max(y0, Math.min(...terr.map(p => p[1]))); y1 = Math.min(y1, Math.max(...terr.map(p => p[1])) + 1);
+        }
+        // out to whole pixels, so the image maps onto the map exactly
+        x0 = Math.floor(x0 * S) / S; y0 = Math.floor(y0 * S) / S;
+        const cw = Math.ceil((x1 - x0) * S), ch = Math.ceil((y1 - y0) * S), bw = cw / S, bh = ch / S;
+        const doc = el('svg', { width: cw, height: ch, viewBox: `${x0} ${y0} ${bw} ${bh}` });
+        const dd = el('defs', null, doc);
+        refsOf(wrap).forEach(d => dd.appendChild(d.cloneNode(true)));
+        const copy = wrap.cloneNode(true);
+        copy.querySelector('.flag-fo').removeAttribute('style'); // baked at full strength: the fade stays on .flag-fo
+        doc.appendChild(copy);
+        const src = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+        const img = new Image();
+        img.src = src;
+        try { await img.decode(); } finally { URL.revokeObjectURL(src); }
+        const cv = document.createElement('canvas');
+        cv.width = cw; cv.height = ch;
+        cv.getContext('2d').drawImage(img, 0, 0, cw, ch);
+        const bmp = await new Promise((ok, no) => cv.toBlob(bl => (bl ? ok(URL.createObjectURL(bl)) : no()), 'image/png'));
+        // swapped in once loaded, hidden till then, so the flag never blinks out or shows twice
+        const im = el('image', { href: bmp, x: x0, y: y0, width: bw, height: bh, preserveAspectRatio: 'none', visibility: 'hidden' }, fo);
+        im.onload = () => {
+          [...fo.childNodes].forEach(n => n !== im && n.remove());
+          im.removeAttribute('visibility');
+          wrap.removeAttribute('clip-path');
+        };
+      } catch (e) { /* this flag stays vector */ }
+    }
   })();
 
   function arcSector(cx, cy, r, a0, a1) {

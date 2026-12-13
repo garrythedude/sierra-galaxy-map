@@ -210,27 +210,40 @@
       [g._line, g._fill, g._hl].forEach(x => x.setAttribute('mask', 'url(#edge-fade)'));
     };
     const D2 = pts => 'M' + pts.map(p => +p[0].toFixed(2) + ' ' + +p[1].toFixed(2)).join('L');
+    // A ring opened at its one run of segments along the map edge: the points from the end of the run round to its
+    // start (shifted as ringD draws them), with k the index of the run's last segment; null unless there is
+    // exactly one such run
+    const openRing = (p, edgeSeg) => {
+      const n = p.length, ends = p.map((q, i) => i).filter(i => edgeSeg(i) && !edgeSeg((i + 1) % n));
+      if (ends.length !== 1) return null;
+      const k = ends[0], r = p.slice(k + 1).concat(p.slice(0, k + 1)); // starts right after the run, ends with p[k]
+      while (r.length > 2 && edgeSeg((k + r.length - 1) % n)) r.pop(); // drop the rest of the run from the tail
+      return { k, r: r.map(q => [q[0] + 0.5, q[1] + 0.5]) };
+    };
     terrEls.forEach(g => {
       const t = g._t, p = t.points, color = facColor(t.faction);
       if (!p.some(q => Object.keys(E).some(e => onEdge(e, q)))) return;
       const es = Object.keys(E).filter(e => p.some(q => inBand(e, q)));
+      const n = p.length, seg = i => [p[i], p[(i + 1) % n]], edgeSeg = i => es.some(e => seg(i).every(q => onEdge(e, q)));
       if (es.length === 1) { // one gradient across the band, on every part
         const f = paint(es[0], color);
         g._fill.firstChild.setAttribute('fill', f); g._hl.setAttribute('fill', f);
         g._line.firstChild.setAttribute('stroke', f);
         g._line.lastChild.style.stroke = paint(es[0], BG); // .terr-gap's CSS stroke beats an attribute
+        // the border leaves out the stretch along the map edge rather than rely on the fade there: Safari misplaces
+        // the gradient on non-scaling strokes and a bright line showed along the edge
+        const o = !t.holes && openRing(p, edgeSeg);
+        if (o) [g._line.firstChild, g._line.lastChild].forEach(x => x.setAttribute('d', D2(o.r)));
         return;
       }
       // Two edges meeting in a corner (Skrell): one linear gradient can't be the product of two fades, so the shape
       // is cut in two, each half faded towards its own edge
       const [eh, ev] = [es.find(e => E[e][1]), es.find(e => !E[e][1])];
       if (t.holes || es.length !== 2 || !eh || !ev) return masked(g);
-      const n = p.length, seg = i => [p[i], p[(i + 1) % n]], edgeSeg = i => es.some(e => seg(i).every(q => onEdge(e, q)));
       // the border: the stretch along the map edge is dropped, the rest cut in two in a straight run outside both bands
-      const k = p.findIndex((q, i) => edgeSeg(i) && !edgeSeg((i + 1) % n));
-      if (k < 0) return masked(g);
-      const r = p.slice(k + 1).concat(p.slice(0, k + 1)).map(q => [q[0] + 0.5, q[1] + 0.5]); // as ringD draws it
-      while (r.length > 2 && es.some(e => r.slice(-2).every(q => onEdge(e, [q[0] - 0.5, q[1] - 0.5])))) r.pop();
+      const o = openRing(p, edgeSeg);
+      if (!o) return masked(g);
+      const { k, r } = o;
       const e0 = es.find(e => onEdge(e, p[(k + 1) % n])), e1 = es.find(e => e !== e0);
       const a = r.reduce((m, q, i) => (inBand(e0, q) ? i : m), -1), b = r.findIndex(q => inBand(e1, q));
       if (!onEdge(e1, [r[r.length - 1][0] - 0.5, r[r.length - 1][1] - 0.5]) || b - a < 3) return masked(g);

@@ -28,6 +28,9 @@
   const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
+  // ?fps in the address: a performance meter in a corner (see the meter section). Without it this stays null and
+  // nothing of the meter runs; the drawing functions only test it
+  const perf = new URLSearchParams(location.search).has('fps') ? { hits: [[], [], []], at: [NaN, NaN], drag: null } : null;
   const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
   const NODE = new Map(D.nodes.map(n => [n.id, n]));
 
@@ -991,6 +994,7 @@
   // render the heavy layers for the current view, with what in them depends on the zoom
   let lastHK = null;
   function commitHeavy() {
+    if (perf) perfHit(0);
     for (const l of HEAVY) l.style.willChange = '';
     setViewBox(HEAVY, shownH, padH);
     // the invisible dot at the middle of the new view, where it is never clipped away (see bgDot)
@@ -1014,6 +1018,7 @@
   // render the light layers for the current view: new viewBox, no transform, the labels in their new places.
   // The one place where the labels are moved
   function commit() {
+    if (perf) perfHit(1);
     lightScaled = false;
     lightAt = frameTime();
     setViewBox(LIGHT, shown, pad);
@@ -1831,6 +1836,7 @@
     }
   }
   function drawStars(t) {
+    if (perf) perfHit(2);
     stars.raf = 0;
     clearTimeout(stars.timer);
     // the map plate is transparent: the stars show through the whole map, so they are always drawn
@@ -1910,6 +1916,103 @@
   addEventListener('blur', goIdle);
   document.addEventListener('visibilitychange', () => { if (document.hidden) goIdle(); });
 
+  // ---------- performance meter (?fps) ----------
+  // For judging pans and zooms on the visitor's own machine: frame times from a rAF loop that runs only with
+  // ?fps, how often the heavy layers, the light ones and the stars are drawn, and a summary of each of the last
+  // three drags of the map (press to release; a click that hardly moves is left out). The box is one text node,
+  // rewritten 4 times a second at most, in a layer of its own that takes no pointer.
+  // A drawing is counted on the frame whose time it runs in (see frameTime()): one made by a timer between
+  // frames (the heavy layers' settle, see placeHeavy()) counts for the frame before, though it shows in the next
+  function perfHit(kind) { // 0 the heavy layers, 1 the light ones, 2 the stars
+    perf.hits[kind].push(performance.now());
+    if (kind === 2) return;
+    const f = frameTime(), d = perf.drag;
+    perf.at[kind] = f;
+    if (!d) return;
+    if (kind) d.l++; else d.h++;
+    if (perf.at[0] === perf.at[1] && d.bothAt !== f) { d.bothAt = f; d.both++; }
+  }
+  function perfStart() {
+    const box = h('div', null, null, app), txt = document.createTextNode('');
+    box.id = 'perf';
+    box.setAttribute('aria-hidden', 'true');
+    box.appendChild(txt);
+    const ft = [], fd = []; // the last 2 s of frames: their times, and how long after the frame before each came
+    const drags = []; // summary lines, newest first
+    let raf = 0, last = 0, shownAt = -Infinity, dirty = true, stat = '';
+    const col = (vals, w) => vals.map((v, i) => String(v).padStart(w[i])).join('');
+    const W_DRAG = [5, 4, 4, 4, 4, 4, 4, 4, 5, 6];
+    const HEAD = col(['dur', 'fps', 'p90', 'max', '>33', '>50', 'H', 'L', 'H+L', 'zoom'], W_DRAG);
+    function place() {
+      const dpr = devicePixelRatio || 1;
+      stat = `${innerWidth}×${innerHeight} dpr ${+dpr.toFixed(2)} pad ${pad} padH ${padH}`;
+      // under the title bar and the search field, whatever their height (they wrap on a narrow window)
+      box.style.top = Math.round(document.querySelector('header.top').getBoundingClientRect().bottom + 4) + 'px';
+      dirty = true;
+    }
+    function show(now) {
+      let i = 0;
+      while (i < ft.length && ft[i] <= now - 2000) i++;
+      ft.splice(0, i); fd.splice(0, i);
+      let n = 0, worst = 0;
+      for (let j = 0; j < ft.length; j++) {
+        if (ft[j] > now - 1000) n++;
+        if (fd[j] > worst) worst = fd[j];
+      }
+      const t1 = performance.now() - 1000;
+      const per = perf.hits.map(a => {
+        let k = 0;
+        while (k < a.length && a[k] <= t1) k++;
+        a.splice(0, k);
+        return a.length;
+      });
+      txt.data = `${n} fps  max ${Math.round(worst)} ms  ×${(view.k / fitK).toFixed(1)}\n` +
+        `/s  heavy ${per[0]}  light ${per[1]}  stars ${per[2]}\n${stat}` +
+        (drags.length ? '\n\ndrags, newest on top (p90, max: ms)\n' + HEAD + '\n' + drags.join('\n') : '');
+    }
+    function tick(t) {
+      raf = requestAnimationFrame(tick);
+      if (last) {
+        const dt = t - last;
+        ft.push(t); fd.push(dt);
+        if (perf.drag && t > perf.drag.t0) perf.drag.dts.push(dt);
+      }
+      last = t;
+      if (dirty || t - shownAt >= 250) { shownAt = t; dirty = false; show(t); }
+    }
+    view$.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button !== 0 && e.pointerType === 'mouse') return;
+      perf.drag = { id: e.pointerId, t0: e.timeStamp, x: e.clientX, y: e.clientY, far: 0,
+        k: view.k / fitK, dts: [], h: 0, l: 0, both: 0, bothAt: NaN };
+    });
+    addEventListener('pointermove', e => {
+      const d = perf.drag;
+      if (d && e.pointerId === d.id) d.far = Math.max(d.far, Math.hypot(e.clientX - d.x, e.clientY - d.y));
+    }, { passive: true });
+    const end = e => {
+      const d = perf.drag;
+      if (!d || e.pointerId !== d.id) return;
+      perf.drag = null;
+      if (d.far <= 5 || !d.dts.length) return; // a click
+      const s = d.dts.slice().sort((a, b) => a - b), sum = s.reduce((a, b) => a + b, 0);
+      drags.unshift(col([((e.timeStamp - d.t0) / 1000).toFixed(1) + 's', Math.round(s.length * 1000 / sum),
+        Math.round(s[Math.ceil(s.length * 0.9) - 1]), Math.round(s[s.length - 1]),
+        s.filter(v => v > 33).length, s.filter(v => v > 50).length, d.h, d.l, d.both, '×' + d.k.toFixed(1)], W_DRAG));
+      drags.length = Math.min(drags.length, 3);
+      dirty = true;
+    };
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+    addEventListener('resize', place);
+    // a hidden tab gets no frames: the loop stops, and the gap is not taken for one long frame on return
+    document.addEventListener('visibilitychange', () => {
+      cancelAnimationFrame(raf); raf = 0; last = 0; perf.drag = null;
+      if (!document.hidden) raf = requestAnimationFrame(tick);
+    });
+    place();
+    raf = requestAnimationFrame(tick);
+  }
+
   // ---------- boot ----------
   function onResize() {
     const wasFit = Math.abs(view.k - fitK) < 1e-3;
@@ -1925,6 +2028,7 @@
   view.k = fitK;
   seedStars();
   apply(true);
+  if (perf) perfStart(); // after onResize is listened to: its resize listener reads the new `pad` and `padH`
   idleTimer = setTimeout(checkIdle, IDLE_MS);
   if (motion) {
     view$.classList.add('anim', 'intro');

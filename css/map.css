@@ -1,6 +1,6 @@
 :root {
   --bg: #05060a;
-  --panel: rgba(8, 11, 18, 0.92); /* no backdrop blur: it was recomputed every frame over the animated map */
+  --panel: rgba(8, 11, 18, 0.92); /* no backdrop blur: too costly over the animated map */
   --panel-border: rgba(120, 160, 255, 0.18);
   --text: #d9e2f2;
   --muted: #8a96ad;
@@ -24,35 +24,12 @@ html, body {
 #app, #view { position: fixed; inset: 0; }
 
 #stars, .layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-/* Each layer (the SVG ones and #labels) is its own compositor layer (see index.html): an animation in one never
-   repaints the others.
-   A pan moves the layers with a transform (see placeLight() in map.js), so what it slides in is tiles that
-   already exist, not a redraw (the margin they are drawn with is described below).
-   The layers are promoted with translateZ(0), not will-change: transform: Chrome keeps the raster
-   resolution of a will-change layer fixed and only stretches it, so zooming in through the viewBox made
-   the constantly animated gateway lines (and at times the borders) soft and blurry. map.js gives the heavy
-   layers (#map-bg, #map-deco) will-change only while a zoom scales them as a picture, and drops it when they
-   are drawn anew for the new view; the light ones have it while a zoom shows them as a picture between their
-   drawings on a fast display, and lose it when the zoom stops (see placeLight()).
-   translateZ(0) alone is not enough to keep a layer its own: Chrome treats a 3D transform that is really a 2D
-   translation as a weak reason, and a layer with nothing composited inside it (no running animation, no
-   overlapping layer of its own) may be "decomposited", its transform folded into a layer of the page. A pan then
-   moves its content inside that page layer instead of moving a layer, and Chrome rasterizes the whole of it again
-   on every frame of the drag: which layer it was depended on the view (#map-gw with the gateways and the hovered
-   or pinned faction's tint, #map-deco with all the borders and tints, ...). Up close with a faction's tint shown
-   that was the whole window, 170 times a second (GPU ~26% against ~13%), which is why panning lagged only with
-   «границы» on. backface-visibility: hidden is a strong reason that changes nothing on screen (the layers are
-   never turned around) and, unlike will-change, leaves the raster resolution free to follow the zoom */
+/* Each layer is its own compositor layer. translateZ(0) alone may be folded back into the page layer by Chrome;
+   backface-visibility: hidden keeps it apart. Not will-change, which freezes the raster resolution: map.js sets
+   it only while a zoom shows a layer as a scaled picture */
 .layer { transform: translateZ(0); backface-visibility: hidden; transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
-/* The SVG layers reach a fixed margin (set by map.js) beyond the window on every side and are clipped there: a
-   pan slides in that margin, already drawn, and a pan past it redraws the layers (see placeLight() in map.js).
-   The light layers have --pad, the heavy ones (#map-bg, #map-deco) the wider --pad-h, so a pan redraws them less
-   often and seldom on the same frame as the light ones (see computeFit()). #view clips none of them: they reach
-   past the window, which the fixed #app and the body's overflow: hidden cut off without scrollbars.
-   They used to be overflow: visible, which at close zoom made each layer tens of thousands of pixels across,
-   and toggled to hidden while zooming: every toggle rebuilt the layers' tiles and the GPU, out of tile
-   memory, dropped tiles of whole layers for a frame or two — black flashes while zooming in.
-   The label layer is one of them (map.js places the labels in the same box) */
+/* The layers reach a margin beyond the window that a pan slides in without a redraw: --pad for the light ones,
+   the wider --pad-h for the heavy ones (#map-bg, #map-deco), both set by map.js (see computeFit()) */
 svg.layer, #labels {
   left: calc(-1 * var(--pad, 0px)); top: calc(-1 * var(--pad, 0px));
   width: calc(100% + 2 * var(--pad, 0px)); height: calc(100% + 2 * var(--pad, 0px));
@@ -62,27 +39,14 @@ svg.layer, #labels {
   width: calc(100% + 2 * var(--pad-h, 0px)); height: calc(100% + 2 * var(--pad-h, 0px));
 }
 svg.layer { overflow: hidden; }
-/* contain: strict clips it at its box as overflow: hidden does (without making it a scroll container), and keeps
-   whatever moves inside from being laid out against the rest of the page */
+/* clips like overflow: hidden and isolates its layout from the page */
 #labels { contain: strict; }
-/* The first thing painted in the label layer is an invisible dot, and it keeps the labels in that one layer.
-   Chrome draws all a layer's content into as few composited layers as it can, but on a display of ordinary
-   density (device pixel ratio under 1.5: Windows at 100-125%), where it holds on to LCD text, it keeps text it
-   believes to lie on an opaque background apart from text that does not. A label wholly outside the layer's box
-   is clipped away to nothing, and text clipped to nothing passes for text on an opaque background (an empty
-   rectangle lies inside any). Zoomed in, the labels painted first are such ones (they come in the order of the
-   data, not of the view), so Chrome took the whole layer for text on an opaque background and refused it every
-   label in view after them: each went into a composited layer of its own or of a few neighbours, ~50 at mid zoom,
-   30, 10, 6 closer in. Each of those was rasterized apart, and Chrome sorted them out anew on every redraw of the
-   labels and every frame of a pan: its compositing update on the main thread took 1.5-4 times as long (up to 2 ms a
-   frame with a card pinned), and zooming lost a few more frames. Text painted first and inside the box, if only a
-   transparent dot, settles that the layer's text lies on no opaque background, and nothing is split off.
-   It draws nothing (transparent, and without the labels' dark stroke), sits in the middle of the box where it is
-   never clipped away, and takes no pointer (#labels takes none, see .layer) */
+/* An invisible dot painted first, in the middle of the box, keeps all labels in one composited layer: on low-DPI
+   displays Chrome otherwise splits off the labels drawn after ones clipped out of the box */
 #labels::before { content: '.'; position: absolute; left: 50%; top: 50%; color: transparent; -webkit-text-stroke: 0; }
 #stars { pointer-events: none; }
 
-/* the map takes its input on #view, which never moves (see map.js): a pan shifts #map's own box aside */
+/* the map takes its input on #view, which never moves */
 #view {
   touch-action: none;
   cursor: grab;
@@ -97,7 +61,7 @@ svg.layer { overflow: hidden; }
 /* ---------- map layers ---------- */
 .grid-minor { stroke: #2a1a08; stroke-width: 1; opacity: .55; }
 .grid-major { stroke: #0f5a1a; stroke-width: 1; opacity: .7; }
-.axis { stroke: #1d8f2c; stroke-width: 1; opacity: .38; } /* background furniture: must read as under the borders, which it is (#map-bg) */
+.axis { stroke: #1d8f2c; stroke-width: 1; opacity: .38; }
 .ring { fill: none; stroke: #ffc400; stroke-width: 1; opacity: .3; } /* solid and faint: dashes shimmered while zooming */
 .scale-tick { stroke: #ffd800; stroke-width: 1.5; opacity: .75; vector-effect: non-scaling-stroke; }
 .ring-label { fill: #ffd800; font-size: calc(var(--fs) * 1.05); paint-order: stroke; stroke: #05060a; stroke-width: calc(var(--fs) * .35); stroke-linejoin: round; pointer-events: none; }
@@ -107,13 +71,8 @@ svg.layer { overflow: hidden; }
 
 .terr-fill, .terr-hit { fill-rule: evenodd; }
 .terr-fill { opacity: .09; } /* in #map-deco; #map has the invisible .terr-hit copy */
-/* The invisible copy takes the border's width too, so pointing at a border still finds its territory.
-   It is not drawn at all: visibility: hidden keeps it out of the picture, and pointer-events: all keeps its fill and
-   its stroke under the pointer just the same (the values of fill, stroke and visibility do not count for `all`).
-   Only painted in transparent colours, it was still drawn into every tile of #map it covers, and up close a
-   territory covers them all: each redraw of the light layers (~60 a second while a zoom runs, and every pan past
-   `pad`) rasterized the whole of #map instead of the few tiles that hold markers. The transparent fill and stroke
-   stay: the focus ring of a territory link reached by Tab is drawn around them, stroke included */
+/* The invisible hit copy, border width included: visibility: hidden keeps it out of the raster, pointer-events: all
+   still hits it. The transparent paint stays for the focus ring of a territory link reached by Tab */
 .terr-hit { fill: transparent; stroke: transparent; visibility: hidden; pointer-events: all; stroke-width: 4.2; vector-effect: non-scaling-stroke; }
 .terr-line { fill: none; stroke-width: 4.2; stroke-linejoin: round; opacity: .95; }
 .terr-gap { fill: none; stroke: var(--bg); stroke-width: 1.6; stroke-linejoin: round; }
@@ -121,9 +80,7 @@ svg.layer { overflow: hidden; }
 .terr-v.dashed .terr-line { stroke-dasharray: 2.4 2.4; stroke-width: 4.6; stroke-linejoin: miter; opacity: 1; }
 .terr-v.dashed .terr-gap { stroke-width: 1.4; }
 .terr-link { cursor: pointer; }
-/* the hovered faction's highlight: a second tint at the bottom of #map-gw, over the .09 one of #map-deco, at .121
-   so the two add up to .2 (1 - .91 * .879). Its fade redraws only the light #map-gw, where fading the tints in
-   #map-deco redrew its borders, flags and masks on every frame (see map.js) */
+/* the hovered faction's highlight: a second tint in #map-gw; .121 over the .09 one of #map-deco adds up to .2 */
 .hl-t { fill-rule: evenodd; opacity: .121; }
 .hl-g { opacity: 0; transition: opacity .25s; }
 .hl-g.on { opacity: 1; }
@@ -132,8 +89,7 @@ svg.layer { overflow: hidden; }
 #view[data-focus] :is(.terr-v, .terr-f):not(.focus, .active) { opacity: .25; }
 #view[data-focus] .hl-t:not(.focus, .active) { opacity: calc(.121 * .25); }
 #view:is([data-focus], [data-tfocus]) .node:not(.focus, .active) { opacity: .25; }
-/* a label's own opacity fades it in and out with the zoom (see the labels below): it steps back by its parts,
-   the lines of text and the tick */
+/* a label's own opacity fades it with the zoom, so it steps back by its parts */
 #view:is([data-focus], [data-tfocus]) .lb:not(.focus, .active) > * { opacity: .25; }
 #view:is([data-focus], [data-tfocus]) .gw-g { opacity: .35; }
 /* other factions' flags and the background glows step back, so the highlighted one carries the eye */
@@ -146,7 +102,6 @@ svg.layer { overflow: hidden; }
 .gw-working { stroke: #6a3cff; stroke-dasharray: 2 3; }
 .gw-closed { stroke: #ff2f3a; stroke-dasharray: 2 3; opacity: .9; }
 .gw-unstable { stroke: #ffa502; stroke-dasharray: 2 4; opacity: .5; }
-/* gateways are static: the working ones' dashes no longer flow up close */
 .gw-stub { opacity: .28; }
 .gw-noise { opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
 .near .gw-noise { opacity: 1; visibility: visible; transition: opacity .6s; }
@@ -167,45 +122,31 @@ svg.layer { overflow: hidden; }
 
 /* a system hovered (also by its label: .hover, see nodeOf() in map.js), pinned or focused from the keyboard */
 .node:is(:hover, .hover, .active, :focus-visible) .mk { filter: drop-shadow(0 0 3px currentColor) drop-shadow(0 0 6px currentColor); }
-/* The ring is not drawn at all while it is transparent: visibility: hidden once it has faded out, visible at once when
-   it fades in. Drawn transparent, it was still painted after the animated parts of its marker, and Chrome put it in
-   a composited layer of its own (see moving() in map.js). pointer-events: stroke keeps its stroke under the pointer
-   as before, whatever its visibility */
+/* hidden, not just transparent, once faded out: otherwise Chrome gives it a composited layer of its own */
 .ring-hover { fill: none; stroke: #fff; stroke-width: 1; opacity: 0; visibility: hidden; pointer-events: stroke; transition: opacity .2s, visibility 0s .2s; }
 .node:is(:hover, .hover, .active, :focus-visible) .ring-hover { opacity: .8; visibility: visible; transition: opacity .2s; }
 
 /* ---------- system labels ----------
-   HTML in #labels, one link per system (see label() in map.js), placed by map.js with a transform: translated to
-   the system in screen pixels and scaled by the label scale about it. Inside a label the units are pixels at
-   label scale 1, the system's marker at 0 0.
-   A zoom frame restyles every label (its transform changes), so a label itself carries as little as possible:
-   the text's look is inherited from the layer, its colour is a plain value (no custom property), and its
-   underline and tick hang off its children, not off the label (a pseudo-element is restyled with its element).
-   That keeps a frame's restyle of ~150 labels near 0.4 ms instead of ~0.9 ms */
+   HTML in #labels (see label() in map.js), placed at their system with a transform. Units inside a label are
+   pixels at label scale 1, the marker at 0 0. Every zoom frame restyles all labels, so a label carries as little
+   styling as possible: the rest is inherited from the layer or hangs off its children */
 #labels {
   font-size: 10px; line-height: 0; letter-spacing: .02em; text-transform: uppercase;
-  /* a dark halo that keeps the names legible over borders and gateways: the stroke goes under the fill, so only
-     its outer half (1.25px) shows */
+  /* a dark halo under the fill keeps the names legible over borders and gateways */
   -webkit-text-stroke: 2.5px rgba(0,0,0,.85); paint-order: stroke fill;
 }
 /* color: the faction's (set by map.js); the text turns white on hover, the underline and tick keep it */
 .lb { position: absolute; left: 0; top: 0; transform-origin: 0 0; text-decoration: none; outline: none; }
-/* A line of text, centred on the system. map.js sets its `top` to where its baseline goes: the empty
-   inline-block before the text is 20px tall and stands on the baseline (an empty inline-block's baseline is its
-   bottom edge), and with line-height 0 nothing else reaches higher, so whatever the font the baseline is 20px
-   below the top of the line's box */
+/* a line of text, centred on the system; map.js sets its `top` at the baseline, which the 20px inline-block
+   before the text stands on */
 .lb > span { position: absolute; left: 0; margin-top: -20px; white-space: nowrap; translate: -50% 0; }
 .lb > span::before { content: ''; display: inline-block; height: 20px; }
 .lb > * { transition: opacity .3s; } /* a legend filter (above) */
-/* only the text itself takes the pointer, as SVG text did, not the tall box around it (the label and its lines of
-   text take none: #labels is a .layer, and pointer-events is inherited) */
+/* only the text itself takes the pointer, not the tall box around it */
 .lb > span > span { pointer-events: auto; cursor: pointer; }
 .big > .lt { font-size: 11px; font-weight: 700; } /* capitals and special objects */
 .la { font-size: 9.5px; } /* the faction caption */
-/* The name's underline (.lt::after), 1.5px past it on either side and 2.5px below its baseline (10px above it for
-   a label under its system, .below), and the 2.5px tick from it to the marker (.tk: the label's own 0 0 is the
-   marker). Boxes are drawn snapped to whole pixels of the label, so the half pixels of that geometry are moved and
-   scaled in with a transform, which is not snapped */
+/* the name's underline (.lt::after) and the tick to the marker (.tk); half pixels go in transforms, which are not snapped */
 .lt { padding: 0 1.5px; }
 .lt::after, .tk { position: absolute; pointer-events: auto; background: color-mix(in srgb, currentColor 85%, transparent); }
 .lt::after { content: ''; left: 0; right: 0; top: 22px; height: 1px; }
@@ -221,21 +162,14 @@ svg.layer { overflow: hidden; }
    underline and tick full strength, and it shows even where its rank is hidden (below) */
 .lb:is(:hover, .hover, .active, .kbd) > span > span { color: #fff; }
 .lb:is(:hover, .hover, .active, .kbd) > .lt::after, .lb:is(:hover, .hover, .active, .kbd) > .tk { background: currentColor; }
-/* Zoomed out, the lesser systems' labels are taken away: display: none, not transparent, so a hidden label is
-   neither laid out nor painted and does not catch the pointer. It is done to the label's parts, not to the label:
-   the label is restyled on every zoom frame, and a transition declared on it would be looked at every time.
-   The rank-2 ones fade in and out on the way (allow-discrete keeps a part shown until it has faded out;
-   @starting-style fades it in) */
+/* zoomed out, lesser labels' parts get display: none (not laid out, painted or hit); rank-2 ones fade on the way */
 #view[data-detail="0"] .lb:is(.rank-1, .rank-2):not(.hover, .active, .kbd) > *,
 #view[data-detail="1"] .lb.rank-2:not(.hover, .active, .kbd) > * { display: none; opacity: 0; }
 .lb.rank-2 > * { transition: opacity .2s, display .2s allow-discrete; }
 @starting-style { .lb.rank-2 > * { opacity: 0; } }
 
-/* The animated parts of the markers. On the map in Chromium each class is on an HTML box (.mv, in a foreignObject,
-   see moving() in map.js) with the part drawn in an SVG inside it, centred in it; in other browsers and in the
-   legend, on an SVG group. For a box, fill-box is its content box, whose centre is the marker's centre. The foreignObject, the box and its SVG take no
-   pointer (each would take it all over its square), the shapes in them do, as they did when they were in #map's SVG
-   themselves (pointer-events is inherited) */
+/* Animated marker parts: an HTML box (.mv in a foreignObject) in Chromium, an SVG group elsewhere and in the legend
+   (see moving() in map.js). Only the shapes inside take the pointer */
 .mk foreignObject, .mv, .mv > svg { pointer-events: none; }
 .mv > svg { display: block; }
 .mv > svg > * { pointer-events: visiblePainted; }
@@ -249,9 +183,7 @@ svg.layer { overflow: hidden; }
 @keyframes throb { 50% { transform: scale(1.25); opacity: .7; } }
 /* animated markers out of view are paused (see apply() in map.js) */
 .node.off * { animation-play-state: paused !important; }
-/* idle (no input for a while, or the window in the background, see map.js): all decorative motion stops,
-   so a page left open costs the GPU nothing (svg *: the markers' HTML boxes too, they are inside #map). Pulses and
-   throbs go back to rest instead of freezing midway */
+/* idle (see map.js): decorative motion stops; pulses and throbs return to rest instead of freezing */
 #app.idle svg * { animation-play-state: paused !important; }
 #app.idle .pulse, #app.idle .throb { animation: none !important; }
 
@@ -335,8 +267,7 @@ h1 span { color: var(--accent); }
   box-shadow: 0 6px 20px rgba(0,0,0,.5);
   pointer-events: none;
   font-size: 12.5px;
-  /* position is set with the `translate` property, so the animation below can use
-     opacity/scale without moving the box away from its place */
+  /* positioned with `translate`, so the animation can use opacity and scale */
   animation: tipin .12s cubic-bezier(.2, .8, .3, 1);
   transition: opacity .11s ease-in;
   will-change: opacity, translate;
@@ -367,8 +298,7 @@ h1 span { color: var(--accent); }
 .tip .t-copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* a pinned card's corner: the copy button, then the close cross at the very edge */
 .tip .t-copy:not(.t-close) { right: 37px; }
-/* room for the copy and close buttons of a pinned card, kept on a hover card too: pinning only fills it,
-   the title wraps the same and the card keeps its size */
+/* room for a pinned card's buttons, kept on a hover card too so pinning does not resize it */
 .tip .t-name { padding-right: 62px; }
 
 dialog {
@@ -380,8 +310,7 @@ dialog a { color: var(--accent); }
 dialog code { background: rgba(255,255,255,.08); padding: 0 4px; border-radius: 4px; }
 dialog button { font: inherit; background: var(--accent); color: #05060a; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-weight: 700; }
 
-/* the performance meter, only with ?fps in the address (see perfStart() in map.js, which sets its top under the
-   title bar). Under the cards, takes no pointer; a layer of its own, so its text is redrawn alone */
+/* the performance meter (?fps, see perfStart() in map.js) */
 #perf {
   position: fixed; right: 12px; top: 72px; z-index: 5; padding: 6px 9px;
   font: 11px/1.4 var(--mono); font-variant-numeric: tabular-nums; white-space: pre; color: var(--text);

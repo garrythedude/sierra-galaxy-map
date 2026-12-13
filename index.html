@@ -16,10 +16,7 @@
   <div id="app">
     <div id="view">
       <canvas id="stars" aria-hidden="true"></canvas>
-      <!-- stacked layers, bottom to top; each is its own GPU layer, so whatever animates in one
-           (the systems' markers) is redrawn alone, without the gradients, masks and flags of the others.
-           The systems' names are HTML, on top (#labels): moved by CSS transforms, they are not laid out
-           anew on every zoom frame as SVG text was. Assistive technology reads the names from the systems in #map, not from here -->
+      <!-- stacked layers, bottom to top (see js/map.js) -->
       <svg id="map-bg" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
       <svg id="map-deco" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
       <svg id="map-gw" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
@@ -82,6 +79,6 @@
 
   <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
   <script src="data/map-data.js?v=479cb11d"></script>
-  <script src="js/map.js?v=49240eb4"></script>
+  <script src="js/map.js?v=557eed24"></script>
 </body>
 </html>

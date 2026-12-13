@@ -6,30 +6,26 @@
   const NS = 'http://www.w3.org/2000/svg';
   const W = D.size[0], H = D.size[1];
   const app = document.getElementById('app');
-  // The map is a stack of layers, each its own GPU layer (see index.html). Whatever moves is kept apart
-  // from the heavy static art, so a frame of animation redraws only the few shapes that actually move:
-  //   #map-bg    plate, glows, grid, axes, distance rings, corner letters, mottos  (static)
-  //   #map-deco  flags (the factions' emblems), territory tints and borders
-  //   #map-gw    the hovered faction's extra tint, gateways (static)
-  //   #map       systems' markers, scale labels and the invisible territory shapes for the pointer (interactive)
-  //   #labels    the systems' names and captions: HTML, not SVG (see label())
-  // Shared state (focus, toggled layers, zoom detail) is set on their common container #view.
+  // Layers, bottom to top; each is its own GPU layer, so animation in one does not repaint the others:
+  //   #map-bg    plate, glows, grid, axes, distance rings, corner letters, mottos (static)
+  //   #map-deco  faction flags, territory tints and borders
+  //   #map-gw    the hovered faction's tint, gateways
+  //   #map       system markers, scale labels, invisible territory hit shapes (interactive)
+  //   #labels    system names (HTML, see label())
+  // Shared state (focus, toggled layers, zoom detail) is set on #view.
   const view$ = document.getElementById('view');
   const svg = document.getElementById('map');
   const bg = document.getElementById('map-bg');
   const deco = document.getElementById('map-deco');
   const gwSvg = document.getElementById('map-gw');
   const lblLayer = document.getElementById('labels');
-  // drawn for the current view, in two sets (see the view section): the light layers anew up to ~60 times a
-  // second while a zoom runs (the SVG ones through their viewBox, the labels by commit()), the heavy ones scaled
-  // as a picture while a zoom runs and drawn anew once it stops
+  // during a zoom the light layers are redrawn, the heavy ones are scaled as a picture (see the view section)
   const LIGHT = [gwSvg, svg, lblLayer], HEAVY = [bg, deco];
   const tip = document.getElementById('tip');
   const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
-  // ?fps in the address: a performance meter in a corner (see the meter section). Without it this stays null and
-  // nothing of the meter runs; the drawing functions only test it
+  // ?fps in the address enables the performance meter
   const perf = new URLSearchParams(location.search).has('fps') ? { hits: [[], [], []], at: [NaN, NaN], drag: null } : null;
   const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
   const NODE = new Map(D.nodes.map(n => [n.id, n]));
@@ -73,10 +69,7 @@
   const ringD = pts => 'M' + pts.map(p => (p[0] + 0.5) + ' ' + (p[1] + 0.5)).join('L') + 'Z';
   // a closed polygon through computed points, rounded to 0.1 (the emblems)
   const polyPath = pts => 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
-  // a territory's outline plus its holes (drawn with fill-rule / clip-rule evenodd). A neutral zone inside
-  // a faction's territory (the space around Kharybdis) is no one's space: the data already has it cut out of
-  // the territory around it as a hole (see tools/build.py), so it looks like the empty space outside all
-  // states (no tint, no flag, no tooltip) and keeps that faction's border around it
+  // a territory's outline plus its holes (evenodd): neutral zones such as Kharybdis are cut out as holes
   const polyD = t => [t.points, ...(t.holes || [])].map(ringD).join('');
 
   // ---------- static layers ----------
@@ -90,18 +83,9 @@
   radial('g-fa-dark', [[0, '#05070a', 0.45], [0.3, '#05070a', 0.32], [0.55, '#05070a', 0.16], [0.8, '#05070a', 0.05], [1, '#05070a', 0]], { gradientUnits: 'userSpaceOnUse', cx: 232, cy: 545, r: 100 });
   radial('g-dion', [[0, '#6fbf5a', 0.45], [1, '#6fbf5a', 0]]);
 
-  // The first thing drawn in #map-bg is an invisible dot, and it keeps the corner letters and the mottos (the only
-  // text in this layer, drawn at its end, see below) in the layer's one picture. It is the label layer's trouble
-  // (see #labels::before in map.css): on a display of ordinary density Chrome keeps text it believes to lie on an
-  // opaque background apart from text that does not, and text clipped away to nothing passes for the former. The
-  // corner letters are the first text drawn here, and zoomed in they lie outside the layer's box: whatever text was
-  // in view after them, another corner letter or a motto, went into a composited layer of its own, from 3-4 notches
-  // in near the top edge or a corner of the map (the Dionaea motto, FORBIDDEN AREA, β or δ), rasterized apart on
-  // each redraw of the layer. Text drawn first and in view settles that this layer's text lies on no opaque
-  // background. The dot has to stay in the box at every view, and the box is the view plus `padH`, which a fixed
-  // map point leaves up close: commitHeavy() puts it at the middle of the view whenever it draws the layer anew,
-  // and in between the layer is only moved or scaled as a picture, dot and all. It draws nothing (transparent),
-  // and neither «разметка» nor «границы» hides it: with it gone, the letters or mottos they leave would split off
+  // Invisible text drawn first and kept in view (commitHeavy() centres it): without it Chrome splits the corner
+  // letters and mottos into composited layers of their own on low-DPI displays (as with #labels::before in map.css).
+  // No layer toggle hides it
   const bgDot = el('text', { fill: 'transparent', 'font-size': 10 }, bg);
   bgDot.textContent = '.';
 
@@ -110,17 +94,13 @@
   const world = el('g', { id: 'world' }, svg);
   el('rect', { class: 'plate', x: 0, y: 0, width: W, height: H, fill: 'none', stroke: '#1b2233', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, base);
 
-  // nebulae: six soft glows (centre colour at its opacity, fading to nothing at r), baked once at boot into one
-  // small bitmap, ~1 px per 4 map units. As six overlapping gradient circles they were filled again, 2-3 deep
-  // over the whole window, on every redraw of #map-bg; one upscaled image is a single cheap draw, and a glow
-  // this soft looks the same stretched
+  // nebulae: six soft glows baked once into a small bitmap, much cheaper to redraw than SVG gradients
   const neb = el('g', { class: 'nebulae' }, base);
   const NEB = [[790, 640, 260, '255,16,48', 0.16], [600, 600, 330, '255,122,0', 0.11], [220, 560, 230, '42,163,201', 0.10],
     [1000, 230, 300, '212,208,0', 0.07], [910, 470, 120, '122,60,255', 0.10], [430, 800, 120, '255,122,0', 0.11]];
   {
     const S = 4; // map units per pixel
-    // the glows reach past the map (the yellow one to y -70): the union of the circles, out to whole pixels
-    // plus one blank pixel all round, so the image's edge is fully transparent
+    // the union of the glows (they reach past the map) plus one transparent pixel all round
     const x0 = Math.floor(Math.min(...NEB.map(n => n[0] - n[2])) / S) * S - S;
     const y0 = Math.floor(Math.min(...NEB.map(n => n[1] - n[2])) / S) * S - S;
     const cw = Math.ceil((Math.max(...NEB.map(n => n[0] + n[2])) - x0) / S) + 1;
@@ -149,39 +129,23 @@
   el('path', { class: 'grid-major', d: major }, base);
   el('path', { class: 'axis', d: `M600 0V${H}M0 600H${W}` }, base);
 
-  // distance rings + scale: static, drawn with the rest of the background. They used to turn slowly about
-  // Sol as separate GPU pictures in a layer of their own, which cost a whole extra window-sized layer
-  // (and its raster on every zoom) for an effect hardly anyone noticed
+  // distance rings + scale
   const rings = el('g', { class: 'rings' }, base);
   [100, 300, 500].forEach(r => el('circle', { class: 'ring', cx: 600, cy: 600, r }, rings));
   el('path', { class: 'ring', d: 'M600 600H1100', style: 'opacity:.3' }, rings);
   // 1 parsec (~3.26 ly) on the scale line: three grid squares east of Sol, under its '1 ps' label
   el('path', { class: 'scale-tick', d: 'M630 596.5V603.5' }, rings);
   const ringLabels = [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']]; // drawn later, above borders
-  // The corner letters and the mottos (see the emblems) belong at the very bottom of #map-deco's picture, and they
-  // are drawn at the end of #map-bg instead, the layer right under it: the stacking is the same. In #map-deco they
-  // split it up close. Chrome merges a layer's shapes into one picture only while that stays compact: up close the
-  // four letters in the map's corners and the mottos along its top edge lie thousands of pixels apart and outside
-  // the window, so the mottos and everything drawn after them (tints, borders, the edge-faded territories) went
-  // into extra composited layers, each rasterized anew on every redraw of a zoom, and left a little soft by it.
-  // In #map-bg nothing is drawn after them, and the letters and mottos themselves no longer split off either (see
-  // bgDot above)
+  // Corner letters and mottos go at the end of #map-bg, not in #map-deco: there they split that layer into extra
+  // composited layers up close
   const corners = el('g', { class: 'corners' }, base);
   [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']].forEach(([x, y, t, a]) => {
     const tx = el('text', { class: 'corner', x, y, 'text-anchor': a }, corners); tx.textContent = t;
   });
 
   // territories
-  // #map holds only an invisible copy of each shape, for the pointer. What is seen lives in #map-deco: the
-  // tinted fills (above the flags once those are drawn) and the borders above them, so a hover never
-  // repaints the system labels.
-  // The hover highlight is not drawn there: a highlight that faded the tints in #map-deco redrew that whole
-  // layer (every border, flag and edge mask under the faction's tint) on each frame of the fade, and at overview
-  // zoom the borders of all states flickered whenever a system was hovered. It is a second tint of each
-  // territory, one group per faction, at the bottom of #map-gw (under the gateway lines): that light layer is
-  // the one redrawn while it fades. It had a window-sized layer of its own once, but up close the pointer is
-  // nearly always over some territory, so that layer was filled edge to edge and redrawn with all the others on
-  // every zoom frame: one layer too many for the GPU, which dropped tiles (black squares) while zooming in
+  // #map holds only invisible hit shapes; tints and borders are drawn in #map-deco. The hover highlight is a
+  // second tint per faction at the bottom of the light #map-gw, so its fade does not repaint the heavy layer
   const terrLayer = el('g', { id: 'territories' }, world);
   const terrFillLayer = el('g', { id: 'terr-fills' }, decoBase);
   const terrLineLayer = el('g', { id: 'terr-lines' }, decoBase);
@@ -206,22 +170,18 @@
     terrEls.push(g);
   });
   const TERR = new Map(terrEls.map(g => [g._t.id, g])); // by id, for deep links and the layer toggle
-  // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards the map edge,
-  // so they read as going on beyond it instead of ending at a hard line.
-  // The fade is in the paint: a gradient fill or stroke is drawn in the same single pass as a flat one, where the
-  // mask it used to be cost offscreen passes of its own (content, mask, composite) in every tile it touched, on
-  // each redraw of #map-deco, the heaviest layer
+  // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards its edge. The fade
+  // is a gradient paint rather than a mask, which would cost extra offscreen passes on every redraw
   (function edgeFade() {
-    // wide enough to read as a soft fade at overview zoom too; the right side is narrower so Rezomi
-    // (only ~140 wide) keeps most of its border
+    // band widths; the right one is narrower so Rezomi (~140 wide) keeps most of its border
     const FT = 110, FR = 75, FL = 75, FB = 75, BG = '#05060a'; // BG: var(--bg), the colour of .terr-gap
     const fd = el('defs', null, deco);
     // per edge: [band width, 1 for a horizontal edge, the edge's coordinate]
     const E = { t: [FT, 1, 0], b: [FB, 1, H], l: [FL, 0, 0], r: [FR, 0, W] };
     const inBand = (e, [x, y]) => { const [F, hz, at] = E[e]; return Math.abs((hz ? y : x) - at) < F; };
     const onEdge = (e, [x, y]) => ({ t: y <= 1, b: y >= H - 2, l: x <= 1, r: x >= W - 2 })[e];
-    // smoothstep from transparent at the map edge to the full colour past the band (inverted for the mask), so
-    // the fade has no visible start or end. ids are per document: #map-gw's highlights use these defs too
+    // smoothstep from transparent at the map edge to full colour past the band (inverted for the mask).
+    // #map-gw's highlights use these defs too
     const grads = {};
     const paint = (e, color, inv) => {
       const key = e + color + (inv ? 'i' : ''), id = 'fade-' + Object.keys(grads).length;
@@ -236,7 +196,7 @@
       }
       return grads[key];
     };
-    // the old mask, kept only for shapes the paint can't fade (holes, more than one corner): none in the data
+    // fallback mask for shapes a gradient can't fade (holes, more than one corner): none in the current data
     let mask;
     const masked = g => {
       if (!mask) {
@@ -266,9 +226,7 @@
       const [eh, ev] = [es.find(e => E[e][1]), es.find(e => !E[e][1])];
       if (t.holes || es.length !== 2 || !eh || !ev) return masked(g);
       const n = p.length, seg = i => [p[i], p[(i + 1) % n]], edgeSeg = i => es.some(e => seg(i).every(q => onEdge(e, q)));
-      // the border: the stretch along the map edge would be faded to nothing, so it is left out, and the rest is an
-      // open line from one edge to the other, cut at the middle of a straight run outside both bands: butt caps
-      // meet there on a collinear cut, and each half lies in the band of its own edge only
+      // the border: the stretch along the map edge is dropped, the rest cut in two in a straight run outside both bands
       const k = p.findIndex((q, i) => edgeSeg(i) && !edgeSeg((i + 1) % n));
       if (k < 0) return masked(g);
       const r = p.slice(k + 1).concat(p.slice(0, k + 1)).map(q => [q[0] + 0.5, q[1] + 0.5]); // as ringD draws it
@@ -281,9 +239,7 @@
       g._line.textContent = ''; // lines first, then the gap over both
       halves.forEach(([q, e]) => el('path', { class: 'terr-line', d: D2(q), stroke: paint(e, color) }, g._line));
       halves.forEach(([q, e]) => el('path', { class: 'terr-gap', d: D2(q), style: 'stroke:' + paint(e, BG) }, g._line));
-      // the tints: cut along the line from the map corner through the inner corner of the two bands. Outside
-      // the corner square of the two bands the other edge's fade is 1, so the halves match the mask exactly; inside
-      // it each takes its own edge's fade instead of the product of both, unseen at a tint of 9-12%
+      // the tints: cut along the line from the map corner through the inner corner of the two bands
       const cx = E[ev][2], cy = E[eh][2], dx = (cx ? -1 : 1) * E[ev][0], dy = (cy ? -1 : 1) * E[eh][0];
       const side = ([x, y]) => dx * (y - cy) - dy * (x - cx), sgn = Math.sign(side([cx + dx * 2, cy])); // + : eh's side
       const clip = (pts, f) => pts.reduce((o, c, j) => {
@@ -296,20 +252,16 @@
       const tint = [[clip(pp, q => sgn * side(q)), eh], [clip(pp, q => -sgn * side(q)), ev]];
       g._fill.textContent = '';
       tint.forEach(([q, e]) => el('path', { class: 'terr-fill', d: D2(q) + 'Z', fill: paint(e, color) }, g._fill));
-      // the highlight becomes a group of the two halves (classes are toggled on g._hl): its opacity is then one
-      // offscreen pass, and only while that faction is hovered, in the light #map-gw
+      // the highlight becomes a group of the two halves
       const hg = el('g', { class: 'hl-t', 'data-f': t.faction });
       tint.forEach(([q, e]) => el('path', { d: D2(q) + 'Z', fill: paint(e, color) }, hg));
       g._hl.replaceWith(hg); g._hl = hg;
     });
   })();
 
-  // emblems (decoration)
-  // The flags are in #map-deco, under the territory tints and borders; the mottos at the end of #map-bg, under
-  // all of #map-deco, as the first thing drawn in it used to be (see the corner letters)
+  // emblems: flags in #map-deco under the tints and borders, mottos at the end of #map-bg
   const emb = el('g', { class: 'mottos' }, base); // FORBIDDEN AREA, the Dionaea motto
-  // Faction flags: each one is clipped to its faction's territory so it never crosses a border,
-  // and the whole layer keeps its size on the map and fades out as the map is zoomed in (see commitHeavy()).
+  // Faction flags, each clipped to its territory; they fade out as the map is zoomed in (see commitHeavy())
   const flagLayer = el('g', { class: 'flags' }, decoBase);
   const clipOf = {};
   D.territories.forEach(t => {
@@ -317,12 +269,8 @@
     if (!clipOf[t.faction]) clipOf[t.faction] = el('clipPath', { id: 'clip-' + t.faction }, defs);
     el('path', { d: polyD(t), 'clip-rule': 'evenodd' }, clipOf[t.faction]);
   });
-  // The fade-out is an opacity on each flag (`.flag-fo`, inside its clip), not one on the whole layer of flags.
-  // Chrome could not draw that group opacity into #map-deco's picture with the clipped (and the Alliance's masked)
-  // flags inside it: while it was below 1, at the zooms where the flags fade, every flag and every tint after
-  // them became a composited layer of its own (about a dozen extra layers), all rasterized anew on each redraw of
-  // the zoom, with the group's opacity laid over them as a whole. Each flag stays inside its own territory and no two
-  // territories overlap, so fading the flags one by one draws exactly what fading them as a group did
+  // The fade is an opacity on each flag (.flag-fo), not on the whole layer: a group opacity over clipped flags
+  // made Chrome split them into a dozen composited layers
   const flagFades = [];
   function flag(fid, attrs) {
     const outer = el('g', { class: 'flag-wrap', 'data-f': fid, 'clip-path': clipOf[fid] ? `url(#clip-${fid})` : null }, flagLayer);
@@ -386,9 +334,7 @@
     el('path', { d: 'M957.5 152H977.5L974.5 157H960.5Z' }, letter);
     el('path', { d: 'M1022.5 152H1042.5L1039.5 157H1025.5Z' }, letter);
     el('path', Object.assign({ d: 'M926.7 213.7A74 20 8 0 0 1073.3 234.3' }, ring), sk);
-    // Dionaea, after Baymap.png and kept as faint as there: a walking-plant figure. Two thin tendrils rise
-    // from a head folded from two leaves, with a bright slit between them; the body flares out to the right
-    // like a leaf blade, and a grey cloth falls in folds down its left side into a shallow bowl
+    // Dionaea, after Baymap.png: a faint walking-plant figure with a grey cloth down its left side
     const dn = flag('dionaea');
     el('circle', { cx: 941, cy: 76, r: 36, fill: 'url(#g-dion)' }, dn);
     const dg = el('g', { opacity: 0.42 }, dn);
@@ -442,12 +388,8 @@
     decoText(541, 62, '!', '#a3262f', 15, { 'font-weight': 700 });
   })();
 
-  // Each flag is then baked into a bitmap of its own: clip, mask, gradients and nested opacities drawn once, into
-  // a canvas. As vectors every redraw of #map-deco (each pan past `padH`, each zoom) paid an offscreen pass for
-  // each clip, mask and group opacity in every tile a flag touched; a group opacity over one image needs none, so
-  // `.flag-wrap` (focus) and `.flag-fo` (fade) stay and only their content becomes one image. It has to go through
-  // a canvas: an SVG put straight into <image> is still drawn as vectors, tile by tile. Async, so each flag stays
-  // vector until its bitmap is ready, and keeps its vectors for good if its bake fails
+  // Each flag is baked into a bitmap (through a canvas: an SVG in <image> is still drawn as vectors), so redraws of
+  // #map-deco skip its clips, masks and opacities. A flag stays vector until baked, or for good if baking fails
   (async function bakeFlags() {
     await new Promise(r => setTimeout(r)); // after boot: the first picture does not wait on it
     const urlRefs = s => [...(s || '').matchAll(/url\(#([^)]+)\)/g)].map(m => m[1]);
@@ -464,8 +406,7 @@
       }
       return out;
     }
-    // where the flags are fully opaque (up to 1.4 x fit) that is ~2 device px per map unit on a 1440x900 retina
-    // window; 3 px leaves room for bigger windows. Some 1-2 megapixels for all eight together
+    // device px per map unit: ~2 are needed where the flags are opaque, 3 leaves room for bigger windows
     const S = Math.min(3, 2 * (devicePixelRatio || 1));
     const M = 6; // map units around the shapes for their strokes (getBBox leaves them out): Vox's 14 x .33 with miters
     for (const wrap of flagLayer.querySelectorAll('.flag-wrap')) {
@@ -538,7 +479,6 @@
   decoBase.append(terrFillLayer, terrLineLayer); // territory tints and borders over the flags
 
   // gateways
-  // in their own layer with only the hover tint under them (see the territories), away from the heavy art
   const gwLayer = el('g', { class: 'gw-g' }, gwSvg);
   D.gateways.forEach(g => {
     const a = NODE.get(g.a), b = NODE.get(g.b);
@@ -575,28 +515,12 @@
   function plus(parent, x, y, color) {
     el('path', { d: `M${x - 2.6} ${y}H${x + 2.6}M${x} ${y - 2.6}V${y + 2.6}`, stroke: color, 'stroke-width': 1.7, 'stroke-linecap': 'square' }, parent);
   }
-  // The animated parts of the markers (a capital's pulse and spinner, the black hole's swirl, a gestalt's throb, the
-  // Dyson sphere's shell and star, the unknown capital's dashed ring) are each drawn in a small SVG of its own inside
-  // an HTML box, in a <foreignObject> where the part used to be, and it is the box that CSS animates (.pulse and the
-  // others in map.css).
-  // Chrome runs the transform animation of an HTML box on the GPU and nothing else; that of an SVG shape it runs
-  // there too, but it also keeps the page busy for as long as the animation plays: style, paint and a hit test at
-  // the pointer on every frame (~170 a second on a 170 Hz display, at rest too), and every part that changes size
-  // (the pulses and the throbs) was rasterized anew on every frame, ~1500 tiles a second at the overview. Paused (out of
-  // view, see apply()), the box is no longer a composited layer either; the SVG shape stayed one. The box is drawn
-  // once, at the largest size it reaches, and the GPU scales that: the pulse, small, comes out a little crisper than
-  // Chrome drew it as a shape.
-  // The box reaches MOVE units from the marker's centre each way, room enough for the pulse at its widest (5 x 3.2,
-  // with its stroke under 18). The foreignObject clips at it, and that clip is what keeps the rest of #map in one
-  // layer: Chrome takes an animated part to cover, at some point, anything inside its clip, and whatever was drawn
-  // after it and overlapped that went into a composited layer of its own (21 of them at the overview, besides the 18
-  // of the animations). So within a marker the parts that do not move are drawn before those that do: where that
-  // changed the order (a capital's centre, a gestalt's outline, the '?') the parts are of one colour, and the order
-  // shows in no pixel. The hover ring after them is not drawn at all while it is transparent (see .ring-hover).
-  // The boxes are used in Chromium only (Chrome, Edge, Opera...: the engine this was measured in, and the only one
-  // with navigator.userAgentData). WebKit (Safari, every browser on iOS) has long put composited content inside a
-  // foreignObject out of place, without the SVG transforms around it, so elsewhere the parts stay SVG groups, as
-  // they were. So do the legend's icons (live false), which are not animated
+  // Animated marker parts (pulse, spinner, swirl, throb...) are drawn in a small SVG inside an HTML box in a
+  // <foreignObject>, and CSS animates the box: Chrome runs that on the GPU alone, while an animated SVG shape
+  // repaints on every frame. The foreignObject's clip keeps the rest of #map in one layer, so within a marker the
+  // static parts are drawn before the moving ones. Chromium only (navigator.userAgentData): WebKit misplaces
+  // composited content inside a foreignObject, so there, and in the legend (live false), the parts stay SVG groups
+  // MOVE: the box's half-size, room for the pulse at its widest
   const MOVE = 20, BOXES = 'userAgentData' in navigator;
   // `delay`: the animation's delay (a CSS time); `oy`: how far below the marker's centre the part turns and scales
   // about, as an HTML box (an SVG group does it about the middle of its own box, transform-box: fill-box)
@@ -641,18 +565,15 @@
       el('path', { d, stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round' }, sp);
     } else if (type === 'blackhole') {
       el('circle', { r: 6.5, fill: '#000', stroke: color, 'stroke-width': 1.2 }, mk);
-      // the swirl turns about the middle of its own box, which runs from -5 to 2.5 up and down: 1.25 above the black
-      // hole's centre (an HTML box is told so, see moving())
+      // the swirl's box spans -5..2.5 vertically: it turns about 1.25 above the centre
       const sp = moving(mk, 'spin-fast', live, null, -1.25);
       el('path', { d: 'M-5 0A5 5 0 0 1 5 0M5 0A2.5 2.5 0 0 1 0 0M-5 0A2.5 2.5 0 0 0 0 0', fill: 'none', stroke: color, 'stroke-width': 1.3 }, sp);
     } else if (type === 'gestalt') {
       el('path', { d: 'M0 -4.6L4.6 0L0 4.6L-4.6 0Z', fill: 'none', stroke: color, 'stroke-width': 0.9 }, mk);
       el('path', { d: 'M0 -3L3 0L0 3L-3 0Z', fill: color }, moving(mk, 'throb', live));
     } else if (type === 'dyson') {
-      // between the black hole and the gestalt: a dark disc with the shell's panels turning slowly on it, and the
-      // star inside, a four-pointed spark, throbbing. Kept small: Procyon sits among SCG systems, and the
-      // underline of Luyten's Star, the label beside it, runs under it 4.6 px below the centre at the closest
-      // (the shell reaches 4.3 px down at most, as it turns)
+      // a dark disc, the shell's panels turning on it and a throbbing star inside. Kept small: the underline of
+      // Luyten's Star's label runs 4.6 px below its centre
       el('circle', { r: 4.2, fill: '#000' }, mk);
       el('path', { d: DYSON_SHELL, fill: 'none', stroke: color, 'stroke-width': 1.1 }, moving(mk, 'spin', live));
       el('path', { d: 'M0 -2.1L.59 -.59L2.1 0L.59 .59L0 2.1L-.59 .59L-2.1 0L-.59 -.59Z', fill: color }, moving(mk, 'throb', live));
@@ -664,7 +585,7 @@
       el('circle', { r: 5, fill: 'none', stroke: color, 'stroke-width': 1, 'stroke-dasharray': '1.6 2' }, moving(z, 'spin', live));
     } else {
       const pos = n.mult === 3 ? [[-2.9, 1.8], [2.9, 1.8], [0, -2.6]] : n.mult === 2 ? [[-2.9, 0], [2.9, 0]] : [[0, 0]];
-      // ordinary systems stay still: 130 twinkling markers kept the whole map repainting every frame
+      // ordinary systems stay still
       pos.forEach(([x, y]) => plus(mk, x, y, color));
     }
     el('circle', { class: 'ring-hover', r: n.kind === 'system' || n.type === 'gestalt' ? 7.5 : 10 }, parent);
@@ -673,14 +594,9 @@
     if (n.kind !== 'system') return 0;
     return n.desc ? 1 : 2;
   }
-  // The systems' names are HTML, in a layer of their own above #map (#labels), each placed at its system in
-  // screen pixels by commit() with a CSS transform. As SVG text in #map they were laid out anew whenever its
-  // viewBox or the scale of a group around them changed, i.e. on every zoom frame: with ~160 labels shown that
-  // was three times the style and layout of the rest of the layer (1.65 ms against 0.56 ms). An HTML label
-  // moved by a transform is not laid out at all, only restyled (~0.4 ms for all of them, see the labels in map.css).
-  // A label is a link to its system's wiki page and stands for its system to the pointer (see nodeOf()), but it
-  // is aria-hidden and never takes the focus: the system's <a class="node"> keeps its name for assistive
-  // technology and its place in the Tab order
+  // System names are HTML in #labels, placed in screen pixels by commit() with a CSS transform: unlike SVG text
+  // they are not laid out again on every zoom frame. A label links to the wiki and stands for its system to the
+  // pointer (see nodeOf()), but is aria-hidden and unfocusable: the <a class="node"> serves assistive technology
   const labels = []; // { el, x, y: the system's map point, in: last placed in or near the layer's box }
   function label(n, a, row) {
     const below = n.label === 'b';
@@ -691,8 +607,7 @@
     if (a._url) { lb.href = a._url; lb.target = '_blank'; lb.rel = 'noopener'; }
     lb.tabIndex = -1;
     lb.draggable = false; // a drag that starts on a label pans the map, it must not drag the link away
-    // a line of text with its baseline at y, in the units of the label: pixels at label scale 1, the system's
-    // marker at 0 0 (map.css puts the baseline there and draws the name's underline)
+    // a line of text with its baseline at y (pixels at label scale 1, the marker at 0 0)
     const line = (cls, text, y) => {
       const s = h('span', cls, null, lb);
       s.style.top = y + 'px';
@@ -702,23 +617,19 @@
     const tY = below ? off + 10 : -off - 4;
     line('lt', n.name, tY);
     if (n.aff) {
-      // faction caption, one line per entry, under the marker. affAbove puts the lines above the name
-      // instead (A'Neech's three lines: below the marker they ran into Gaunt's label)
+      // faction caption, one line per entry, under the marker (above the name with affAbove)
       const aff = n.aff;
       const up = n.affAbove && !below;
       aff.forEach((s, i) => line('la', s, up ? tY - 12 - (aff.length - 1 - i) * 10.5 : off + 11 + i * 11));
     }
-    h('i', 'tk', null, lb); // the tick from the underline to the marker, drawn over the text as the SVG one was
+    h('i', 'tk', null, lb); // the tick from the underline to the marker
     lb._a = a; a._lb = lb;
     labels.push({ el: lb, x: n.x + 0.5, y: n.y + 0.5, in: true });
     return lb;
   }
 
-  // Systems that stand a few units apart in a horizontal row. Their markers keep their size on screen, so
-  // zoomed out they ran into one another (Luyten's Star and Procyon are 7 units apart): while the real spacing
-  // is less than `gap` px the row is spread to an even `gap` from its `fixed` member, which never moves, so its
-  // gateways still meet it. Each label moves with its marker, centred on it. Zoomed in, the markers are back at
-  // their real places (see layoutRows())
+  // Systems a few units apart in a row (Luyten's Star and Procyon: 7 units). While their spacing is under `gap` px
+  // the row is spread evenly from its `fixed` member, which keeps its gateways; labels follow (see layoutRows())
   const ROWS = [{ ids: ['luytens-star', 'procyon'], fixed: 'procyon', gap: 14 }];
   const rows = ROWS.map(r => {
     const ns = r.ids.map(id => NODE.get(id)).sort((a, b) => a.x - b.x);
@@ -755,9 +666,8 @@
     nodeEls.set(n.id, a);
     if (n.dyson || (n.type !== 'populated' && n.type !== 'empty' && n.type !== 'known' && n.type !== 'dead')) animNodes.push(a);
   });
-  // scaled for the zoom in commit(): each system as a whole keeps its size on screen (1/k), the unknown-capital
-  // mark grows a little with the zoom, as the labels do (the label scale). Taken from the map only: the legend
-  // icons, drawn by the same marker(), keep their size
+  // scaled for the zoom in commit(): systems keep their size on screen, the unknown-capital mark follows the
+  // label scale. Map only: the legend icons keep their size
   const invEls = [...nodeLayer.querySelectorAll('.node > g > .s')];
   const scaleEls = [...nodeLayer.querySelectorAll('.mk-z')];
 
@@ -777,36 +687,17 @@
   }
 
   // ---------- view (pan / zoom) ----------
-  // `view` is where the map is looked at; `shown` is what the light layers were last rendered for (the SVG ones'
-  // viewBox, the labels' places).
-  // A pan only moves the layers as a whole with a CSS transform: the compositor does that on the GPU from
-  // tiles it has already drawn, without redrawing a single path, gradient or mask (the light layers reach `pad`
-  // beyond the window and the heavy ones `padH`, so the map just beyond it is already there to slide in; a pan
-  // past `pad` draws the light layers anew, and past `padH` the heavy ones).
-  // A zoom draws the light layers (#map: systems, #labels: their names, #map-gw: gateways) anew as it goes:
-  // labels, markers and line widths keep their size on screen while the map scales, which a scaled picture of the
-  // map could not do: they would swell with it and snap back afterwards. The heavy layers (#map-bg: grid and glows,
-  // #map-deco: flags, masks, tints and borders) are not: redrawing all the window-sized layers on every frame
-  // went past the GPU tile budget on wide windows, and Chrome showed them with tiles missing, dark rectangles
-  // flickering all over the map while zooming. While a zoom runs they are scaled as a picture, which only
-  // swells their lines a little; they are drawn anew once the zoom stops, or sooner when the picture would be
-  // scaled too far (blurry) or no longer cover the window.
-  // Even the light layers are not drawn anew on every frame of a fast display: each drawing is rasterized again
-  // whole, and at 170 frames a second that kept the GPU busy for nothing the eye could tell from 60. They are
-  // drawn anew about 60 times a second (LIGHT_COMMIT_MS), and on the frames between, the last drawing is
-  // moved and scaled onto the view as a picture, the way the heavy layers are: the motion stays as smooth as the
-  // display, and markers and labels only swell by a few % until the next drawing. The drawing for the exact
-  // view where the zoom stops follows within one interval (see lightTick()).
+  // `view` is the current view; `shown` / `shownH` are what the light / heavy layers were last drawn for.
+  // A pan moves the layers with a CSS transform over their pre-drawn margin (`pad` / `padH`) and redraws them past it.
+  // A zoom redraws the light layers about 60 times a second (LIGHT_COMMIT_MS), so markers, labels and lines keep
+  // their size on screen; in between, the last drawing is scaled as a picture. The heavy layers are scaled as a
+  // picture for the whole zoom and redrawn once it stops, or sooner if the picture would blur or stop covering the window
   const view = { x: W / 2, y: H / 2, k: 1 };
   const shown = { x: NaN, y: NaN, k: NaN }; // the light layers
   const shownH = { x: NaN, y: NaN, k: NaN }; // the heavy layers
   const HEAVY_MAX_SCALE = 1.25, HEAVY_SETTLE_MS = 150;
   let heavyTimer = 0;
-  // While a zoom runs the light layers are drawn anew on the frame nearest to this long after their last drawing
-  // (see lightDue()): about 60 times a second, on a 60 Hz display every frame and on a faster one every 2nd to
-  // 4th (55-75 a second, as the display's frames fall). Between drawings they are a picture scaled by up to
-  // LIGHT_MAX_SCALE: a zoom faster than that (a hard spin of the wheel) is drawn anew sooner, so the markers and
-  // labels never swell by more than 10%
+  // between drawings the light layers may be scaled by up to LIGHT_MAX_SCALE before they are redrawn early
   const LIGHT_COMMIT_MS = 1000 / 60, LIGHT_MAX_SCALE = 1.1;
   let lightAt = -Infinity;  // frame time of the light layers' last drawing
   let lightScaled = false;  // they show a scaled picture of `shown`: a drawing for the view is due
@@ -815,9 +706,7 @@
   let frameAt = 0, frameDt = 0; // frame time of the last placeLight() and how long after the frame before it
   let fitK = 1;
   let rect = app.getBoundingClientRect(); // not the SVGs' own: their box moves with the transform
-  // the layers reach this far beyond the window on every side (see svg.layer in map.css): the margin a pan
-  // slides in without a redraw, `pad` for the light layers and `padH` for the heavy ones. Bounded, so the GPU
-  // never has to hold tiles for the whole zoomed-in map
+  // how far the light / heavy layers reach beyond the window on every side (see svg.layer in map.css)
   let pad = 0, padH = 0;
   // device pixels one heavy layer may have, margin included (see computeFit())
   const HEAVY_BUDGET = 10e6;
@@ -825,22 +714,10 @@
   function computeFit() {
     rect = app.getBoundingClientRect();
     fitK = Math.min(rect.width / W, rect.height / H) * 0.97;
-    // The light layers' margin. Kept small: every layer is rasterized whole, margin included, and a zoom redraws
-    // the light ones as it goes (the old tiles stay on screen until the new ones are ready, so the GPU briefly
-    // holds both sets; it was all four layers at once when the heavy ones were redrawn while zooming too). With a
-    // 35% margin a 2560px-wide window made each of the four layers ~13 MP; past the GPU tile budget Chrome
-    // dropped whole layers for a frame while zooming: the backdrop, the flags or everything blinked out
+    // kept small: every layer is rasterized whole, margin included, and a zoom redraws the light ones as it goes
     pad = Math.round(Math.min(Math.max(rect.width, rect.height) * 0.12, 240));
-    // The heavy layers get nearly three times that (at least 200 px): their raster is what a pan waits on, and
-    // with the wider margin a pan redraws them ~2.8 times less often. Not an exact multiple: from a view where both
-    // were drawn (the end of a zoom) a pan at 3x drew the heavy ones on the very frame of every third drawing of the
-    // light ones about half the time; at 2.8x, a third of the time on narrow windows and seldom on wide ones.
-    // They can afford the margin as the light ones cannot: a zoom does not redraw them while it runs (they are
-    // scaled as a picture), so the GPU never holds two sets of their tiles. Each is still held to HEAVY_BUDGET,
-    // (w + 2 padH)(h + 2 padH) dpr² <= 10 MP solved for padH, under the ~13 MP that broke, and never below `pad`:
-    // 600x640 at dpr 2 gets 215 px (4.5 MP), 2560x1440 at dpr 1 605 px instead of 672 (10 MP), 1440x900 at dpr 2
-    // only 217 px, and where the window alone is near or past the budget (1920x1080 and up at dpr 2) the heavy
-    // layers keep `pad`, as before
+    // the heavy layers get ~2.8x that (fewer redraws while panning, seldom on the same frame as the light ones),
+    // capped so that (w + 2 padH)(h + 2 padH) dpr² <= HEAVY_BUDGET, and never below `pad`
     const w = rect.width, h = rect.height, dpr = devicePixelRatio || 1;
     const cap = (Math.sqrt((w - h) ** 2 + 4 * HEAVY_BUDGET / (dpr * dpr)) - (w + h)) / 4;
     padH = Math.max(pad, Math.floor(Math.min(Math.max(2.8 * pad, 200), cap)));
@@ -869,8 +746,7 @@
     requestStars();
     if (pinned || hovered) positionTipAtNode(pinned || hovered);
     if (peekNode) placePeek();
-    // animated markers out of view are paused: a running animation keeps the compositor drawing frames, and the box
-    // of a paused one is not a composited layer of its own (see moving())
+    // animated markers out of view are paused
     const vw = rect.width / view.k, vh = rect.height / view.k;
     const x0 = view.x - vw / 2, y0 = view.y - vh / 2, m = 20 / view.k;
     for (const a of animNodes) {
@@ -894,16 +770,14 @@
     if (now > frameAt) { frameDt = now - frameAt; frameAt = now; }
     if (force || !(shown.k > 0)) { setLightWill(false); commit(); return; } // NaN (first call) commits too
     if (view.k === shown.k && !lightScaled) {
-      // a pure pan: the layers slide over their margin; past it they are drawn anew for the new view.
-      // A zoom just before it is over: its will-change goes, as it would a frame later (see lightTick())
+      // a pure pan: the layers slide over their margin; past it they are drawn anew
       setLightWill(false);
       const dx = (shown.x - view.x) * view.k, dy = (shown.y - view.y) * view.k;
       if (Math.abs(dx) > pad || Math.abs(dy) > pad) { commit(); return; }
       slide(LIGHT, dx, dy);
       return;
     }
-    // a zoom: drawn anew when a drawing is due (see LIGHT_COMMIT_MS), else the last one is scaled onto the view
-    // as a picture. On a 60 Hz display every frame is due, and nothing here differs from drawing every frame
+    // a zoom: drawn anew when a drawing is due, else the last one is scaled onto the view as a picture
     const t = pictureOf(shown, LIGHT_MAX_SCALE, pad);
     if (!t || lightDue(now)) commit(); // '': back at the zoom drawn, only moved
     else {
@@ -913,31 +787,19 @@
     }
     if (lightWill && !lightRaf) lightRaf = requestAnimationFrame(lightTick);
   }
-  // Will-change on the light layers while a zoom shows them as a scaled picture, for the reason given in
-  // placeHeavy(). It is kept on through the drawings in between, until the zoom stops: put on and taken off on every
-  // few frames, it made Chrome rasterize again, at each change, the small layers of the animated markers inside
-  // #map (and those overlapping them): 50-60 tiles per drawing at 170 Hz, against 7-19 with it kept on (and ~40
-  // when every frame was drawn); that was while the markers' moving parts were SVG shapes (see moving()). Drawings
-  // made with it are rasterized at the scale it was put on at, a few % off and a little soft, which no one sees
-  // while the map moves; it is taken off when the zoom stops, and the map is then rasterized as sharp as ever (see
-  // lightTick())
+  // will-change on the light layers for the whole zoom (toggling it on every drawing forces extra rasters);
+  // removed when the zoom stops, so the final drawing is sharp (see lightTick())
   function setLightWill(on) {
     if (lightWill === on) return;
     lightWill = on;
     for (const l of LIGHT) l.style.willChange = on ? 'transform' : '';
   }
-  // A drawing is due on the frame nearest to LIGHT_COMMIT_MS after the last one: when waiting for the next frame
-  // would overshoot by more than this one falls short. Frames 16.7 ms apart (60 Hz) are all drawn, with half a
-  // frame (8 ms) to spare for jitter in their timing, and so are those of 75 Hz; at 120 and 144 Hz every 2nd is,
-  // at 165-170 Hz every 3rd, at 240 Hz every 4th
+  // a drawing is due on the frame nearest to LIGHT_COMMIT_MS after the last one
   function lightDue(now) {
     return now - lightAt >= LIGHT_COMMIT_MS - Math.min(frameDt, LIGHT_COMMIT_MS) / 2;
   }
-  // Runs every frame while the light layers have will-change, to see the zoom stop (an eased zoom or fly-to
-  // landed, a pinch held still or let go): then will-change goes, and if they still show a scaled picture they
-  // are drawn for the exact view, sharp, on the frame where that drawing is due. While a zoom frame is still to
-  // come (`anim`, `applyQueued`: its apply() runs in this frame or the next) the drawing is left to it, so a
-  // drawing is always of the view as it stands, never of the frame before
+  // runs every frame while the light layers have will-change: once the zoom stops, drops will-change and
+  // redraws them for the exact view
   function lightTick(now) {
     lightRaf = 0;
     if (!lightWill) return;
@@ -945,11 +807,8 @@
     setLightWill(false); // first: the drawing below is then rasterized at its true scale
     if (lightScaled) commit();
   }
-  // A layer drawn for `from` is moved and scaled onto the current view: a map point p drawn at
-  // c + (p - from) * from.k (c: the window's centre, which is also the layers' transform origin) must be at
-  // c + (p - view) * view.k. Returns that transform, or null when it would scale by more than `max` or leave a
-  // part of the window uncovered by the layer (the window plus its margin `m` on every side: `pad` or `padH`):
-  // then it is drawn anew
+  // the transform that puts a layer drawn for `from` onto the current view, or null when it would scale by
+  // more than `max` or leave part of the window uncovered (the layer reaches `m` beyond it): then it is redrawn
   function pictureOf(from, max, m) {
     const s = view.k / from.k;
     const tx = (from.x - view.x) * view.k, ty = (from.y - view.y) * view.k;
@@ -968,14 +827,12 @@
     if (t === null) { commitHeavy(); return; }
     // a pan within `padH`: as sharp as drawn, nothing to redraw later
     if (t === '') { slide(HEAVY, (shownH.x - view.x) * view.k, (shownH.y - view.y) * view.k); return; }
-    // will-change while scaled: without it Chrome may raster the layer again at every new scale, the very
-    // redraw this saves; with it the tiles drawn for `shownH` are only stretched (see svg.layer in map.css)
+    // will-change while scaled, so Chrome stretches the existing tiles instead of rastering them again
     for (const l of HEAVY) { l.style.willChange = 'transform'; l.style.transform = t; }
     // drawn anew for the view once the zoom has stopped (no new frame for a moment)
     heavyTimer = setTimeout(() => { heavyTimer = 0; commitHeavy(); }, HEAVY_SETTLE_MS);
   }
-  // the layers' box is the window plus their margin `m` on every side, `pad` for the light ones and `padH` for the
-  // heavy ones (see svg.layer in map.css). The label layer has no viewBox: commit() places the labels in it
+  // the layers' box is the window plus `m` on every side; #labels has no viewBox (commit() places the labels)
   function setViewBox(layers, into, m) {
     into.x = view.x; into.y = view.y; into.k = view.k;
     const vw = (rect.width + 2 * m) / view.k, vh = (rect.height + 2 * m) / view.k;
@@ -1004,9 +861,7 @@
     if (k === lastHK) return;
     lastHK = k;
     setVar(corners, '--fs', (clamp(9 * k, 8, 12) / k).toFixed(3) + 'px');
-    // flags: fixed size on the map, they only dissolve while zooming in. The 10 ly ring dissolves with them,
-    // otherwise it lingers around Sol like a leftover of the SCG flag. The flags' opacity is set on each flag, their
-    // visibility on the layer of flags (see flag())
+    // flags dissolve while zooming in, and the rings with them (opacity per flag, see flag())
     const fo = overviewOpacity(k);
     fade(rings, fo);
     setVar(flagLayer, 'visibility', fo > 0 ? 'visible' : 'hidden');
@@ -1015,8 +870,7 @@
   // the label scale: the labels (and the unknown-capital mark) grow a little with the zoom. In steps of 1/50, so
   // that a zoom changes it only now and then: text drawn at a new size has its glyphs rasterized anew
   let lsv = 1;
-  // render the light layers for the current view: new viewBox, no transform, the labels in their new places.
-  // The one place where the labels are moved
+  // render the light layers for the current view; the only place where the labels are moved
   function commit() {
     if (perf) perfHit(1);
     lightScaled = false;
@@ -1024,13 +878,10 @@
     setViewBox(LIGHT, shown, pad);
     const k = view.k;
     if (k !== lastK) { // what depends on the zoom (a pan past the margin changes none of it)
-      // the first zoom ends the intro fade-in: ~300 opacity animations on top of a full redraw of every layer
-      // per frame was too much right after load, the layers blinked out on the first zoom
+      // the first zoom ends the intro fade-in
       if (lastK !== null && view$.classList.contains('intro')) view$.classList.remove('intro');
       lastK = k;
-      // Systems are scaled with a transform attribute on each group, not a CSS variable on #nodes: a custom
-      // property is inherited, so changing it restyled all ~1500 elements of the systems on every zoom frame
-      // (~5 ms); the attribute on the ~290 groups that use it costs about a tenth of that
+      // a transform attribute per group: an inherited CSS variable would restyle every element of the systems
       const inv = `scale(${(1 / k).toFixed(5)})`;
       for (const e of invEls) e.setAttribute('transform', inv);
       const ls = Math.round(clamp(0.5 + 0.42 * k, 0.78, 1.2) * 50) / 50;
@@ -1048,13 +899,10 @@
     }
     placeLabels(k);
   }
-  // A label further than this many pixels outside the label layer's box cannot slide into the window before the
-  // next commit (a pan slides the light layers by `pad` at most), and is not moved at all: up close that is nearly
-  // every label. Enough for the widest name or caption plus a row's shift (see ROWS)
+  // labels farther than this outside the layer's box cannot slide into view before the next commit: not moved
   const LABEL_REACH = 160;
   let lblBox = '';
-  // each label at its system, in screen pixels from the corner of the label layer (the window plus `pad` on every
-  // side, as the light SVG layers' viewBox), scaled by the label scale
+  // each label at its system, in pixels from the label layer's corner, scaled by the label scale
   function placeLabels(k) {
     const w = rect.width + 2 * pad, ht = rect.height + 2 * pad, R = LABEL_REACH;
     const x0 = w / 2 - view.x * k, y0 = ht / 2 - view.y * k;
@@ -1136,10 +984,7 @@
   }
   const resetView = () => flyTo(W / 2, H / 2, fitK);
 
-  // Map input (wheel, drag, pinch, clicks on empty space) is taken on #view, not on the #map layer: a pan
-  // moves #map with a transform and redraws it only once the pan goes past `pad` (or on the next zoom), so its
-  // box, `pad` larger than the window on every side, is shifted away from the window's. #view never moves and
-  // is the window's own box; the systems and territories inside still bubble up to it
+  // map input is taken on #view, which never moves (a pan shifts #map's box)
   // wheel
   view$.addEventListener('wheel', e => {
     e.preventDefault();
@@ -1149,17 +994,11 @@
 
   // drag + pinch
   const ptrs = new Map();
-  // `moved`: the gesture under way has moved the map (set from the first move past 5 px of a drag, and for the
-  // whole of a pinch); cleared when it ends, so nothing of it holds back hover cards afterwards.
-  // `releasedAt`: time stamp of the release that ended a gesture which moved the map, the click it brings is
-  // swallowed (see the click handler below)
+  // `moved`: the current gesture has moved the map; `releasedAt`: when such a gesture ended (its click is swallowed)
   let drag = null, moved = false, pinch = null, releasedAt = -Infinity;
-  // Two contacts closer than this are on one spot (real fingertips cannot be): there is no spread to scale by,
-  // d / 0 made the zoom Infinity or NaN, and a spread of a pixel or two made it jump. Until the fingers are this
-  // far apart a pinch only pans, and its scale counts from the spread they then have (see pointermove)
+  // until two fingers are this far apart a pinch only pans: there is no spread to scale by
   const PINCH_MIN = 16;
-  // both start from where the pointers are now and from the view as it is: started in mid-gesture (a finger
-  // lifted, see endPtr) they carry on from there, without a jump
+  // both start from the current pointers and view, so restarting mid-gesture does not jump
   const startDrag = (id, p) => { drag = { x: p.x, y: p.y, vx: view.x, vy: view.y, id }; };
   const startPinch = () => {
     const [a, b] = [...ptrs.values()];
@@ -1169,9 +1008,7 @@
     releasedAt = -Infinity; // a new press: the click that may follow is its own
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     stopMotion();
-    // a primary pointer starts a new gesture: drop any pointer whose release never reached us (the button
-    // let go in another tab or window, or over a panel). A stale one made the next click count as the
-    // second finger of a pinch, i.e. a drag, and every click on empty space was swallowed
+    // a primary pointer starts a new gesture: drop stale pointers whose release never reached us
     if (e.isPrimary) { ptrs.clear(); pinch = null; }
     ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (ptrs.size === 1) {
@@ -1224,10 +1061,7 @@
       drag = null; pinch = null; moved = false; view$.classList.remove('dragging');
       return;
     }
-    // A finger lifted from a pinch: the gesture goes on with the ones left, as map apps do, instead of ignoring
-    // them until they are lifted too. Two or more left: the pinch starts over on the first two, as the lifted
-    // finger may have been one of the pair, whose spread and midpoint then no longer apply (kept, the map jumped
-    // on the next move). One left: it pans. `moved` stays set, so its release does not count as a tap
+    // a finger lifted from a pinch: two or more left restart the pinch, one left pans. `moved` stays set
     if (!pinch) return;
     if (ptrs.size >= 2) startPinch();
     else { pinch = null; const [[id, p]] = ptrs; startDrag(id, p); }
@@ -1238,12 +1072,7 @@
   const resetPtrs = () => { ptrs.clear(); pinch = null; drag = null; moved = false; view$.classList.remove('dragging'); };
   addEventListener('blur', resetPtrs);
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetPtrs(); });
-  // A drag must not open, pin or deselect anything: the click its release brings is swallowed, and only that one.
-  // The browser makes it from the release's own input, with the same time stamp (a mouse's at once, a touch's, if
-  // any, a task later), so it is told by the stamp (half a second's leeway), and is never one from the keyboard
-  // (detail 0) or a script (not trusted). The first click after the release, or a new press, ends the chance.
-  // `moved` itself kept until the next press swallowed the first Enter after a touch pan or pinch (no click
-  // follows those) and held back hover cards until then
+  // the click brought by a drag's release is swallowed (told by its time stamp; never a keyboard or script click)
   view$.addEventListener('click', e => {
     const own = e.isTrusted && e.detail > 0 && e.timeStamp - releasedAt < 500;
     releasedAt = -Infinity;
@@ -1318,7 +1147,6 @@
     if (isPinned) { copyButton(obj.id, box); closeButton(box); }
     let head;
     if (isPinned && url) {
-      // a pinned card's title is a link to the wiki page too
       head = h('div', 't-name', null, box);
       const a = h('a', 't-name-link', obj.name, head);
       a.href = url; a.target = '_blank'; a.rel = 'noopener';
@@ -1545,10 +1373,8 @@
     });
   }
 
-  // A system is its <a class="node"> in #map plus its label in #labels (see label()): to the pointer they are
-  // one. nodeOf() gives the node an event is about, whichever of the two it came from; going from one to the
-  // other is not leaving the system. The label shows what CSS :hover and :focus-visible show on the node
-  // through classes: .hover (set here) and .kbd (below); .active and .focus come with the node's own
+  // A system is its <a class="node"> plus its label: nodeOf() maps either to the node. The label mirrors the
+  // node's :hover and :focus-visible through .hover and .kbd
   const nodeOf = t => {
     const e = t instanceof Element ? t.closest('.node, .lb') : null;
     return e && (e._a || e);
@@ -1578,10 +1404,8 @@
     });
     pinOnClick(layer, '.node, .lb', t => pinNode(t._a || t));
   }
-  // A press on a label focuses its system's node, as a press on the node itself does: the label is a link of
-  // its own, but aria-hidden, and must not take the focus. Focus given by a script counts as keyboard focus
-  // (:focus-visible) unless told otherwise, which would pin the card on every press, a drag or a ctrl-click
-  // included; `pressed` covers browsers that ignore focusVisible
+  // a press on a label focuses its node, without :focus-visible (which would pin the card);
+  // `pressed` covers browsers that ignore focusVisible
   let pressed = null;
   lblLayer.addEventListener('mousedown', e => {
     const a = e.button === 0 && nodeOf(e.target);
@@ -1617,9 +1441,7 @@
     const g = e.target.closest('.terr');
     if (g && !g.contains(e.relatedTarget)) hideTip();
   });
-  // territories behave like systems, their card hangs where the territory was clicked. A click from the keyboard
-  // (Enter on the link, a screen reader) has no position (detail 0, clientX/Y 0: the window's corner), so it
-  // opens the territory as a #link to it does: shown whole, the card on a point inside it
+  // a territory's card hangs where it was clicked; a keyboard click has no position and opens it as its #link does
   pinOnClick(terrLayer, '.terr', (g, e) => {
     if (e.detail === 0) focusTerr(g);
     else pinTerr(g, screenToMap(e.clientX, e.clientY));
@@ -1700,9 +1522,7 @@
   document.querySelectorAll('.toggles input').forEach(inp => {
     inp.addEventListener('change', () => {
       view$.classList.toggle('no-' + inp.dataset.layer, !inp.checked);
-      // «границы» off: a territory's card, pinned or still flying in from a link (the address then holds its
-      // exact id), would point at a territory no longer drawn, so it closes as on a click on empty space.
-      // A system's card stays
+      // «границы» off closes a territory's card, pinned or still flying in from a link
       if (inp.dataset.layer === 'territories' && !inp.checked && (pinned ? pinned.matches('.terr') : TERR.has(location.hash.slice(1)))) deselect();
     });
   });
@@ -1792,9 +1612,7 @@
     else if (e.key === '-' || e.key === '_') flyTo(view.x, view.y, view.k / 1.5, 250);
     else if (e.key === '0') resetView();
     else if (e.key === 'Escape') { deselect(); setTypeFilter(null); setFocus(null); }
-    // Arrows pan wherever focus is, a system included: a click pins a card and also focuses that system's
-    // <a class="node">, and an arrow handler that skipped nodes left the keys dead until a click on empty space.
-    // Nothing else uses arrows on a system (no widget role, no roving focus), so a keyboard-focused one pans too
+    // arrows pan wherever focus is, a focused system included
     else if (e.key.startsWith('Arrow')) {
       const step = 80 / view.k;
       const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
@@ -1808,10 +1626,8 @@
   // kept by depth: all stars of one depth move and scale alike, so that maths is done once per depth a frame
   const stars = { depth: [[], [], []], raf: 0, timer: 0 };
   const STAR_D = [0.08, 0.18, 0.35], STAR_C = ['#ffffff', '#ffd9a8', '#a8c8ff'];
-  // Stars are filled sorted by colour and by alpha rounded to 1/64 (a few 255ths on a pixel, less than one
-  // twinkle step changes), so the fill style changes ~150 times a frame instead of twice for every star.
-  // Each star keeps a fill of its own: one path of many circles per colour and alpha made far fewer calls,
-  // but the GPU antialiased such a path differently (the field came out ~6% dimmer) and took twice as long
+  // stars are filled grouped by colour and alpha (rounded to 1/64) to limit fill style changes;
+  // each keeps its own fill: one path per group came out dimmer and slower
   const STAR_A = 64;
   const starBins = STAR_C.map(() => Array.from({ length: STAR_A + 1 }, () => [])); // x, y, r of each copy drawn
   // drawn on demand (pan / zoom) plus a slow twinkle, instead of a loop that runs for as long as the tab is open
@@ -1842,10 +1658,8 @@
     // the map plate is transparent: the stars show through the whole map, so they are always drawn
     const w = innerWidth, hgt = innerHeight;
     ctx.clearRect(0, 0, w, hgt);
-    // Parallax with depth: a pan slides each star by a fraction of the map's own shift (fixed fractions of
-    // the overview scale, so a zoom alone does not slide them), and a zoom spreads them out from the centre
-    // of the window, the nearer ones (larger d) more: the field seems to come towards the viewer.
-    // The field repeats every window width/height; when zoomed out below the overview the copies fill the edges
+    // parallax: each depth slides by a fraction of the pan and spreads from the centre on zoom;
+    // the field repeats every window size, so zoomed out its copies fill the edges
     const rel = view.k / fitK, hw = w / 2, hh = hgt / 2;
     const wrap = (v, m) => ((v % m) + m) % m;
     const ts = t * 0.001;
@@ -1917,12 +1731,7 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) goIdle(); });
 
   // ---------- performance meter (?fps) ----------
-  // For judging pans and zooms on the visitor's own machine: frame times from a rAF loop that runs only with
-  // ?fps, how often the heavy layers, the light ones and the stars are drawn, and a summary of each of the last
-  // three drags of the map (press to release; a click that hardly moves is left out). The box is one text node,
-  // rewritten 4 times a second at most, in a layer of its own that takes no pointer.
-  // A drawing is counted on the frame whose time it runs in (see frameTime()): one made by a timer between
-  // frames (the heavy layers' settle, see placeHeavy()) counts for the frame before, though it shows in the next
+  // frame times, how often each set of layers and the stars are drawn, and stats of the last three drags
   function perfHit(kind) { // 0 the heavy layers, 1 the light ones, 2 the stars
     perf.hits[kind].push(performance.now());
     if (kind === 2) return;
@@ -1966,7 +1775,12 @@
         a.splice(0, k);
         return a.length;
       });
-      txt.data = `${n} fps  max ${Math.round(worst)} ms  ×${(view.k / fitK).toFixed(1)}\n` +
+      // the slowest and the fastest of the last 10 frames
+      const last10 = fd.slice(-10);
+      const lo = last10.length ? Math.max(...last10) : 0, hi = last10.length ? Math.min(...last10) : 0;
+      const rate = dt => (dt > 0 ? Math.round(1000 / dt) : 0);
+      const l10 = `10 fr  min ${rate(lo)} fps (${Math.round(lo)} ms)  max ${rate(hi)} fps (${Math.round(hi)} ms)\n`;
+      txt.data = `${n} fps  max ${Math.round(worst)} ms  ×${(view.k / fitK).toFixed(1)}\n` + l10 +
         `/s  heavy ${per[0]}  light ${per[1]}  stars ${per[2]}\n${stat}` +
         (drags.length ? '\n\ndrags, newest on top (p90, max: ms)\n' + HEAD + '\n' + drags.join('\n') : '');
     }
@@ -2022,7 +1836,7 @@
     seedStars();
     apply(true);
   }
-  // browsers already fire `resize` at most once a frame (it runs in the rendering steps), so no throttling here
+  // `resize` already fires at most once a frame
   addEventListener('resize', onResize);
   computeFit();
   view.k = fitK;
@@ -2060,25 +1874,21 @@
 
   const idFromHash = () => {
     let raw = (location.hash || '').slice(1);
-    // a malformed escape (`#%E0%A4%A`) throws, which at boot would also lose the hashchange listener below.
-    // The raw text names no id, so it is handled as an unknown one
+    // a malformed escape throws: keep the raw text, which names no id
     try { raw = decodeURIComponent(raw); } catch (e) { /* keep the raw text */ }
     return raw.toLowerCase();
   };
   // returns whether the id opened a card
   function openFromHash(id) {
     if (NODE.has(id)) focusNode(NODE.get(id));
-    // with «границы» off a territory link is ignored, like an unknown id: it would pin a card on nothing
-    // drawn, the very card that switching the toggle off closes
+    // with «границы» off a territory link is ignored
     else if (TERR.has(id) && !view$.classList.contains('no-territories')) focusTerr(TERR.get(id));
     else return false;
     return true;
   }
   const fromHash = idFromHash();
-  // Esc or a click in the wait clears the address, a hashchange has opened its own id: then the link is
-  // dropped. A link naming nothing is only removed from the address, as on hashchange: no card is open yet
+  // open the link unless the address changed meanwhile; a link naming nothing is removed from the address
   if (fromHash) setTimeout(() => { if (idFromHash() === fromHash && !openFromHash(fromHash)) clearHash(); }, motion ? 600 : 0);
-  // a hash naming nothing (back to an entry without one, an unknown or malformed id, a territory with
-  // «границы» off) closes the card, so the screen matches the address. deselect's replaceState fires no hashchange
+  // a hash naming nothing closes the card (deselect's replaceState fires no hashchange)
   addEventListener('hashchange', () => { if (!openFromHash(idFromHash())) deselect(); });
 })();

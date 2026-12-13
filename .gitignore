@@ -7,3 +7,4 @@ __pycache__/
 # local maintenance only (not needed by the site)
 reference/
 tools/
+docs/

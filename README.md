@@ -2,7 +2,8 @@
 
 
 **Links:** 
-https://garrythedude.github.io/sierra-galaxy-map/
+
+https://garrythedude.github.io/sierra-galaxy-map/gl.html?fps
 
 https://garrythedude.github.io/sierra-galaxy-map/?fps
 

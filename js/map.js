@@ -641,9 +641,12 @@
     return lb;
   }
 
-  // Systems a few units apart in a row (Luyten's Star and Procyon: 7 units). While their spacing is under `gap` px
+  // Systems a few units apart in a row (Luyten's Star and Procyon: 7 units; Qo'lao and Xi'krro: 4). While their spacing is under `gap` px
   // the row is spread evenly from its `fixed` member, which keeps its gateways; labels follow (see layoutRows())
-  const ROWS = [{ ids: ['luytens-star', 'procyon'], fixed: 'procyon', gap: 14 }];
+  const ROWS = [
+    { ids: ['luytens-star', 'procyon'], fixed: 'procyon', gap: 14 },
+    { ids: ['qolao', 'xikrro'], fixed: 'xikrro', gap: 14 }, // 4 units apart
+  ];
   const rows = ROWS.map(r => {
     const ns = r.ids.map(id => NODE.get(id)).sort((a, b) => a.x - b.x);
     const mid = ns.findIndex(n => n.id === r.fixed);

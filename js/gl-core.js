@@ -164,8 +164,11 @@
   // the systems' hit circles (.hit in map.js): CSS px, for kind 'system' and gestalts, and for the rest; and the
   // territories' border band (.terr-hit: stroke-width 4.2, non-scaling)
   const HIT_R = { small: 9, big: 12 }, TERR_HIT_W = 4.2;
-  // Luyten's Star and Procyon, 7 units apart, are spread apart while closer than `gap` px (ROWS in map.js)
-  const ROWS = [{ ids: ['luytens-star', 'procyon'], fixed: 'procyon', gap: 14 }];
+  // Luyten's Star and Procyon (7 units apart), Qo'lao and Xi'krro (4) are spread apart while closer than `gap` px (ROWS in map.js)
+  const ROWS = [
+    { ids: ['luytens-star', 'procyon'], fixed: 'procyon', gap: 14 },
+    { ids: ['qolao', 'xikrro'], fixed: 'xikrro', gap: 14 }, // 4 units apart
+  ];
   // CSS `ease`, the timing of the intro fade-in (.intro in map.css)
   const ease = (() => {
     const x1 = 0.25, y1 = 0.1, x2 = 0.25, y2 = 1;

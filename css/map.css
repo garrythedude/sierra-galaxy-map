@@ -44,8 +44,11 @@ html, body {
    «границы» on. backface-visibility: hidden is a strong reason that changes nothing on screen (the layers are
    never turned around) and, unlike will-change, leaves the raster resolution free to follow the zoom */
 .layer { transform: translateZ(0); backface-visibility: hidden; transform-origin: 50% 50%; pointer-events: none; --fs: 9px; }
-/* The SVG layers reach a fixed margin (--pad, set by map.js) beyond the window on every side and are clipped
-   there: a pan slides in that margin, already drawn, and a pan past it redraws the layers (see placeLight() in map.js).
+/* The SVG layers reach a fixed margin (set by map.js) beyond the window on every side and are clipped there: a
+   pan slides in that margin, already drawn, and a pan past it redraws the layers (see placeLight() in map.js).
+   The light layers have --pad, the heavy ones (#map-bg, #map-deco) the wider --pad-h, so a pan redraws them less
+   often and seldom on the same frame as the light ones (see computeFit()). #view clips none of them: they reach
+   past the window, which the fixed #app and the body's overflow: hidden cut off without scrollbars.
    They used to be overflow: visible, which at close zoom made each layer tens of thousands of pixels across,
    and toggled to hidden while zooming: every toggle rebuilt the layers' tiles and the GPU, out of tile
    memory, dropped tiles of whole layers for a frame or two — black flashes while zooming in.
@@ -53,6 +56,10 @@ html, body {
 svg.layer, #labels {
   left: calc(-1 * var(--pad, 0px)); top: calc(-1 * var(--pad, 0px));
   width: calc(100% + 2 * var(--pad, 0px)); height: calc(100% + 2 * var(--pad, 0px));
+}
+#map-bg, #map-deco {
+  left: calc(-1 * var(--pad-h, 0px)); top: calc(-1 * var(--pad-h, 0px));
+  width: calc(100% + 2 * var(--pad-h, 0px)); height: calc(100% + 2 * var(--pad-h, 0px));
 }
 svg.layer { overflow: hidden; }
 /* contain: strict clips it at its box as overflow: hidden does (without making it a scroll container), and keeps

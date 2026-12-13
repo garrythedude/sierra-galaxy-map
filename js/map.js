@@ -95,7 +95,7 @@
   // in view after them, another corner letter or a motto, went into a composited layer of its own, from 3-4 notches
   // in near the top edge or a corner of the map (the Dionaea motto, FORBIDDEN AREA, β or δ), rasterized apart on
   // each redraw of the layer. Text drawn first and in view settles that this layer's text lies on no opaque
-  // background. The dot has to stay in the box at every view, and the box is the view plus `pad`, which a fixed
+  // background. The dot has to stay in the box at every view, and the box is the view plus `padH`, which a fixed
   // map point leaves up close: commitHeavy() puts it at the middle of the view whenever it draws the layer anew,
   // and in between the layer is only moved or scaled as a picture, dot and all. It draws nothing (transparent),
   // and neither «разметка» nor «границы» hides it: with it gone, the letters or mottos they leave would split off
@@ -440,7 +440,7 @@
   })();
 
   // Each flag is then baked into a bitmap of its own: clip, mask, gradients and nested opacities drawn once, into
-  // a canvas. As vectors every redraw of #map-deco (each pan past `pad`, each zoom) paid an offscreen pass for
+  // a canvas. As vectors every redraw of #map-deco (each pan past `padH`, each zoom) paid an offscreen pass for
   // each clip, mask and group opacity in every tile a flag touched; a group opacity over one image needs none, so
   // `.flag-wrap` (focus) and `.flag-fo` (fade) stay and only their content becomes one image. It has to go through
   // a canvas: an SVG put straight into <image> is still drawn as vectors, tile by tile. Async, so each flag stays
@@ -777,9 +777,9 @@
   // `view` is where the map is looked at; `shown` is what the light layers were last rendered for (the SVG ones'
   // viewBox, the labels' places).
   // A pan only moves the layers as a whole with a CSS transform: the compositor does that on the GPU from
-  // tiles it has already drawn, without redrawing a single path, gradient or mask (the layers reach `pad`
-  // beyond the window, so the map just beyond it is already there to slide in; a pan past `pad` draws the
-  // light layers anew, and the heavy ones when the picture would no longer cover the window).
+  // tiles it has already drawn, without redrawing a single path, gradient or mask (the light layers reach `pad`
+  // beyond the window and the heavy ones `padH`, so the map just beyond it is already there to slide in; a pan
+  // past `pad` draws the light layers anew, and past `padH` the heavy ones).
   // A zoom draws the light layers (#map: systems, #labels: their names, #map-gw: gateways) anew as it goes:
   // labels, markers and line widths keep their size on screen while the map scales, which a scaled picture of the
   // map could not do: they would swell with it and snap back afterwards. The heavy layers (#map-bg: grid and glows,
@@ -812,19 +812,37 @@
   let frameAt = 0, frameDt = 0; // frame time of the last placeLight() and how long after the frame before it
   let fitK = 1;
   let rect = app.getBoundingClientRect(); // not the SVGs' own: their box moves with the transform
-  // the SVG layers reach this far beyond the window on every side (see svg.layer in map.css): the margin a pan
-  // slides in without a redraw. Bounded, so the GPU never has to hold tiles for the whole zoomed-in map
-  let pad = 0;
+  // the layers reach this far beyond the window on every side (see svg.layer in map.css): the margin a pan
+  // slides in without a redraw, `pad` for the light layers and `padH` for the heavy ones. Bounded, so the GPU
+  // never has to hold tiles for the whole zoomed-in map
+  let pad = 0, padH = 0;
+  // device pixels one heavy layer may have, margin included (see computeFit())
+  const HEAVY_BUDGET = 10e6;
 
   function computeFit() {
     rect = app.getBoundingClientRect();
     fitK = Math.min(rect.width / W, rect.height / H) * 0.97;
-    // Kept small: every layer is rasterized whole, margin included, and a zoom redraws all of them at once
-    // (the old tiles stay on screen until the new ones are ready, so the GPU briefly holds both sets). With a
+    // The light layers' margin. Kept small: every layer is rasterized whole, margin included, and a zoom redraws
+    // the light ones as it goes (the old tiles stay on screen until the new ones are ready, so the GPU briefly
+    // holds both sets; it was all four layers at once when the heavy ones were redrawn while zooming too). With a
     // 35% margin a 2560px-wide window made each of the four layers ~13 MP; past the GPU tile budget Chrome
     // dropped whole layers for a frame while zooming: the backdrop, the flags or everything blinked out
     pad = Math.round(Math.min(Math.max(rect.width, rect.height) * 0.12, 240));
+    // The heavy layers get nearly three times that (at least 200 px): their raster is what a pan waits on, and
+    // with the wider margin a pan redraws them ~2.8 times less often. Not an exact multiple: from a view where both
+    // were drawn (the end of a zoom) a pan at 3x drew the heavy ones on the very frame of every third drawing of the
+    // light ones about half the time; at 2.8x, a third of the time on narrow windows and seldom on wide ones.
+    // They can afford the margin as the light ones cannot: a zoom does not redraw them while it runs (they are
+    // scaled as a picture), so the GPU never holds two sets of their tiles. Each is still held to HEAVY_BUDGET,
+    // (w + 2 padH)(h + 2 padH) dpr² <= 10 MP solved for padH, under the ~13 MP that broke, and never below `pad`:
+    // 600x640 at dpr 2 gets 215 px (4.5 MP), 2560x1440 at dpr 1 605 px instead of 672 (10 MP), 1440x900 at dpr 2
+    // only 217 px, and where the window alone is near or past the budget (1920x1080 and up at dpr 2) the heavy
+    // layers keep `pad`, as before
+    const w = rect.width, h = rect.height, dpr = devicePixelRatio || 1;
+    const cap = (Math.sqrt((w - h) ** 2 + 4 * HEAVY_BUDGET / (dpr * dpr)) - (w + h)) / 4;
+    padH = Math.max(pad, Math.floor(Math.min(Math.max(2.8 * pad, 200), cap)));
     view$.style.setProperty('--pad', pad + 'px');
+    view$.style.setProperty('--pad-h', padH + 'px');
   }
   function clampView() {
     view.k = clamp(view.k, fitK * 0.8, 12);
@@ -883,7 +901,7 @@
     }
     // a zoom: drawn anew when a drawing is due (see LIGHT_COMMIT_MS), else the last one is scaled onto the view
     // as a picture. On a 60 Hz display every frame is due, and nothing here differs from drawing every frame
-    const t = pictureOf(shown, LIGHT_MAX_SCALE);
+    const t = pictureOf(shown, LIGHT_MAX_SCALE, pad);
     if (!t || lightDue(now)) commit(); // '': back at the zoom drawn, only moved
     else {
       setLightWill(true);
@@ -927,13 +945,14 @@
   // A layer drawn for `from` is moved and scaled onto the current view: a map point p drawn at
   // c + (p - from) * from.k (c: the window's centre, which is also the layers' transform origin) must be at
   // c + (p - view) * view.k. Returns that transform, or null when it would scale by more than `max` or leave a
-  // part of the window uncovered by the layer (the window plus `pad` on every side): then it is drawn anew
-  function pictureOf(from, max) {
+  // part of the window uncovered by the layer (the window plus its margin `m` on every side: `pad` or `padH`):
+  // then it is drawn anew
+  function pictureOf(from, max, m) {
     const s = view.k / from.k;
     const tx = (from.x - view.x) * view.k, ty = (from.y - view.y) * view.k;
     const hw = rect.width / 2, hh = rect.height / 2;
-    const covers = tx - s * (hw + pad) <= -hw && tx + s * (hw + pad) >= hw &&
-                   ty - s * (hh + pad) <= -hh && ty + s * (hh + pad) >= hh;
+    const covers = tx - s * (hw + m) <= -hw && tx + s * (hw + m) >= hw &&
+                   ty - s * (hh + m) <= -hh && ty + s * (hh + m) >= hh;
     if (!covers || s > max || s < 1 / max) return null;
     if (s === 1) return ''; // a pan (see slide())
     return `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${s.toFixed(5)}) translateZ(0)`;
@@ -942,9 +961,9 @@
   function placeHeavy(force) {
     clearTimeout(heavyTimer); heavyTimer = 0;
     if (force || !(shownH.k > 0)) { commitHeavy(); return; }
-    const t = pictureOf(shownH, HEAVY_MAX_SCALE);
+    const t = pictureOf(shownH, HEAVY_MAX_SCALE, padH);
     if (t === null) { commitHeavy(); return; }
-    // a pan: as sharp as drawn, nothing to redraw later
+    // a pan within `padH`: as sharp as drawn, nothing to redraw later
     if (t === '') { slide(HEAVY, (shownH.x - view.x) * view.k, (shownH.y - view.y) * view.k); return; }
     // will-change while scaled: without it Chrome may raster the layer again at every new scale, the very
     // redraw this saves; with it the tiles drawn for `shownH` are only stretched (see svg.layer in map.css)
@@ -952,11 +971,11 @@
     // drawn anew for the view once the zoom has stopped (no new frame for a moment)
     heavyTimer = setTimeout(() => { heavyTimer = 0; commitHeavy(); }, HEAVY_SETTLE_MS);
   }
-  // the layers' box is the window plus `pad` on every side (see svg.layer in map.css). The label layer has no
-  // viewBox: commit() places the labels in it
-  function setViewBox(layers, into) {
+  // the layers' box is the window plus their margin `m` on every side, `pad` for the light ones and `padH` for the
+  // heavy ones (see svg.layer in map.css). The label layer has no viewBox: commit() places the labels in it
+  function setViewBox(layers, into, m) {
     into.x = view.x; into.y = view.y; into.k = view.k;
-    const vw = (rect.width + 2 * pad) / view.k, vh = (rect.height + 2 * pad) / view.k;
+    const vw = (rect.width + 2 * m) / view.k, vh = (rect.height + 2 * m) / view.k;
     const vb = `${(view.x - vw / 2).toFixed(2)} ${(view.y - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
     for (const l of layers) {
       l.style.transform = ''; // back to translateZ(0)
@@ -973,7 +992,7 @@
   let lastHK = null;
   function commitHeavy() {
     for (const l of HEAVY) l.style.willChange = '';
-    setViewBox(HEAVY, shownH);
+    setViewBox(HEAVY, shownH, padH);
     // the invisible dot at the middle of the new view, where it is never clipped away (see bgDot)
     bgDot.setAttribute('x', view.x.toFixed(1));
     bgDot.setAttribute('y', view.y.toFixed(1));
@@ -997,7 +1016,7 @@
   function commit() {
     lightScaled = false;
     lightAt = frameTime();
-    setViewBox(LIGHT, shown);
+    setViewBox(LIGHT, shown, pad);
     const k = view.k;
     if (k !== lastK) { // what depends on the zoom (a pan past the margin changes none of it)
       // the first zoom ends the intro fade-in: ~300 opacity animations on top of a full redraw of every layer
@@ -1025,12 +1044,12 @@
     placeLabels(k);
   }
   // A label further than this many pixels outside the label layer's box cannot slide into the window before the
-  // next commit (a pan slides the layer by `pad` at most), and is not moved at all: up close that is nearly every
-  // label. Enough for the widest name or caption plus a row's shift (see ROWS)
+  // next commit (a pan slides the light layers by `pad` at most), and is not moved at all: up close that is nearly
+  // every label. Enough for the widest name or caption plus a row's shift (see ROWS)
   const LABEL_REACH = 160;
   let lblBox = '';
   // each label at its system, in screen pixels from the corner of the label layer (the window plus `pad` on every
-  // side, as the SVG layers' viewBox), scaled by the label scale
+  // side, as the light SVG layers' viewBox), scaled by the label scale
   function placeLabels(k) {
     const w = rect.width + 2 * pad, ht = rect.height + 2 * pad, R = LABEL_REACH;
     const x0 = w / 2 - view.x * k, y0 = ht / 2 - view.y * k;

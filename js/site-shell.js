@@ -65,14 +65,25 @@
 
   // the map takes its input on #view, not the canvas: the benchmark script dispatches its wheel and pointer events there
   const map = MapCore.create(canvas, D, { antialias: AA, input: view$, font: FONT, motion });
-  if (!map) { fallback(); return; }
-  // no WebGL2 (switched off, or not supported): a message with a link to the SVG version, keeping the anchor
+  if (!map) { fallback(); loaded(); return; }
+  map.on('frame', function first(e) {
+    if (e.drawn) { map.off('frame', first); loaded(); }
+  });
+  // gl.html's loading screen fades out once the map's first frame is drawn (or the fallback's message is up) and
+  // leaves the page. One that shows a failed start (.failed, see gl.html) stays
+  function loaded() {
+    const box = document.getElementById('loading');
+    if (!box || box.classList.contains('failed')) return;
+    if (!motion) { box.remove(); return; }
+    box.classList.add('done');
+    box.addEventListener('transitionend', () => box.remove(), { once: true });
+    setTimeout(() => box.remove(), 400); // no transitionend in a background tab
+  }
+  // no WebGL2 (switched off, or not supported): a message in place of the map
   function fallback() {
     canvas.remove();
     const box = h('div', 'gl-fallback', null, view$);
-    h('p', null, 'Ваш браузер не поддерживает WebGL2 или он отключён, поэтому эта версия карты не может работать.', box);
-    const a = h('a', null, 'Открыть обычную версию карты', h('p', null, null, box));
-    a.href = 'index.html' + location.hash;
+    h('p', null, 'Ваш браузер не поддерживает WebGL2 или он отключён, поэтому карта не может работать.', box);
   }
 
   // nobody has touched the map for a while: #app.idle pauses the page's CSS animations (map.css), as in map.js
@@ -671,18 +682,12 @@
     if (location.hash !== '#' + n.id) clearHash();
     map.flyTo(n.id, k || 3, 800, () => pinNode(o));
   }
-  // The «SVG-версия» link in the title carries the anchor along (as the fallback's link does), so the other version
-  // opens on the same card. The anchor changes by replaceState, which tells nobody: each change updates it
-  const svgLink = document.querySelector('.sub a[href^="index.html"]');
-  function syncSvgLink() { if (svgLink) svgLink.href = 'index.html' + location.hash; }
   function selectHash(id) {
     try { history.replaceState(null, '', '#' + id); } catch (e) { /* file:// may refuse */ }
-    syncSvgLink();
   }
   function clearHash() {
     if (!location.hash) return;
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
-    syncSvgLink();
   }
   // also cancels a fly-to still on its way: its landing would pin the card again
   function deselect() { map.stop(); unpin(); clearHash(); }
@@ -760,12 +765,11 @@
     else return false;
     return true;
   }
-  syncSvgLink();
   const fromHash = idFromHash();
   // open the link unless the address changed meanwhile; a link naming nothing is removed from the address
   if (fromHash) setTimeout(() => { if (idFromHash() === fromHash && !openFromHash(fromHash)) clearHash(); }, motion ? 600 : 0);
   // a hash naming nothing closes the card (deselect's replaceState fires no hashchange)
-  addEventListener('hashchange', () => { syncSvgLink(); if (!openFromHash(idFromHash())) deselect(); });
+  addEventListener('hashchange', () => { if (!openFromHash(idFromHash())) deselect(); });
 
   // ---------- performance meter (?fps, perfStart() in map.js) ----------
   // frame times, how many frames were drawn, and stats of the last three drags. The SVG meter's per-layer counts

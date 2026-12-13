@@ -1,19 +1,18 @@
-# Галактическая карта SierraBay12
+# SierraBay12 Interactive Galactic Map
 
-Интерактивная галактическая карта билда **SierraBay12** (Space Station 13)
 
-**Сайт:** https://garrythedude.github.io/sierra-galaxy-map/
+**Links:** 
+https://garrythedude.github.io/sierra-galaxy-map/
 
 https://garrythedude.github.io/sierra-galaxy-map/?fps
 
-## Авторство
 
-Лор и исходная карта распространяются по лицензии Baystation12 и SierraBay12
+Lore and the source map are distributed under the Baystation12 and SierraBay12 licenses
 
 https://github.com/Baystation12/Baystation12
 
 https://github.com/SierraBay/SierraBay12
 
-Карта является фанатским некоммерческим проектом
+This map is a fan-made, non-commercial project
 
-Автор: https://github.com/garrythedude
+Author: https://github.com/garrythedude

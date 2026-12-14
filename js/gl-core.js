@@ -29,7 +29,20 @@
      screenOf(id)                          -> a system's marker in client px, or null
      view()                                -> { x, y, k }: the map point at the centre, CSS px per map unit
      fitK()                                -> k of the whole-map view
+     toMap(clientX, clientY)               -> { x, y }: the map point under a point on screen
      on(name, fn), off(name, fn)
+
+   changing the data (the editor)
+     setData(data)                         draws new map data (as `data` in create()); the view, the lit, focused and
+                                           selected objects (by id) and the layers stay. Rebuilds every layer's data:
+                                           tens of milliseconds, so not for every frame of a drag
+     moveSystem(id, x, y)                  the cheap path for a drag: moves one system's marker, label and gateways
+                                           (map units, as in the data) without rebuilding the rest. It moves the node
+                                           in the data given to create() / setData() too
+     setPress(fn)                          fn(e) is asked on every primary press (left button, a finger, a pen) on the
+                                           map, e: { kind, id, clientX, clientY, pointerId, pointerType, shiftKey,
+                                           altKey, ctrlKey, metaKey }; when it returns true the press is the caller's
+                                           (the map neither pans nor pinches with that pointer). null: none
 
    events
      'view'   { x, y, k }   the view or the canvas size changed; at most once per drawn frame, after drawing
@@ -369,10 +382,12 @@
     const type = n.dyson ? 'dyson' : n.type; // a system with a Dyson sphere is drawn as the sphere (Procyon)
     const color = TYPE_COLOR[type] || '#fff';
     if (type === 'capital') {
-      // the pulse's delay is random per capital
+      // the pulse's delay is random-looking per capital, from its id, so it keeps its beat when the data is redrawn
+      let h = 0;
+      for (const ch of String(n.id)) h = (h * 31 + ch.charCodeAt(0)) % 301;
       return { color, parts: [
         { key: 'capital-disc', draw: circleDraw(2.6, color), r: 2.6 },
-        { key: 'capital-pulse', draw: circleDraw(5, null, color, 1.2), r: 5.6, ring: [5, 1.2], anim: 'pulse', delay: Math.round(Math.random() * 300) / 100 },
+        { key: 'capital-pulse', draw: circleDraw(5, null, color, 1.2), r: 5.6, ring: [5, 1.2], anim: 'pulse', delay: h / 100 },
         { key: 'capital-spokes', draw: strokeD(SPOKES, color, 1.8, 'round'), r: 8.1, anim: 'spin' },
       ] };
     }
@@ -1230,16 +1245,16 @@ void main() {
 
   // ---------- one map ----------
   function create(canvas, data, options = {}) {
-    const D = data;
+    let D = data; // setData() puts new data here; the map's size never changes
     const W = D.size[0], H = D.size[1];
     const input = options.input || canvas.parentElement;
     const motion = options.motion !== undefined ? !!options.motion : !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const AA = options.antialias !== false;
     const FONT = options.font || 'monospace';
     let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
-    const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
+    // everything from here to the WebGL section that depends on the data is (re)made by buildScene()
+    let FAC = null, nodeById = null;
     const facColor = id => (FAC[id] ? FAC[id].color : '#fff');
-    const nodeById = new Map((D.nodes || []).map(n => [n.id, n]));
     // flags, distance rings and their scale labels are overview furniture: they dissolve while zooming in
     const overviewOpacity = k => clamp(1 - (k / fitK - 1.4) / 2.2, 0, 1);
 
@@ -1293,60 +1308,72 @@ void main() {
     }
 
     // ---------- CPU-side data of every layer ----------
-    // Built once; initGL() uploads it (again after a lost context)
+    // Built by buildScene() at boot and by setData(); uploadScene() takes it to the GPU (again after a lost context)
     // colours as the shaders take them, made once rather than every frame
     const BG_RGB = rgb(BG), STAR_RGB = STAR_C.flatMap(rgb);
     const gridCol = ([hex, , op]) => [...rgb(hex), op];
     const GRID_COL = { minor: gridCol(MARKUP.gridMinor), major: gridCol(MARKUP.gridMajor), axis: gridCol(MARKUP.axis) };
-    const lineData = []; // all static lines in one buffer: ranges [first, count] of vertices
+    let lineData = []; // all static lines in one buffer: ranges [first, count] of vertices
     const addLine = (pts, closed, join) => { const first = lineData.length / STROKE_FLOATS; return [first, stroke(lineData, pts, closed, join)]; };
     const lineStyle = ([color, width, opacity]) => ({ rgb: rgb(color), width, opacity, dash: null, round: false, fade: null });
 
-    // the plate's outline and the distance rings with the scale line and its 1-parsec tick
-    const plate = { range: addLine([[0, 0], [W, 0], [W, H], [0, H]], true, 'miter'), s: lineStyle(MARKUP.plate) };
-    const rings = [100, 300, 500].map(r => ({ range: addLine(circle(600, 600, r), true, 'miter'), s: lineStyle(MARKUP.ring) }));
-    rings.push({ range: addLine([[600, 600], [1100, 600]], false, 'miter'), s: lineStyle(MARKUP.ring) });
-    rings.push({ range: addLine([[630, 596.5], [630, 603.5]], false, 'miter'), s: lineStyle(MARKUP.scaleTick) });
-    rings.forEach(r => { r.base = r.s.opacity; });
+    // the plate's outline, the distance rings with the scale line and its 1-parsec tick, the territories
+    let plate = null, rings = null, fillData = null, terrs = [];
+    function buildShapes() {
+      lineData = [];
+      plate = { range: addLine([[0, 0], [W, 0], [W, H], [0, H]], true, 'miter'), s: lineStyle(MARKUP.plate) };
+      rings = [100, 300, 500].map(r => ({ range: addLine(circle(600, 600, r), true, 'miter'), s: lineStyle(MARKUP.ring) }));
+      rings.push({ range: addLine([[600, 600], [1100, 600]], false, 'miter'), s: lineStyle(MARKUP.ring) });
+      rings.push({ range: addLine([[630, 596.5], [630, 603.5]], false, 'miter'), s: lineStyle(MARKUP.scaleTick) });
+      rings.forEach(r => { r.base = r.s.opacity; });
+      buildTerritories();
+    }
 
-    // territories: tints (one draw for all) and double borders, in data order
-    const fillData = [];
-    const terrs = D.territories.map((t, index) => {
-      const color = facColor(t.faction), c = rgb(color), fade = edgeFadeOf(t);
-      const rings = [shift(t.points), ...(t.holes || []).map(shift)];
-      // op: its opacity, which a legend focus steps back (focus()); hlBack: its highlight tint stepped back with it.
-      // flat and box: its rings as flat [x0, y0, x1, y1, ...] and their bounding box [x0, y0, x1, y1], for hit testing
-      const it = { t, index, color, rings, fade, op: tr(1), hlBack: false,
-        flat: rings.map(r => Float64Array.from(r.flat())), box: [Infinity, Infinity, -Infinity, -Infinity] };
-      for (const [x, y] of rings[0]) {
-        it.box[0] = Math.min(it.box[0], x); it.box[1] = Math.min(it.box[1], y);
-        it.box[2] = Math.max(it.box[2], x); it.box[3] = Math.max(it.box[3], y);
-      }
-      const tri = triangulate(rings[0], rings.slice(1));
-      it.fill = [fillData.length / FILL_FLOATS, tri.length / 2];
-      for (let k = 0; k < tri.length; k += 2) fillData.push(tri[k], tri[k + 1], ...c, ...fade.mask, ...fade.cut, index);
-      const ls = t.dashed ? TERR.dashedLine : TERR.line, gs = t.dashed ? TERR.dashedGap : TERR.gap;
-      const strokeAll = join => {
-        const first = lineData.length / STROKE_FLOATS;
-        let count = 0;
-        if (fade.open) count += stroke(lineData, fade.open, false, join);
-        else for (const r of rings) count += stroke(lineData, r, true, join);
-        return [first, count];
-      };
-      it.line = strokeAll(ls.join);
-      it.gap = ls.join === gs.join ? it.line : strokeAll(gs.join);
-      it.lineS = { rgb: c, width: ls.width, opacity: ls.opacity, dash: ls.dash, round: false, fade: fade.mask };
-      it.gapS = { rgb: rgb(BG), width: gs.width, opacity: 1, dash: null, round: false, fade: fade.mask };
-      it.base = [ls.opacity, 1];
-      return it;
-    });
-    if (terrs.length > MAX_T) throw new Error('territories: raise MAX_T');
+    // territories: tints (one draw for all) and double borders, in data order. A territory keeps its fade state
+    // (by id) through setData()
+    function buildTerritories() {
+      fillData = [];
+      const before = new Map(terrs.map(it => [it.t.id, it]));
+      terrs = D.territories.map((t, index) => {
+        const color = facColor(t.faction), c = rgb(color), fade = edgeFadeOf(t);
+        const rings = [shift(t.points), ...(t.holes || []).map(shift)];
+        const old = before.get(t.id);
+        // op: its opacity, which a legend focus steps back (focus()); hlBack: its highlight tint stepped back with it.
+        // flat and box: its rings as flat [x0, y0, x1, y1, ...] and their bounding box [x0, y0, x1, y1], for hit testing
+        const it = { t, index, color, rings, fade, op: old ? old.op : tr(1), hlBack: old ? old.hlBack : false,
+          flat: rings.map(r => Float64Array.from(r.flat())), box: [Infinity, Infinity, -Infinity, -Infinity] };
+        for (const [x, y] of rings[0]) {
+          it.box[0] = Math.min(it.box[0], x); it.box[1] = Math.min(it.box[1], y);
+          it.box[2] = Math.max(it.box[2], x); it.box[3] = Math.max(it.box[3], y);
+        }
+        const tri = triangulate(rings[0], rings.slice(1));
+        it.fill = [fillData.length / FILL_FLOATS, tri.length / 2];
+        for (let k = 0; k < tri.length; k += 2) fillData.push(tri[k], tri[k + 1], ...c, ...fade.mask, ...fade.cut, index);
+        const ls = t.dashed ? TERR.dashedLine : TERR.line, gs = t.dashed ? TERR.dashedGap : TERR.gap;
+        const strokeAll = join => {
+          const first = lineData.length / STROKE_FLOATS;
+          let count = 0;
+          if (fade.open) count += stroke(lineData, fade.open, false, join);
+          else for (const r of rings) count += stroke(lineData, r, true, join);
+          return [first, count];
+        };
+        it.line = strokeAll(ls.join);
+        it.gap = ls.join === gs.join ? it.line : strokeAll(gs.join);
+        it.lineS = { rgb: c, width: ls.width, opacity: ls.opacity, dash: ls.dash, round: false, fade: fade.mask };
+        it.gapS = { rgb: rgb(BG), width: gs.width, opacity: 1, dash: null, round: false, fade: fade.mask };
+        it.base = [ls.opacity, 1];
+        return it;
+      });
+      if (terrs.length > MAX_T) throw new Error('territories: raise MAX_T');
+    }
     const terrOps = new Float32Array(MAX_T), hlOps = new Float32Array(MAX_T); // per territory: the tint's, the highlight's
 
     // gateways: a line from system to system, both at +0.5, then the stubs, whose
-    // far end is a plain map point. In data order, each with its kind's style per vertex (GW_FLOATS)
-    const gwData = [];
-    {
+    // far end is a plain map point. In data order, each with its kind's style per vertex (GW_FLOATS). Made again
+    // when a system moves (moveSystem())
+    let gwData = [], gwCount = 0, gwDirty = false;
+    function buildGateways() {
+      gwData = [];
       const tmp = [];
       const at = id => { const n = nodeById.get(id); return n && [n.x + 0.5, n.y + 0.5]; };
       const addGw = (a, b, kind, opacity) => {
@@ -1361,29 +1388,40 @@ void main() {
       };
       for (const g of D.gateways || []) addGw(at(g.a), at(g.b), g.kind, GW[g.kind] && GW[g.kind][2]);
       for (const s of D.stubs || []) addGw(at(s.a), s.to, s.kind, GW.stubOpacity);
+      gwCount = gwData.length / GW_FLOATS;
+      gwDirty = true;
     }
-    const gwCount = gwData.length / GW_FLOATS;
 
     // system markers in drawing order: independent systems, the rest, special objects, capitals on top
     const ORDER = { independent: 0, special: 2, capital: 3 };
-    const marks = (D.nodes || []).slice().sort((a, b) => (ORDER[a.kind] || 1) - (ORDER[b.kind] || 1)).map((n, i) => Object.assign({
-      n, i, x: n.x + 0.5, y: n.y + 0.5, row: null,
-      ringR: n.kind === 'system' || n.type === 'gestalt' ? RING_HOVER.small : RING_HOVER.big,
-      hitR: n.kind === 'system' || n.type === 'gestalt' ? HIT_R.small : HIT_R.big,
-    }, markerParts(n, FONT)));
-    const markOf = new Map(marks.map(m => [m.n.id, m]));
-    const animMarks = marks.filter(m => m.parts.some(p => p.anim)); // for the frame loop (animatedInView())
+    let marks = [], markOf = new Map(), animMarks = [];
+    function buildMarks() {
+      marks = (D.nodes || []).slice().sort((a, b) => (ORDER[a.kind] || 1) - (ORDER[b.kind] || 1)).map((n, i) => Object.assign({
+        n, i, x: n.x + 0.5, y: n.y + 0.5, row: null,
+        ringR: n.kind === 'system' || n.type === 'gestalt' ? RING_HOVER.small : RING_HOVER.big,
+        hitR: n.kind === 'system' || n.type === 'gestalt' ? HIT_R.small : HIT_R.big,
+      }, markerParts(n, FONT)));
+      markOf = new Map(marks.map(m => [m.n.id, m]));
+      animMarks = marks.filter(m => m.parts.some(p => p.anim)); // for the frame loop (animatedInView())
+      placeRows();
+    }
     // rows (ROWS): each member's place in the spread row from the fixed member (CSS px) and its distance from the fixed
-    // member (map units). The member moves, its gateways stay on its real point
-    for (const r of ROWS) {
-      const ms = r.ids.map(id => markOf.get(id)).filter(Boolean).sort((a, b) => a.n.x - b.n.x);
-      const mid = ms.findIndex(m => m.n.id === r.fixed);
-      // a member's hit circle is no wider than half the gap, so neighbours do not cover one another, but still
-      // reaches its white ring
-      if (mid >= 0) ms.forEach((m, i) => {
-        m.row = [(i - mid) * r.gap, m.n.x - ms[mid].n.x];
-        m.hitR = Math.max(Math.min(m.hitR, r.gap / 2), m.ringR + RING_HOVER.width / 2);
-      });
+    // member (map units). The member moves, its gateways stay on its real point. Returns the members placed
+    function placeRows(only) {
+      const placed = [];
+      for (const r of ROWS) {
+        if (only && !r.ids.includes(only)) continue;
+        const ms = r.ids.map(id => markOf.get(id)).filter(Boolean).sort((a, b) => a.n.x - b.n.x);
+        const mid = ms.findIndex(m => m.n.id === r.fixed);
+        // a member's hit circle is no wider than half the gap, so neighbours do not cover one another, but still
+        // reaches its white ring
+        if (mid >= 0) ms.forEach((m, i) => {
+          m.row = [(i - mid) * r.gap, m.n.x - ms[mid].n.x];
+          m.hitR = Math.max(Math.min(m.hitR, r.gap / 2), m.ringR + RING_HOVER.width / 2);
+          placed.push(m);
+        });
+      }
+      return placed;
     }
     // a row member's shift on screen at zoom k, CSS px (as in MARK_VS): whichever is further from the fixed member,
     // the even spread or the real place
@@ -1394,9 +1432,15 @@ void main() {
     };
     // Per system in `marks` order: its opacity (focus()) and whether it is lit (highlight(), select()); the opacity
     // and the white ring fade, the glow comes and goes at once. u_state carries them to the shader
-    const mstate = marks.map(() => ({ op: tr(1), ring: tr(0), glow: 0 }));
-    const stateBytes = new Uint8Array(Math.max(1, marks.length) * 4);
+    let mstate = [], stateBytes = new Uint8Array(4);
     let stateDirty = true, stateRunning = false, stateUpload = true;
+    // kept by system id through setData(); prevIds: the systems' ids in the previous `marks` order
+    function buildStates(prevIds) {
+      const before = new Map(prevIds.map((id, i) => [id, mstate[i]]).filter(e => e[1]));
+      mstate = marks.map(m => before.get(m.n.id) || { op: tr(1), ring: tr(0), glow: 0 });
+      stateBytes = new Uint8Array(Math.max(1, marks.length) * 4);
+      stateDirty = true;
+    }
     // the values at `now` into stateBytes; true while a transition runs
     function stepStates(now) {
       if (!stateDirty && !stateRunning) return false;
@@ -1419,10 +1463,19 @@ void main() {
     // the faction whose highlight tint is drawn (it stays while the tint fades out) and that tint's fade
     let hlFaction = null;
     const hlT = tr(0);
-    const hasTerr = new Set(D.territories.map(t => t.faction));
-    // the furniture a focus steps back: the gateways (at once), the nebulae and each faction's flag
+    let hasTerr = new Set();
+    // the furniture a focus steps back: the gateways (at once), the nebulae and each faction's flag (kept by faction
+    // id through setData())
     let gwOpacity = 1;
-    const nebT = tr(1), flagT = Object.fromEntries(D.factions.map(f => [f.id, tr(1)])), flagTs = Object.values(flagT);
+    const nebT = tr(1);
+    let flagT = {}, flagTs = [];
+    function buildFactions() {
+      FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
+      hasTerr = new Set(D.territories.map(t => t.faction));
+      const before = flagT;
+      flagT = Object.fromEntries(D.factions.map(f => [f.id, before[f.id] || tr(1)]));
+      flagTs = Object.values(flagT);
+    }
     // every system's targets from that state: a lit one glows, shows its white ring and its label lit; one left out
     // of a focus, unless selected, steps back with its label
     function refreshSystems() {
@@ -1473,12 +1526,19 @@ void main() {
     // .25 where it is dimmed, else 1; a lit label's text is white, its underline and tick full colour. Rank-2 labels
     // fade every change over .2 s; rank-1 ones appear and vanish at once and fade only when dimmed, over .3 s, as
     // rank-0 ones. u_lstate carries them to the shader: opacity, lit
-    const lstate = marks.map(m => {
-      const rank = rankOf(m.n);
-      return { rank, op: tr(rank === 0 ? 1 : 0), shown: rank === 0, lit: false, dim: false };
-    });
-    const lstateBytes = new Uint8Array(Math.max(1, marks.length) * 4);
+    let lstate = [], lstateBytes = new Uint8Array(4);
     let lDirty = true, lRunning = false, lUpload = true;
+    // a label keeps its fade (by system id) through setData(); prevIds as in buildStates()
+    function buildLabelStates(prevIds) {
+      const before = new Map(prevIds.map((id, i) => [id, lstate[i]]).filter(e => e[1]));
+      lstate = marks.map(m => {
+        const rank = rankOf(m.n), old = before.get(m.n.id);
+        if (old) { old.rank = rank; return old; }
+        return { rank, op: tr(rank === 0 ? 1 : 0), shown: rank === 0, lit: false, dim: false };
+      });
+      lstateBytes = new Uint8Array(Math.max(1, marks.length) * 4);
+      lDirty = true;
+    }
     let detail = -1; // the zoom's detail level (DETAIL): which ranks show
     function updateLabels(now) {
       for (const L of lstate) {
@@ -1697,11 +1757,11 @@ void main() {
       glyphs.forEach((g, i) => table.set([g.x + 0.5, g.y + 0.5, g.x + g.w - 0.5, g.y + g.h - 0.5, g.ox, g.oy, 0, 0], i * 8));
       return { atlas, aw, ah, table, data: new Float32Array(data), boxes, ASC, DESC, labels, scale, corners, notes, mottos };
     }
-    const TX = buildText();
+    let TX = null, textDirty = false; // textDirty: moveSystem() changed TX.data
 
     // The markers' atlas and instances, for the screen's pixel density: built at boot and again when it changes
     // (the instances hold the sprites' boxes, which depend on it). The atlas canvas is kept for a lost context
-    let MK = null, mkUploaded = false;
+    let MK = null, mkUploaded = false, mkDataDirty = false;
     const scratch = []; // canvases the glows are made in
     function buildMarkers() {
       const r = devicePixelRatio || 1, GAP = 2; // texels between sprites, so that sampling never bleeds across
@@ -1829,20 +1889,46 @@ void main() {
     // box: the shapes' bounds and FLAG_M, no wider than the clipping territories (+1 for the half-unit shift), out to
     // whole pixels of the bake. The canvas is kept for a lost context
     const flagS = FLAG_S(devicePixelRatio || 1);
-    const flags = FLAGS.map(F => {
-      const ts = D.territories.filter(t => t.faction === F.f && t.faction !== 'independent');
-      let [x0, y0, x1, y1] = [F.box[0] - FLAG_M, F.box[1] - FLAG_M, F.box[2] + FLAG_M, F.box[3] + FLAG_M];
-      if (ts.length) {
-        const ps = ts.flatMap(t => t.points), xs = ps.map(p => p[0]), ys = ps.map(p => p[1]);
-        x0 = Math.max(x0, Math.min(...xs)); x1 = Math.min(x1, Math.max(...xs) + 1);
-        y0 = Math.max(y0, Math.min(...ys)); y1 = Math.min(y1, Math.max(...ys) + 1);
-      }
-      x0 = Math.floor(x0 * flagS) / flagS; y0 = Math.floor(y0 * flagS) / flagS;
-      const cw = Math.ceil((x1 - x0) * flagS), ch = Math.ceil((y1 - y0) * flagS);
-      // T: the faction's step back under a legend focus (refreshFocus())
-      return { art: F, ts, T: flagT[F.f] || tr(1), x0, y0, cw, ch,
-        box: new Float32Array([x0, y0, x0 + cw / flagS, y0 + ch / flagS]), canvas: null, tex: null };
-    });
+    // made again (and baked again) by setData() only when the territories' shapes or factions change
+    let flags = [], flagsKey = null, flagGen = 0;
+    function buildFlags() {
+      const key = JSON.stringify(D.territories.map(t => [t.faction, t.points, t.holes || null]));
+      if (key === flagsKey) { for (const fl of flags) fl.T = flagT[fl.art.f] || tr(1); return false; }
+      flagsKey = key;
+      for (const fl of flags) if (fl.tex && !lost) gl.deleteTexture(fl.tex);
+      flags = FLAGS.map(F => {
+        const ts = D.territories.filter(t => t.faction === F.f && t.faction !== 'independent');
+        let [x0, y0, x1, y1] = [F.box[0] - FLAG_M, F.box[1] - FLAG_M, F.box[2] + FLAG_M, F.box[3] + FLAG_M];
+        if (ts.length) {
+          const ps = ts.flatMap(t => t.points), xs = ps.map(p => p[0]), ys = ps.map(p => p[1]);
+          x0 = Math.max(x0, Math.min(...xs)); x1 = Math.min(x1, Math.max(...xs) + 1);
+          y0 = Math.max(y0, Math.min(...ys)); y1 = Math.min(y1, Math.max(...ys) + 1);
+        }
+        x0 = Math.floor(x0 * flagS) / flagS; y0 = Math.floor(y0 * flagS) / flagS;
+        const cw = Math.ceil((x1 - x0) * flagS), ch = Math.ceil((y1 - y0) * flagS);
+        // T: the faction's step back under a legend focus (refreshFocus())
+        return { art: F, ts, T: flagT[F.f] || tr(1), x0, y0, cw, ch,
+          box: new Float32Array([x0, y0, x0 + cw / flagS, y0 + ch / flagS]), canvas: null, tex: null };
+      });
+      return true;
+    }
+
+    // Everything above that depends on the data, from D: at boot and in setData(). The markers' atlas and instances
+    // (buildMarkers()) depend on the screen too and are made by the caller. Returns whether the flags need a bake
+    function buildScene() {
+      const prevIds = marks.map(m => m.n.id);
+      nodeById = new Map((D.nodes || []).map(n => [n.id, n]));
+      buildFactions();
+      buildShapes();
+      buildGateways();
+      buildMarks();
+      buildStates(prevIds);
+      buildLabelStates(prevIds);
+      TX = buildText();
+      textDirty = false;
+      return buildFlags();
+    }
+    buildScene();
 
     // ---------- WebGL ----------
     // no WebGL2 (switched off, or not supported): create() returns null and the shell shows its fallback
@@ -1920,15 +2006,52 @@ void main() {
     // GPU objects, made by initGL() at boot and again after a lost context is restored
     let G = null;
     function initGL() {
-      const line = program(LINE_VS, LINE_FS(W, H)), lbuf = buffer(new Float32Array(lineData));
-      const fill = program(FILL_VS, FILL_FS(W, H)), fbuf = buffer(new Float32Array(fillData));
+      const line = program(LINE_VS, LINE_FS(W, H));
+      const fill = program(FILL_VS, FILL_FS(W, H));
       const star = program(STAR_VS, STAR_FS), sbuf = gl.createBuffer();
       const neb = program(NEB_VS, NEB_FS);
       const nbuf = buffer(new Float32Array(NEB.flatMap(([cx, cy, r, c, a]) => [cx, cy, r, ...c.split(',').map(v => v / 255), a])));
       const grid = program(GRID_VS, GRID_FS);
-      const VS = '#define VERTEX_STYLE\n', gw = program(VS + LINE_VS, VS + LINE_FS(W, H)), gwbuf = buffer(new Float32Array(gwData));
+      const VS = '#define VERTEX_STYLE\n', gw = program(VS + LINE_VS, VS + LINE_FS(W, H));
       const mark = program(MARK_VS, MARK_FS), mbuf = gl.createBuffer();
-      const text = program(TEXT_VS, TEXT_FS), tbuf = buffer(TX.data);
+      const text = program(TEXT_VS, TEXT_FS);
+      G = {
+        text, lstate: texture(gl.NEAREST),
+        gw,
+        // the atlas is sampled bilinearly: parts at rest land texel on pixel, turning and scaling ones are filtered
+        mark, mbuf, mvao: vertexArray(mark, mbuf, MARK_FLOATS, MARK_ATTRS, 1), atlas: texture(gl.LINEAR), state: texture(gl.NEAREST),
+        line, fill,
+        star, sbuf, svao: vertexArray(star, sbuf, 8, { a_xy: [2, 0], a_r: [1, 2], a_a: [1, 3], a_p: [1, 4], a_s: [1, 5], a_d: [1, 6], a_c: [1, 7] }),
+        neb, nvao: vertexArray(neb, nbuf, 7, { a_c: [3, 0], a_col: [4, 3] }, 1),
+        grid, gvao: gl.createVertexArray(),
+        flag: program(FLAG_VS, FLAG_FS), qvao: gl.createVertexArray(),
+        scene: null, // uploadScene()
+      };
+      uploadScene();
+      for (const fl of flags) fl.tex = null; // uploaded again with the next frame that draws it
+      setOutSpace();
+      starsUploaded = false;
+      mkUploaded = false;
+      stateUpload = true;
+      lUpload = true;
+      gl.disable(gl.DEPTH_TEST);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // premultiplied source-over
+    }
+    // The data's GPU objects: the lines, the tints, the gateways and the text with its atlas. At boot, after a lost
+    // context (initGL()) and after setData(); the previous ones are deleted
+    function uploadScene() {
+      const S = G.scene;
+      if (S) {
+        for (const b of S.buffers) gl.deleteBuffer(b);
+        for (const v of S.vaos) gl.deleteVertexArray(v);
+        for (const t of S.textures) gl.deleteTexture(t);
+      }
+      const { text, line, fill, gw } = G;
+      const lbuf = buffer(new Float32Array(lineData)), fbuf = buffer(new Float32Array(fillData));
+      const gwbuf = buffer(new Float32Array(gwData)), tbuf = buffer(TX.data);
+      gwDirty = false;
+      textDirty = false;
       const tvao = range => vertexArray(text, tbuf, TEXT_FLOATS, TEXT_ATTRS, 1, range[0]);
       // the distance fields, mipmapped for the rare tiny text (see TEXT_VS); the glyph table; the labels' state
       const sdf = gl.createTexture();
@@ -1943,28 +2066,16 @@ void main() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       const glyphs = texture(gl.NEAREST);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, TX.table.length / 4, 1, 0, gl.RGBA, gl.FLOAT, TX.table);
-      G = {
-        text, sdf, glyphs, lstate: texture(gl.NEAREST),
+      Object.assign(G, {
+        sdf, glyphs, tbuf, gwbuf,
         tvao: { labels: tvao(TX.labels), scale: tvao(TX.scale), corners: tvao(TX.corners), notes: tvao(TX.notes), mottos: tvao(TX.mottos) },
-        gw, gwvao: vertexArray(gw, gwbuf, GW_FLOATS, GW_ATTRS),
-        // the atlas is sampled bilinearly: parts at rest land texel on pixel, turning and scaling ones are filtered
-        mark, mbuf, mvao: vertexArray(mark, mbuf, MARK_FLOATS, MARK_ATTRS, 1), atlas: texture(gl.LINEAR), state: texture(gl.NEAREST),
-        line, lvao: vertexArray(line, lbuf, STROKE_FLOATS, LINE_ATTRS),
-        fill, fvao: vertexArray(fill, fbuf, FILL_FLOATS, { a_pos: [2, 0], a_col: [3, 2], a_fade: [4, 5], a_cut: [4, 9], a_t: [1, 13] }),
-        star, sbuf, svao: vertexArray(star, sbuf, 8, { a_xy: [2, 0], a_r: [1, 2], a_a: [1, 3], a_p: [1, 4], a_s: [1, 5], a_d: [1, 6], a_c: [1, 7] }),
-        neb, nvao: vertexArray(neb, nbuf, 7, { a_c: [3, 0], a_col: [4, 3] }, 1),
-        grid, gvao: gl.createVertexArray(),
-        flag: program(FLAG_VS, FLAG_FS), qvao: gl.createVertexArray(),
-      };
-      for (const fl of flags) fl.tex = null; // uploaded again with the next frame that draws it
-      setOutSpace();
-      starsUploaded = false;
-      mkUploaded = false;
+        gwvao: vertexArray(gw, gwbuf, GW_FLOATS, GW_ATTRS),
+        lvao: vertexArray(line, lbuf, STROKE_FLOATS, LINE_ATTRS),
+        fvao: vertexArray(fill, fbuf, FILL_FLOATS, { a_pos: [2, 0], a_col: [3, 2], a_fade: [4, 5], a_cut: [4, 9], a_t: [1, 13] }),
+      });
+      G.scene = { buffers: [lbuf, fbuf, gwbuf, tbuf], vaos: [...Object.values(G.tvao), G.gwvao, G.lvao, G.fvao], textures: [sdf, glyphs] };
       stateUpload = true;
       lUpload = true;
-      gl.disable(gl.DEPTH_TEST);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // premultiplied source-over
     }
     // The drawing buffer's colour space, as the browser's for the rest of the page (see OUT_GLSL): Display P3 on a
     // wide-gamut screen, where the browser supports it, else sRGB. Told to every program (u_p3: a uniform keeps its
@@ -2040,8 +2151,10 @@ void main() {
     // The flags' bake (see «flags: baking» above), after boot: the first frame does not wait for it, and each flag is
     // drawn from the frame after its own bake. One at a time, in order
     async function bakeFlags() {
+      const gen = ++flagGen, list = flags; // a newer bake (setData()) takes over from this one
       await new Promise(r => setTimeout(r));
-      for (const fl of flags) {
+      for (const fl of list) {
+        if (gen !== flagGen) return;
         try {
           const F = fl.art;
           const clip = fl.ts.length ? svgTag('clipPath', { id: 'clip' },
@@ -2086,6 +2199,7 @@ void main() {
       gl.bindBuffer(gl.ARRAY_BUFFER, G.mbuf);
       gl.bufferData(gl.ARRAY_BUFFER, MK.data, gl.STATIC_DRAW);
       mkUploaded = true;
+      mkDataDirty = false;
     }
     function uploadState() {
       gl.bindTexture(gl.TEXTURE_2D, G.state);
@@ -2095,6 +2209,12 @@ void main() {
     // a text layer's instances (see TEXT_VS) at the layer's opacity
     function drawText(f, which, range, alpha) {
       if (!range[1] || !(alpha > 0)) return;
+      if (textDirty) { // moveSystem(): the labels' instances, in place
+        const a = TX.labels[0] * TEXT_FLOATS, b = (TX.labels[0] + TX.labels[1]) * TEXT_FLOATS;
+        gl.bindBuffer(gl.ARRAY_BUFFER, G.tbuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, a * 4, TX.data.subarray(a, b));
+        textDirty = false;
+      }
       if (lUpload) {
         gl.bindTexture(gl.TEXTURE_2D, G.lstate);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, lstateBytes.length / 4, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lstateBytes);
@@ -2230,6 +2350,11 @@ void main() {
       // all gateways in one call, the style per vertex; no stencil, so where lines cross they add up
       { name: 'gateways', group: 'gateways', intro: [1600, 500], draw(f) {
           const a = gwOpacity * f.intro;
+          if (gwDirty) { // moveSystem()
+            gl.bindBuffer(gl.ARRAY_BUFFER, G.gwbuf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(gwData), gl.STATIC_DRAW);
+            gwDirty = false;
+          }
           if (!gwCount || !(a > 0)) return;
           const P = G.gw, u = P.u, hw = GW.width / 2;
           gl.useProgram(P.p);
@@ -2252,6 +2377,11 @@ void main() {
       { name: 'markers', intro: [800, 0], draw(f) {
         if (!MK || !MK.count) return;
         if (!mkUploaded) uploadMarkers();
+        else if (mkDataDirty) { // moveSystem(): the instances only, the atlas stays
+          gl.bindBuffer(gl.ARRAY_BUFFER, G.mbuf);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, MK.data);
+          mkDataDirty = false;
+        }
         if (stateUpload) uploadState();
         const P = G.mark, u = P.u;
         gl.useProgram(P.p);
@@ -2452,7 +2582,7 @@ void main() {
     function flyTo(x, y, k, ms = 750, done) {
       stopMotion();
       const s = { x: view.x, y: view.y, k: view.k };
-      if (!motion) { Object.assign(view, { x, y, k }); apply(); done && done(); return; }
+      if (!motion || !(ms > 0)) { Object.assign(view, { x, y, k }); apply(); done && done(); return; } // ms 0: at once (0 / 0 would never land)
       const t0 = performance.now();
       const ease3 = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
       const step = now => {
@@ -2586,11 +2716,21 @@ void main() {
       const [a, b] = [...ptrs.values()];
       pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), k: view.k, mid: screenToMap((a.x + b.x) / 2, (a.y + b.y) / 2) };
     };
+    let pressFn = null; // setPress()
     input.addEventListener('pointerdown', e => {
       releasedAt = -Infinity; // a new press: the click that may follow is its own
       if (!moved) { seen(e); rehover(); } // a touch's or pen's first sight of the map
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       stopMotion();
+      if (pressFn && e.isPrimary && onMap(e)) {
+        hitAt(e.clientX, e.clientY, hit);
+        let mine = false;
+        try {
+          mine = pressFn({ kind: hit.kind, id: hit.id, clientX: e.clientX, clientY: e.clientY, pointerId: e.pointerId,
+            pointerType: e.pointerType, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey });
+        } catch (err) { console.error(err); }
+        if (mine) { ptrs.clear(); pinch = null; drag = null; return; }
+      }
       if (e.isPrimary) { ptrs.clear(); pinch = null; } // a new gesture: drop stale pointers whose release never came
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (ptrs.size === 1) { startDrag(e.pointerId, ptrs.get(e.pointerId)); moved = false; }
@@ -2734,6 +2874,48 @@ void main() {
     if (introOn) setTimeout(() => { introOn = false; invalidate(); }, 2600);
     bakeFlags();
 
+    // ---------- changing the data ----------
+    function setData(d) {
+      D = d;
+      const bake = buildScene();
+      buildMarkers();
+      if (!lost && !gl.isContextLost()) uploadScene();
+      if (bake) bakeFlags();
+      refreshSystems();
+      refreshFocus();
+      invalidate();
+    }
+    // a marker's and its label's instances follow m.x, m.y and m.row (map units: the anchor; the row's spread)
+    function placeMark(m) {
+      const row = m.row || [0, 0];
+      if (MK) {
+        const d = MK.data;
+        for (let o = 0; o < d.length; o += MARK_FLOATS) {
+          if (d[o + 18] !== m.i) continue;
+          d[o] = m.x; d[o + 1] = m.y; d[o + 2] = row[0]; d[o + 3] = row[1];
+        }
+        mkDataDirty = true;
+      }
+      const t = TX.data, a = TX.labels[0] * TEXT_FLOATS, b = (TX.labels[0] + TX.labels[1]) * TEXT_FLOATS;
+      for (let o = a; o < b; o += TEXT_FLOATS) {
+        if (t[o + 6] !== m.i || t[o + 4] !== 0) continue;
+        t[o] = m.x; t[o + 1] = m.y; t[o + 2] = row[0]; t[o + 3] = row[1];
+      }
+      textDirty = true;
+    }
+    function moveSystem(id, x, y) {
+      const n = nodeById.get(id), m = markOf.get(id);
+      if (!n || !m) return false;
+      n.x = x; n.y = y;
+      m.x = x + 0.5; m.y = y + 0.5;
+      const moved = placeRows(id);
+      if (!moved.includes(m)) moved.push(m);
+      moved.forEach(placeMark);
+      buildGateways();
+      invalidate();
+      return true;
+    }
+
     // ---------- the interface (see the top of the file) ----------
     return {
       zoomIn() { flyTo(view.x, view.y, view.k * 1.6, 300); },
@@ -2781,6 +2963,10 @@ void main() {
       },
       view() { return { x: view.x, y: view.y, k: view.k }; },
       fitK() { return fitK; },
+      toMap(cx, cy) { const p = screenToMap(cx, cy); return { x: p.x, y: p.y }; },
+      setData(d) { setData(d); },
+      moveSystem(id, x, y) { return moveSystem(id, x, y); },
+      setPress(fn) { pressFn = typeof fn === 'function' ? fn : null; },
       on(name, fn) { (handlers[name] || (handlers[name] = new Set())).add(fn); return this; },
       off(name, fn) { if (handlers[name]) handlers[name].delete(fn); return this; },
     };

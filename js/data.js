@@ -1,5 +1,6 @@
 /* Galactic map of SierraBay12 — the map's data files (data/*.json): loading, checking against data/schema.json,
-   writing in their stable form and putting together the object the map core draws (window.MAP_DATA).
+   writing in their stable form, putting together the object the map core draws (window.MAP_DATA), asking the wiki
+   whether linked articles exist and listing what changed between two versions.
    Shared by the site, the editor, the build and the checks (tools/build.js, tools/check.js) and the game.
 
    Collections and their files (data/schema.json, "files"):
@@ -79,6 +80,93 @@
     let u = schema.map.wikiBase + encodeURIComponent(page.replace(/ /g, '_')).replace(/%2F/gi, '/');
     if (rest.length) u += '#' + encodeURIComponent(rest.join('#').replace(/ /g, '_'));
     return u;
+  }
+
+  // ---------- does the article exist? (the wiki's API; the editor, tools/check.js --wiki, the CI) ----------
+  // every wiki link in the data: [{ name: collection, file, id, field, title }]; a world's link has field
+  // "worlds: <world's name>" and world: its index
+  function wikiLinks(col, schema) {
+    const out = [];
+    for (const name of COLLECTIONS) {
+      const spec = schema.files[name];
+      for (const o of col[name] || []) {
+        if (!o || typeof o !== 'object') continue;
+        for (const [k, f] of Object.entries(spec.fields)) {
+          if (f.type === 'wiki' && typeof o[k] === 'string') out.push({ name, file: spec.file, id: o.id, field: k, title: o[k] });
+          if (f.type === 'list' && Array.isArray(o[k])) {
+            o[k].forEach((it, i) => {
+              for (const [ik, iff] of Object.entries(f.item)) {
+                if (iff.type === 'wiki' && it && typeof it[ik] === 'string') out.push({ name, file: spec.file, id: o.id, field: `${k}: ${it.name}`, world: i, title: it[ik] });
+              }
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }
+  // the page a stored title names, as the API takes it: the part before '#', with spaces
+  const wikiPage = t => String(t).split('#')[0].replace(/_/g, ' ');
+
+  // Asks the wiki's API about pages (titles as wikiPage() makes them), up to 50 to a request and no more than
+  // about 6000 characters of address (Cyrillic titles grow 6-fold when encoded; servers refuse long addresses). Resolves to a Map
+  // page -> { missing, to }: `to` is the real title (with spaces) when the page is a redirect. Rejects when the wiki
+  // is unreachable. fetchFn(url) is fetch or a wrapper (Node sets a user agent and a timeout there); origin=* is what
+  // lets a page on another site read the answer (CORS)
+  async function wikiPages(pages, schema, fetchFn = fetch) {
+    const api = `https://${schema.map.wikiHost}/api.php`, found = new Map();
+    const list = [...new Set(pages)].filter(Boolean), batches = [];
+    for (const p of list) {
+      const b = batches[batches.length - 1], size = encodeURIComponent(p).length + 3;
+      if (!b || b.n >= 50 || b.size + size > 6000) batches.push({ pages: [p], n: 1, size });
+      else { b.pages.push(p); b.n++; b.size += size; }
+    }
+    for (const { pages: batch } of batches) {
+      const q = new URLSearchParams({ action: 'query', titles: batch.join('|'), redirects: '1', format: 'json', formatversion: '2', origin: '*' });
+      const r = await fetchFn(`${api}?${q}`);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = (await r.json()).query || {};
+      const norm = new Map((j.normalized || []).map(n => [n.from, n.to]));
+      const redir = new Map((j.redirects || []).map(n => [n.from, n.to]));
+      const byTitle = new Map((j.pages || []).map(p => [p.title, p]));
+      for (const asked of batch) {
+        const n = norm.get(asked) || asked;
+        const to = redir.get(n);
+        const p = byTitle.get(to || n);
+        found.set(asked, { missing: !p || !!p.missing || !!p.invalid, to: to || null });
+      }
+    }
+    return found;
+  }
+  // a stored title with its page replaced by a redirect's target (the "#section" kept)
+  function wikiRedirected(title, to) {
+    const rest = String(title).split('#').slice(1);
+    return to.replace(/ /g, '_') + (rest.length ? '#' + rest.join('#') : '');
+  }
+
+  // Checks every link in the data. Resolves to { errors, warnings } in the format of validate(): no article, or a
+  // redirect (the real title is written instead), is an error; an unreachable wiki is one warning, not an error:
+  // a check should not fail on that
+  async function checkWiki(col, schema, fetchFn = fetch) {
+    const links = wikiLinks(col, schema), errors = [], warnings = [];
+    let found;
+    try {
+      found = await wikiPages(links.map(l => wikiPage(l.title)), schema, fetchFn);
+    } catch (e) {
+      warnings.push({ file: '', id: '', field: '', msg: `the wiki ${schema.map.wikiHost} is unreachable (${e.message}): links not checked`, ru: `вики ${schema.map.wikiHost} недоступна (${e.message}): ссылки не проверены` });
+      return { errors, warnings };
+    }
+    for (const l of links) {
+      const f = found.get(wikiPage(l.title));
+      if (!f) continue;
+      const w = { file: l.file, id: l.id, field: l.field };
+      if (f.missing) errors.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `статьи «${l.title}» на вики нет` }));
+      else if (f.to) {
+        const real = wikiRedirected(l.title, f.to);
+        errors.push(Object.assign(w, { msg: `"${l.title}" is a redirect; write the real title "${real}"`, ru: `«${l.title}» — перенаправление, пишите настоящее название «${real}»` }));
+      }
+    }
+    return { errors, warnings };
   }
 
   // ---------- files <-> collections ----------
@@ -330,6 +418,10 @@
         }
       });
     }
+    // the standard factions (schema: files.factions.protected) cannot be removed: the game and the flags rely on them
+    for (const id of schema.files.factions.protected || []) {
+      if (!ids.factions.has(id)) err({ file: schema.files.factions.file, id }, 'id', M(`the standard faction "${id}" is missing; it cannot be removed`, `нет стандартной фракции «${id}»: её нельзя удалять`));
+    }
     if (!ids.factions.has('independent')) err({ file: schema.files.factions.file, id: '' }, 'id', M('the faction "independent" is required: the map draws systems without a faction with it', 'нужна фракция «independent»: ею карта рисует системы без фракции'));
 
     // gateways: two different ends, each pair once
@@ -402,6 +494,44 @@
   // one line of an error or a warning; lang 'en' (default) or 'ru'
   const format = (e, lang = 'en') => `${e.file}${e.id ? ' · ' + e.id : ''}${e.field ? ' · ' + e.field : ''}: ${lang === 'ru' && e.ru ? e.ru : e.msg}`;
 
+  // ---------- what changed ----------
+  // An object's key within its collection: the id; a gateway's two ends, in order; a stub's system and far end
+  function keyOf(name, o) {
+    if (!o || typeof o !== 'object') return '';
+    if (name === 'gateways') return [o.a, o.b].sort().join('|');
+    if (name === 'stubs') return o.a + '|' + (Array.isArray(o.to) ? o.to.join(',') : '');
+    return String(o.id);
+  }
+  // The changes from `base` to `col`, per object and field: [{ name: collection, key, op: 'add' | 'remove' |
+  // 'change', from: object in base, to: object in col, fields: [{ field, from, to }] }] (fields of a change only;
+  // a value left out is undefined). The order: collections as COLLECTIONS, objects in col's order, removed ones last.
+  // A collection kept in file order (the factions: the legend's order) whose objects present in both versions come
+  // in another order gets one more entry { name, key: '', op: 'order', from: [keys in base], to: [keys in col] }.
+  // The editor's «что изменено» and, later, the change set a submission carries
+  function diff(base, col, schema) {
+    const out = [];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    for (const name of COLLECTIONS) {
+      const fields = Object.keys(schema.files[name].fields);
+      const was = new Map((base[name] || []).map(o => [keyOf(name, o), o]));
+      const now = new Map((col[name] || []).map(o => [keyOf(name, o), o]));
+      for (const [key, o] of now) {
+        const b = was.get(key);
+        if (!b) { out.push({ name, key, op: 'add', from: null, to: o, fields: [] }); continue; }
+        if (b === o) continue;
+        const keys = fields.concat(Object.keys(o).filter(k => !fields.includes(k)), Object.keys(b).filter(k => !fields.includes(k) && !(k in o)));
+        const ch = keys.filter(k => !same(b[k], o[k])).map(k => ({ field: k, from: b[k], to: o[k] }));
+        if (ch.length) out.push({ name, key, op: 'change', from: b, to: o, fields: ch });
+      }
+      for (const [key, b] of was) if (!now.has(key)) out.push({ name, key, op: 'remove', from: b, to: null, fields: [] });
+      if (schema.files[name].order === 'file') {
+        const a = [...was.keys()].filter(k => now.has(k)), c = [...now.keys()].filter(k => was.has(k));
+        if (a.join('\n') !== c.join('\n')) out.push({ name, key: '', op: 'order', from: [...was.keys()], to: [...now.keys()], fields: [] });
+      }
+    }
+    return out;
+  }
+
   // ---------- loading ----------
   // base: the folder of the data files, with a trailing slash (data/ on the site, a raw.githubusercontent.com
   // address for another version). Resolves to { schema, col }.
@@ -417,6 +547,6 @@
 
   return {
     COLLECTIONS, FILES, cleanText, normalizeWiki, wikiUrl, fromFiles, canonical, toFiles, territoryRings, assemble,
-    validate, format, load,
+    validate, format, load, wikiLinks, wikiPage, wikiPages, wikiRedirected, checkWiki, keyOf, diff, len,
   };
 });

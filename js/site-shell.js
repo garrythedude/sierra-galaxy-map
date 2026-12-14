@@ -1,6 +1,18 @@
 /* Galactic map of SierraBay12 — the page around the WebGL map core (js/gl-core.js): hover and pinned cards, the
    faction highlight, the legend with its filters and layer toggles, search, anchors, keys, keyboard access to the map,
-   the fallback without WebGL2 and the ?fps meter. Talks to the map only through the core's interface. */
+   the fallback without WebGL2, the ?fps meter, and the «Редактор» button, which loads the editor (js/editor.js) only
+   when it is used or the address has ?edit. Talks to the map only through the core's interface.
+
+   For the editor the shell is window.MapShell:
+     map                         the map core
+     data()                      the map data drawn now (MapData.assemble() of the collections)
+     source()                    { schema, col } as loaded from data/*.json, or null when the page has the data inlined
+     setData(data)               new map data: the map, the legend, search and the keyboard links follow
+     setEditing(on, pick)        cards, highlights and clicks step aside for the editor; pick(kind, id) is called where
+                                 the site would fly to a system and pin its card (search)
+     renderCard(box, kind, obj, { pinned, buttons, factions })   a card as the site draws it, into `box`: kind 'node'
+                                 (a system) or 'terr'; pinned: links live; buttons: the copy and close buttons;
+                                 factions: id -> faction (default: the data's) */
 (async () => {
   'use strict';
 
@@ -33,10 +45,10 @@
   const FONT = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace';
 
   // the build (tools/build.js) puts the data into the page; the page as it is in the repository loads data/*.json
-  let D = window.MAP_DATA;
+  let D = window.MAP_DATA, SOURCE = null;
   if (!D) {
-    const { schema, col } = await MapData.load('data/');
-    D = window.MAP_DATA = MapData.assemble(col, schema);
+    SOURCE = await MapData.load('data/');
+    D = window.MAP_DATA = MapData.assemble(SOURCE.col, SOURCE.schema);
   }
   const app = document.getElementById('app');
   const view$ = document.getElementById('view');
@@ -46,7 +58,8 @@
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const params = new URLSearchParams(location.search);
   const AA = params.get('aa') !== '0'; // ?aa=0: no multisampling
-  const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
+  let FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
+  let editing = false, pick = null; // the editor is on (setEditing()); where it takes a pick
 
   const TYPE_RU = {
     populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая',
@@ -101,9 +114,13 @@
   // its card hangs on }; `link` is its element in the hidden list below
   const order = { independent: 0, special: 2, capital: 3 };
   // the order the core draws markers in, used as the tab order
-  const sorted = D.nodes.slice().sort((a, b) => (order[a.kind] || 1) - (order[b.kind] || 1));
-  const NODES = new Map(sorted.map(n => [n.id, { kind: 'node', id: n.id, n, url: wikiUrl(n.wiki), link: null }]));
-  const TERR = new Map(D.territories.map(t => [t.id, { kind: 'terr', id: t.id, t, url: wikiUrl(t.wiki), link: null, at: null }]));
+  let NODES, TERR;
+  function indexObjects() {
+    const sorted = D.nodes.slice().sort((a, b) => (order[a.kind] || 1) - (order[b.kind] || 1));
+    NODES = new Map(sorted.map(n => [n.id, { kind: 'node', id: n.id, n, url: wikiUrl(n.wiki), link: null }]));
+    TERR = new Map(D.territories.map(t => [t.id, { kind: 'terr', id: t.id, t, url: wikiUrl(t.wiki), link: null, at: null }]));
+  }
+  indexObjects();
   const objOf = (kind, id) => (kind === 'system' ? NODES.get(id) : kind === 'territory' ? TERR.get(id) : null) || null;
 
   // Keyboard access: the canvas has no focusable parts, so a visually hidden list of links stands in for them
@@ -113,20 +130,24 @@
   links.setAttribute('role', 'group');
   links.setAttribute('aria-label', 'Территории и системы карты');
   view$.after(links);
-  for (const g of TERR.values()) {
-    if (!g.url) continue; // a territory without an article gets no link
-    const a = h('a', null, null, links);
-    a.href = g.url; a.target = '_blank'; a.rel = 'noopener';
-    a.setAttribute('aria-label', g.t.name);
-    a._o = g; g.link = a;
+  function buildLinks() {
+    links.textContent = '';
+    for (const g of TERR.values()) {
+      if (!g.url) continue; // a territory without an article gets no link
+      const a = h('a', null, null, links);
+      a.href = g.url; a.target = '_blank'; a.rel = 'noopener';
+      a.setAttribute('aria-label', g.t.name);
+      a._o = g; g.link = a;
+    }
+    for (const o of NODES.values()) {
+      const n = o.n, a = h('a', null, null, links);
+      a.tabIndex = 0;
+      a.setAttribute('aria-label', n.name + (n.ru ? ' (' + n.ru + ')' : ''));
+      if (o.url) { a.href = o.url; a.target = '_blank'; a.rel = 'noopener'; }
+      a._o = o; o.link = a;
+    }
   }
-  for (const o of NODES.values()) {
-    const n = o.n, a = h('a', null, null, links);
-    a.tabIndex = 0;
-    a.setAttribute('aria-label', n.name + (n.ru ? ' (' + n.ru + ')' : ''));
-    if (o.url) { a.href = o.url; a.target = '_blank'; a.rel = 'noopener'; }
-    a._o = o; o.link = a;
-  }
+  buildLinks();
   // a focused territory link: a focus ring around its territory's box, kept there as the view moves
   const ring = h('div', 'terr-ring');
   ring.hidden = true;
@@ -202,10 +223,17 @@
 
   // a pinned card gets the copy and close buttons, and its title links to the wiki
   function fillTip(kind, obj, url, isPinned, box = tip) {
+    return renderCard(box, kind, obj, { pinned: isPinned, buttons: isPinned, url });
+  }
+  // A card, as the site and the editor's preview draw it (see MapShell at the top). Text only through textContent:
+  // the data's texts are plain text, never markup
+  function renderCard(box, kind, obj, opts = {}) {
+    const isPinned = !!opts.pinned, fac = opts.factions || FAC;
+    const url = opts.url !== undefined ? opts.url : wikiUrl(obj.wiki);
     box.textContent = '';
-    const f = FAC[obj.faction] || FAC.independent;
+    const f = fac[obj.faction] || fac.independent || { id: 'independent', name: '', full: '', color: '#cfd6e4', desc: '' };
     box.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
-    if (isPinned) { copyButton(obj.id, box); closeButton(box); }
+    if (opts.buttons) { copyButton(obj.id, box); closeButton(box); }
     let head;
     if (isPinned && url) {
       head = h('div', 't-name', null, box);
@@ -421,6 +449,7 @@
   // what is under the pointer, told by the core when it changes (never while a drag or pinch moves the map)
   let over = null;
   map.on('hover', e => {
+    if (editing) { over = null; return; } // the editor shows its own
     const prev = over, next = objOf(e.kind, e.id);
     over = next;
     if (prev && prev.kind === 'node') { setHovered(null); hidePeek(); hideTip(); }
@@ -452,6 +481,7 @@
   // A click on a system or territory pins its card and puts its anchor into the address; with Ctrl, Cmd or Shift it
   // opens the wiki instead. A click on empty space closes the card
   map.on('click', e => {
+    if (editing) return; // the editor's
     const o = objOf(e.kind, e.id);
     if (!o) { deselect(); return; }
     if (e.ctrlKey || e.metaKey || e.shiftKey) { if (o.url) window.open(o.url, '_blank', 'noopener'); return; }
@@ -464,7 +494,7 @@
   // which would pin the card (focusin below); `pressed` covers browsers that ignore focusVisible
   let pressed = null;
   view$.addEventListener('mousedown', e => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || editing) return;
     const hit = map.hitAt(e.clientX, e.clientY), o = objOf(hit.kind, hit.id);
     if (!o || !o.link || o.link.hidden) return;
     e.preventDefault();
@@ -476,6 +506,7 @@
   links.addEventListener('click', e => {
     const a = e.target.closest('a'), o = a && a._o;
     if (!o) return;
+    if (editing) { e.preventDefault(); if (o.kind === 'node' && pick) pick('system', o.id); return; }
     if (e.ctrlKey || e.metaKey || e.shiftKey) return; // a modifier click opens the wiki as a plain link
     e.preventDefault();
     if (e.detail > 1) return;
@@ -485,7 +516,7 @@
   // keyboard focus on a system lights it and pins its card; on a territory, shows the focus ring
   links.addEventListener('focusin', e => {
     const o = e.target._o;
-    if (!o || o === pressed || !e.target.matches(':focus-visible')) return;
+    if (!o || o === pressed || editing || !e.target.matches(':focus-visible')) return;
     if (o.kind === 'terr') { setRing(o); return; }
     kbd = o;
     setLit();
@@ -499,22 +530,26 @@
 
   // ---------- legend ----------
   const lgF = document.getElementById('lg-factions');
-  D.factions.forEach(f => {
-    const li = h('li', null, null, lgF);
-    const b = h('button', null, null, li);
-    b.type = 'button';
-    b.setAttribute('aria-pressed', 'false');
-    b.title = f.full + ' — показать только эту фракцию';
-    const chip = h('span', 'chip', null, b);
-    chip.style.color = f.color;
-    b.append(f.name);
-    b.onclick = () => setFocus(focusFid === f.id ? null : f.id);
-    b._fid = f.id;
-  });
+  function buildLegendFactions() {
+    lgF.textContent = '';
+    D.factions.forEach(f => {
+      const li = h('li', null, null, lgF);
+      const b = h('button', null, null, li);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(focusFid === f.id));
+      b.title = f.full + ' — показать только эту фракцию';
+      const chip = h('span', 'chip', null, b);
+      chip.style.color = f.color;
+      b.append(f.name);
+      b.onclick = () => setFocus(focusFid === f.id ? null : f.id);
+      b._fid = f.id;
+    });
+  }
   // Two legend filters, a faction and a kind of system: a system stays lit only if it passes both. The faction
   // filter also keeps its territories and flag lit; the core steps back the rest
   let focusFid = null; // the faction filter
   let typeFilter = null; // key into TYPE_FILTERS
+  buildLegendFactions();
   function applyFilters() {
     const test = typeFilter && TYPE_FILTERS[typeFilter];
     const ids = focusFid || test ? D.nodes.filter(n => (!focusFid || n.faction === focusFid) && (!test || test(n))).map(n => n.id) : null;
@@ -588,15 +623,20 @@
   // ---------- search & deep links ----------
   const dl = document.getElementById('sys-list');
   const norm = s => (s || '').toLowerCase().replace(/[’'`.\s-]/g, '').replace(/ё/g, 'е');
-  // findNode walks this order too: a tie goes to the option listed first
-  const byName = D.nodes.slice().sort((a, b) => a.name.localeCompare(b.name));
-  byName.forEach(n => {
-    const o = document.createElement('option');
-    o.value = n.ru && norm(n.ru) !== norm(n.name) ? `${n.name} — ${n.ru}` : n.name;
-    dl.appendChild(o);
-  });
-  const searchKeys = byName.map(n => [norm(n.name), norm(n.ru), n.id.replace(/-/g, '')]);
-  const optionValues = new Set([...dl.options].map(o => o.value));
+  // findNode walks byName's order too: a tie goes to the option listed first
+  let byName, searchKeys, optionValues;
+  function buildSearch() {
+    byName = D.nodes.slice().sort((a, b) => a.name.localeCompare(b.name));
+    dl.textContent = '';
+    byName.forEach(n => {
+      const o = document.createElement('option');
+      o.value = n.ru && norm(n.ru) !== norm(n.name) ? `${n.name} — ${n.ru}` : n.name;
+      dl.appendChild(o);
+    });
+    searchKeys = byName.map(n => [norm(n.name), norm(n.ru), n.id.replace(/-/g, '')]);
+    optionValues = new Set([...dl.options].map(o => o.value));
+  }
+  buildSearch();
   // an exact key wins at once; else the shortest key that starts with the query; else the shortest that contains it
   function findNode(q) {
     const s = norm(q.split(' — ')[0]);
@@ -616,6 +656,7 @@
     return best;
   }
   function focusNode(n, k) {
+    if (editing) { if (pick) pick('system', n.id); return; } // the editor flies there itself
     const o = NODES.get(n.id);
     unpin();
     // pin() writes the anchor on landing; a flight cut short must not leave the previous card's in the address
@@ -679,6 +720,9 @@
     // layouts). Autofill can send a keydown without a key
     if (about.hasAttribute('open') || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || typeof e.key !== 'string') return;
     if (e.target === qi) { if (e.key === 'Escape') qi.blur(); return; }
+    // typing in a field (the editor's panels) is not a command to the map
+    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (editing && e.key === 'Escape') return; // the editor's
     const v = map.view();
     if (e.key === '/') { e.preventDefault(); qi.focus(); }
     else if (e.key === '+' || e.key === '=') map.flyTo(v.x, v.y, v.k * 1.5, 250);
@@ -721,6 +765,7 @@
   };
   // returns whether the id opened a card; with «границы» off a territory is ignored
   function openFromHash(id) {
+    if (editing) return false;
     if (NODES.has(id)) focusNode(NODES.get(id).n);
     else if (TERR.has(id) && territoriesOn) focusTerr(TERR.get(id));
     else return false;
@@ -730,7 +775,7 @@
   // open the link unless the address changed meanwhile; a link naming nothing is removed from the address
   if (fromHash) setTimeout(() => { if (idFromHash() === fromHash && !openFromHash(fromHash)) clearHash(); }, motion ? 600 : 0);
   // a hash naming nothing closes the card (replaceState fires no hashchange)
-  addEventListener('hashchange', () => { if (!openFromHash(idFromHash())) deselect(); });
+  addEventListener('hashchange', () => { if (!editing && !openFromHash(idFromHash())) deselect(); });
 
   // ---------- performance meter (?fps, or its switch in About) ----------
   // browser frame times (its own rAF loop), frames the core drew, and stats of the last three drags.
@@ -839,4 +884,66 @@
   }
   if (params.has('fps')) setPerf(true);
   showFpsBtn(params.has('fps'));
+
+  // ---------- for the editor ----------
+  function setData(d) {
+    D = window.MAP_DATA = d;
+    FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
+    unpin();
+    indexObjects();
+    buildLinks();
+    for (const g of TERR.values()) if (g.link) g.link.hidden = !territoriesOn;
+    if (focusFid && !FAC[focusFid]) focusFid = null;
+    buildLegendFactions();
+    buildSearch();
+    map.setData(D);
+    applyFilters();
+  }
+  function setEditing(on, onPick) {
+    editing = !!on;
+    pick = onPick || null;
+    if (editing) { deselect(); clearHighlight(); setHovered(null); hidePeek(); }
+  }
+  window.MapShell = {
+    map, data: () => D, source: () => SOURCE, setData, setEditing,
+    renderCard: (box, kind, obj, opts) => renderCard(box, kind, obj, opts),
+  };
+
+  // The «Редактор» button and ?edit: the editor's stylesheet and scripts are loaded only then. Where they are:
+  // window.MAP_EDITOR (tools/build.js writes it into the built page), or the repository's files
+  const edBtn = document.getElementById('editor-btn');
+  const EDITOR = window.MAP_EDITOR || { css: 'css/editor.css', js: ['js/editor.js'] };
+  let editorLoad = null;
+  function loadEditor() {
+    if (editorLoad) return editorLoad;
+    const css = new Promise((ok, fail) => {
+      const l = document.createElement('link');
+      l.rel = 'stylesheet'; l.href = EDITOR.css;
+      l.onload = ok; l.onerror = () => fail(new Error(EDITOR.css + ': not loaded'));
+      document.head.appendChild(l);
+    });
+    const js = EDITOR.js.reduce((p, src) => p.then(() => new Promise((ok, fail) => {
+      const sc = document.createElement('script');
+      sc.src = src;
+      sc.onload = ok; sc.onerror = () => fail(new Error(src + ': not loaded'));
+      document.body.appendChild(sc);
+    })), Promise.resolve());
+    editorLoad = Promise.all([css, js]).then(() => window.MapEditor.start(window.MapShell));
+    editorLoad.catch(e => {
+      console.error(e);
+      editorLoad = null;
+      edBtn.disabled = false;
+      alert('Не удалось загрузить редактор: ' + e.message);
+    });
+    return editorLoad;
+  }
+  function openEditor() {
+    edBtn.disabled = true;
+    if (!params.has('edit')) {
+      try { history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'edit' + location.hash); } catch (e) { /* file:// may refuse */ }
+    }
+    loadEditor();
+  }
+  edBtn.onclick = openEditor;
+  if (params.has('edit')) openEditor();
 })();

@@ -5,6 +5,8 @@
 
    dist/
      index.html, favicon.svg, gl.html   the site (GitHub Pages publishes this folder, .github/workflows/pages.yml)
+     editor.js, editor.css              the editor, loaded by the page only when it is opened («Редактор», ?edit):
+                                        js/geometry.js, js/data.js, the data as data/*.json holds it and js/editor.js
      game/starmap_core.js               the game package: flat names, as the BYOND window serves them
      game/starmap_data.js
      game/starmap.css */
@@ -37,7 +39,7 @@ const jsonForScript = v => JSON.stringify(v).replace(/</g, '\\u003c');
 
 function main(outArg) {
   const out = path.resolve(outArg || path.join(ROOT, 'dist'));
-  const { schema, col } = readData();
+  const { schema, col, texts } = readData();
   const { errors, warnings } = MapData.validate(col, schema);
   for (const w of warnings) console.log('warning: ' + MapData.format(w));
   if (errors.length) {
@@ -49,6 +51,10 @@ function main(outArg) {
   const dataJs = 'window.MAP_DATA = ' + jsonForScript(data) + ';\n';
   const info = buildInfo();
   const css = read('css/map.css'), core = read('js/gl-core.js'), shell = read('js/site-shell.js');
+  // the editor's bundle: the shared code, the data files as they are (the editor edits those, not MAP_DATA), the editor
+  const source = { schema, files: Object.fromEntries(MapData.FILES.map(f => [f, JSON.parse(texts[f])])) };
+  const editorJs = [read('js/geometry.js'), read('js/data.js'), 'window.MAP_SOURCE = ' + jsonForScript(source) + ';\n', read('js/editor.js')].join('\n');
+  const editorInfo = { css: 'editor.css', js: ['editor.js'] };
 
   // index.html: the stylesheet and the scripts of the page in the repository, inlined
   let page = read('index.html');
@@ -58,7 +64,7 @@ function main(outArg) {
   };
   swap(/<link rel="stylesheet" href="css\/map\.css">/, `<style>\n${css.trim()}\n</style>`, 'the css/map.css link');
   swap(/ *<!-- the page as it is in the repository[^\n]*\n(?: *<script src="js\/[\w-]+\.js"><\/script>\n)+/,
-    `  <script>\n${info ? 'window.MAP_BUILD = ' + jsonForScript(info) + ';\n' : ''}${dataJs}</script>\n` +
+    `  <script>\n${info ? 'window.MAP_BUILD = ' + jsonForScript(info) + ';\n' : ''}window.MAP_EDITOR = ${jsonForScript(editorInfo)};\n${dataJs}</script>\n` +
     `  <script>\n${scriptSafe(core, 'js/gl-core.js').trim()}\n</script>\n` +
     `  <script>\n${scriptSafe(shell, 'js/site-shell.js').trim()}\n</script>\n`, 'the block of scripts');
   if (/<(?:script|link)[^>]+(?:src|href)="(?:js|css|data)\//.test(page)) throw new Error('index.html: links to js/, css/ or data/ are left');
@@ -67,13 +73,15 @@ function main(outArg) {
   fs.mkdirSync(path.join(out, 'game'), { recursive: true });
   const put = (f, text) => fs.writeFileSync(path.join(out, f), text);
   put('index.html', page);
+  put('editor.js', editorJs);
+  put('editor.css', read('css/editor.css'));
   for (const f of ['favicon.svg', 'gl.html']) fs.copyFileSync(path.join(ROOT, f), path.join(out, f));
   put('game/starmap_core.js', core);
   put('game/starmap_data.js', dataJs);
   put('game/starmap.css', css);
 
   const kb = f => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB';
-  console.log(`built into ${path.relative(process.cwd(), out) || '.'}: index.html ${kb('index.html')}, ` +
+  console.log(`built into ${path.relative(process.cwd(), out) || '.'}: index.html ${kb('index.html')}, editor.js ${kb('editor.js')}, ` +
     `${data.nodes.length} systems, ${data.gateways.length} gateways, ${data.territories.length} territories` +
     (info ? `, build ${info.n} (${info.sha})` : ''));
   return 0;

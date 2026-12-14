@@ -54,6 +54,14 @@ h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: .06em; text-t
 h1 span { color: var(--accent); }
 .sub { margin: 0; color: var(--muted); font-size: 12px; }
 .search { margin-left: auto; }
+/* opens the editor (js/editor.js, loaded on use) */
+.editor-btn {
+  margin-left: auto; padding: 9px 12px; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer;
+  background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px;
+}
+.editor-btn:hover, .editor-btn:focus-visible { color: var(--text); border-color: rgba(255,216,0,.6); outline: none; }
+.editor-btn:disabled { cursor: progress; opacity: .6; }
+.editor-btn + .search { margin-left: 0; }
 .search input {
   width: min(280px, 46vw);
   padding: 9px 12px;
@@ -185,6 +193,7 @@ dialog button.secondary:hover, dialog button.secondary:focus-visible { opacity: 
   h1 { font-size: 14px; }
   .sub { display: none; }
   .search { margin-left: 0; flex: 1 1 100%; }
+  .editor-btn { display: none; } /* the editor needs a wider screen */
   .search input { width: 100%; }
   .legend { width: auto; right: 62px; left: 8px; bottom: 8px; max-height: 45vh; }
   .zoom { right: 8px; bottom: 8px; }

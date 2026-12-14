@@ -19,7 +19,8 @@
     "factions": {
       "file": "factions.json",
       "order": "file",
-      "about": "Factions. The order in the file is the order in the legend.",
+      "about": "Factions. The order in the file is the order in the legend. protected: the standard factions, which cannot be removed (the checks fail without them); others can be added and removed.",
+      "protected": ["scg", "gcc", "pu", "skrell", "tajara", "unathi", "rezomi", "dionaea", "vox", "alliance", "ascent", "independent"],
       "fields": {
         "id": { "type": "id", "required": true },
         "name": { "type": "line", "max": 20, "required": true, "label": "Short name", "labelRu": "Короткое имя" },

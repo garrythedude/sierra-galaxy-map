@@ -4,6 +4,29 @@
 (async () => {
   'use strict';
 
+  // ---------- build number in the header ----------
+  // the site is published from main as it is, so its build is main's commit count (asked from GitHub, kept for 10 min)
+  (async () => {
+    const el = document.getElementById('build');
+    const KEY = 'build-v1', TTL = 10 * 60e3;
+    let b = null;
+    try { b = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* no storage */ }
+    if (!b || Date.now() - b.at > TTL) {
+      try {
+        const r = await fetch('https://api.github.com/repos/garrythedude/sierra-galaxy-map/commits?sha=main&per_page=1');
+        if (!r.ok) throw r.status;
+        const [c] = await r.json();
+        const last = /[?&]page=(\d+)>; rel="last"/.exec(r.headers.get('link') || '');
+        b = { n: last ? +last[1] : 1, sha: c.sha.slice(0, 7), date: c.commit.committer.date, at: Date.now() };
+        try { localStorage.setItem(KEY, JSON.stringify(b)); } catch (e) { /* no storage */ }
+      } catch (e) { if (!b) return; } // offline or rate-limited: an older answer, or nothing
+    }
+    const d = new Date(b.date);
+    el.textContent = ' · сборка ' + b.n;
+    el.title = 'коммит ' + b.sha + ', ' + d.toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' });
+    el.hidden = false;
+  })();
+
   // the core paints its glyphs once, at start: the page's font must be loaded first
   await (document.fonts && document.fonts.ready);
   const FONT = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace';

@@ -159,6 +159,11 @@ dialog h2 { margin-top: 0; text-transform: uppercase; letter-spacing: .08em; fon
 dialog a { color: var(--accent); }
 dialog code { background: rgba(255,255,255,.08); padding: 0 4px; border-radius: 4px; }
 dialog button { font: inherit; background: var(--accent); color: #05060a; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; font-weight: 700; }
+/* the FPS meter's switch: a quiet text button, a tool for the curious */
+dialog button.secondary { background: none; color: var(--muted); font-weight: 400; font-size: 11px; padding: 4px 2px; opacity: .7; }
+dialog button.secondary:hover, dialog button.secondary:focus-visible { opacity: 1; text-decoration: underline; }
+/* the meter's switch on the left, «Закрыть» on the right */
+.dlg-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-top: 16px; }
 
 /* the performance meter (?fps) */
 #perf {

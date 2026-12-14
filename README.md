@@ -4,7 +4,7 @@
 **Links:** 
 
 
-https://garrythedude.github.io/sierra-galaxy-map/?fps
+https://garrythedude.github.io/sierra-galaxy-map/
 
 
 Lore and the source map are distributed under the [Baystation12](https://github.com/Baystation12/Baystation12) and [SierraBay12](https://github.com/SierraBay/SierraBay12) licenses.

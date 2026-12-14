@@ -17,7 +17,6 @@
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const params = new URLSearchParams(location.search);
   const AA = params.get('aa') !== '0'; // ?aa=0: no multisampling
-  const perf = params.has('fps') ? { drawn: [], drag: null } : null; // ?fps: the performance meter
   const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
 
   const TYPE_RU = {
@@ -601,6 +600,20 @@
   // about
   const about = document.getElementById('about');
   document.getElementById('about-btn').onclick = () => (about.showModal ? about.showModal() : about.setAttribute('open', ''));
+  // the FPS meter's switch: it writes ?fps into the address, so the link with the meter on can be shared
+  const fpsBtn = document.getElementById('fps-toggle');
+  function showFpsBtn(on) {
+    fpsBtn.setAttribute('aria-pressed', String(on));
+    fpsBtn.textContent = on ? 'Скрыть счётчик FPS' : 'Показать счётчик FPS';
+  }
+  fpsBtn.onclick = () => {
+    const on = fpsBtn.getAttribute('aria-pressed') !== 'true';
+    const q = location.search.slice(1).split('&').filter(s => s && s.split('=')[0] !== 'fps');
+    if (on) q.push('fps');
+    try { history.replaceState(null, '', location.pathname + (q.length ? '?' + q.join('&') : '') + location.hash); } catch (e) { /* file:// may refuse */ }
+    setPerf(on);
+    showFpsBtn(on);
+  };
 
   // keyboard
   addEventListener('keydown', e => {
@@ -661,10 +674,19 @@
   // a hash naming nothing closes the card (replaceState fires no hashchange)
   addEventListener('hashchange', () => { if (!openFromHash(idFromHash())) deselect(); });
 
-  // ---------- performance meter (?fps) ----------
-  // browser frame times (its own rAF loop), frames the core drew, and stats of the last three drags
+  // ---------- performance meter (?fps, or its switch in About) ----------
+  // browser frame times (its own rAF loop), frames the core drew, and stats of the last three drags.
+  // Made on first use; switched off, it is hidden and its loop stops
+  let perfCtl = null;
+  function setPerf(on) {
+    if (on && !perfCtl) perfCtl = perfStart();
+    if (perfCtl) perfCtl.set(on);
+  }
   function perfStart() {
+    const perf = { drawn: [], drag: null };
+    let on = false;
     const box = h('div', null, null, app), txt = document.createTextNode('');
+    box.hidden = true;
     box.id = 'perf';
     box.setAttribute('aria-hidden', 'true');
     box.appendChild(txt);
@@ -676,7 +698,7 @@
     const HEAD = col(['dur', 'fps', 'p90', 'max', '>33', '>50', 'drawn', 'zoom'], W_DRAG);
     const zoom = () => map.view().k / map.fitK();
     map.on('frame', e => {
-      if (!e.drawn) return;
+      if (!on || !e.drawn) return;
       perf.drawn.push(performance.now());
       if (perf.drag) perf.drag.n++;
     });
@@ -719,7 +741,7 @@
       if (dirty || t - shownAt >= 250) { shownAt = t; dirty = false; show(t); }
     }
     view$.addEventListener('pointerdown', e => {
-      if (!e.isPrimary || e.button !== 0 && e.pointerType === 'mouse') return;
+      if (!on || !e.isPrimary || e.button !== 0 && e.pointerType === 'mouse') return;
       perf.drag = { id: e.pointerId, t0: e.timeStamp, x: e.clientX, y: e.clientY, far: 0, k: zoom(), dts: [], n: 0 };
     });
     addEventListener('pointermove', e => {
@@ -740,14 +762,23 @@
     };
     addEventListener('pointerup', end);
     addEventListener('pointercancel', end);
-    addEventListener('resize', place); // registered after the core's, so the canvas has its new size here
+    addEventListener('resize', () => { if (on) place(); }); // registered after the core's: the canvas has its new size
     // a hidden tab gets no frames: the loop stops, and the gap is not taken for one long frame on return
-    document.addEventListener('visibilitychange', () => {
+    function run() {
       cancelAnimationFrame(raf); raf = 0; last = 0; perf.drag = null;
-      if (!document.hidden) raf = requestAnimationFrame(tick);
-    });
-    place();
-    raf = requestAnimationFrame(tick);
+      if (on && !document.hidden) raf = requestAnimationFrame(tick);
+    }
+    document.addEventListener('visibilitychange', run);
+    return {
+      set(v) {
+        if (v === on) return;
+        on = v;
+        box.hidden = !on;
+        if (on) { ft.length = fd.length = perf.drawn.length = 0; place(); }
+        run();
+      },
+    };
   }
-  if (perf) perfStart();
+  if (params.has('fps')) setPerf(true);
+  showFpsBtn(params.has('fps'));
 })();

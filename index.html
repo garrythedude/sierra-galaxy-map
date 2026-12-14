@@ -53,7 +53,7 @@
       addEventListener('unhandledrejection', fail);
     })();
   </script>
-  <link rel="stylesheet" href="css/map.css?v=3aa2f5f1">
+  <link rel="stylesheet" href="css/map.css?v=a42fef9d">
   <div id="app">
     <div id="view">
       <canvas id="gl" role="img" aria-label="Галактическая карта"></canvas>
@@ -108,13 +108,16 @@
       <p>Интерактивная версия галактической карты из лора <b>SierraBay12</b>. Наведите курсор на систему или территорию, чтобы увидеть краткую справку. Клик по системе закрепляет карточку, из неё можно открыть статью на <a href="https://sierra.celadon.pro/" target="_blank" rel="noopener">вики Sierra</a>. Закрыть карточку можно крестиком в её углу или кликом по пустому космосу.</p>
       <p>Чтобы поделиться системой, нажмите кнопку копирования в правом верхнем углу её карточки: ссылка будет с якорем системы, например <code>#sirius</code>.</p>
       <p>Лор и исходная карта распространяются по лицензии <a href="https://github.com/Baystation12/Baystation12" target="_blank" rel="noopener">Baystation12</a> и <a href="https://github.com/SierraBay/SierraBay12" target="_blank" rel="noopener">SierraBay12</a>.</p>
-      <form method="dialog"><button>Закрыть</button></form>
+      <form method="dialog" class="dlg-actions">
+        <button type="button" id="fps-toggle" class="secondary" aria-pressed="false">Показать счётчик FPS</button>
+        <button>Закрыть</button>
+      </form>
     </dialog>
   </div>
 
   <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
   <script src="data/map-data.js?v=32e1a6ef"></script>
   <script src="js/gl-core.js?v=9a440d93"></script>
-  <script src="js/site-shell.js?v=ab55a636"></script>
+  <script src="js/site-shell.js?v=35f2f2c9"></script>
 </body>
 </html>

@@ -1,9 +1,7 @@
 # SierraBay12 Interactive Galactic Map
 
 
-**Links:** 
-
-
+**Link:** 
 https://garrythedude.github.io/sierra-galaxy-map/
 
 

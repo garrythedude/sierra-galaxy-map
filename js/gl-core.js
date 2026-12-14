@@ -1,112 +1,44 @@
-/* Galactic map of SierraBay12 — the WebGL2 map core (gl.html; later also the game window). No dependencies.
-   It draws what the SVG version (index.html, js/map.js) draws, the same way, into one <canvas>: the comparison of
-   the two is about rendering, so the camera, the input and the look follow map.js and map.css. Stage 1a: the
-   background, the markup and the territories; stage 1b: the gateways and the system markers with their
-   animations; stage 2: the text (the systems' labels, the scale's, the corner letters, the mottos, the stubs'
-   question marks), drawn from a signed distance field atlas of the glyphs it uses (see «text» below); stage 3: what
-   is under the pointer (see «hit testing»), the events the shell builds its interface on, and the states it drives
-   (the faction's tint, the legend's focus, the selected system or territory); stage 4: the faction flags, baked from
-   their SVG art into textures (see «faction flags»), and the last differences from the SVG version found side by
-   side: a faded border stays a double line (LINE_FS), and on a wide-gamut screen colours blend in Display P3 as the
-   browser blends the SVG version's (OUT_GLSL). Everything the SVG version draws is drawn here now.
+/* Galactic map of SierraBay12 — the WebGL2 map core. No dependencies.
+   The map itself: drawing, camera, zoom and what is under the pointer. It knows nothing of the page around it (no
+   elements of its own, no address, no panels, no links): that is the shell's part (js/site-shell.js), which in turn
+   never touches WebGL.
 
-   The core is the map itself: drawing, camera, zoom and what is under the cursor. It knows nothing about
-   the page around it: it finds no elements of its own, reads no address, makes no panels, and knows nothing about
-   wiki links, anchors or byond://. That is the shell's part (js/site-shell.js for the site, game/game-shell.js for
-   the game), which in turn never touches WebGL. See «Архитектура: общее ядро и оболочки» in docs/webgl-plan.md.
+   MapCore.create(canvas, data, options) -> map, or null when WebGL2 is missing or fails to start
+     canvas    the <canvas> to draw into; its buffer follows its CSS box × devicePixelRatio
+     data      the map data (data/map-data.js)
+     options   antialias  multisampling on top of the shaders' own edge antialiasing (default true)
+               input      the element that takes wheel, pointer and click input (default canvas.parentElement); it gets
+                          the class `dragging` during a drag and data-hit="system" | "territory" under the pointer
+               motion     decorative motion and eased camera moves (default: unless prefers-reduced-motion)
+               font       CSS font-family of the map's text (default 'monospace'); must be loaded before create()
+   MapCore.drawMarker(ctx, node, font)     a marker's still look on a Canvas2D context, CSS px about its origin
 
-   Interface
-     MapCore.create(canvas, data, options) -> map, or null when WebGL2 is missing or fails to start: the shell then
-                    shows its own fallback
-       canvas       the <canvas> to draw into; its drawing buffer follows its CSS box × devicePixelRatio
-       data         the map data (data/map-data.js: size, factions, territories, nodes, gateways, stubs)
-       options      antialias  multisampling on top of the shaders' own edge antialiasing (default true)
-                    input      the element that takes the wheel, pointer, click and double-click input (default
-                               canvas.parentElement); it carries the class `dragging` while the map is dragged, and
-                               data-hit="system" or "territory" while the pointer is over one (the shell's CSS gives
-                               it the pointer cursor). Only events on the element itself or the canvas count: the
-                               shell may put elements of its own in it
-                    motion     decorative motion (twinkle, the markers' animations, the intro fade, the fades of
-                               dimmed and highlighted systems, of labels and of the legend's focus) and eased camera
-                               moves (default: on unless prefers-reduced-motion)
-                    font       the CSS font-family of the map's text, var(--mono) on the site (default
-                               'monospace'); its faces must be loaded before create() (document.fonts.ready): the
-                               glyphs are drawn once, at start
-     The core also listens on window: pointer releases (a drag ends over a panel too), blur and visibilitychange,
-     resize and devicePixelRatio changes, the screen's colour gamut (a window moved to another screen), and any input
-     as the wake-up from idle. Shortly after create() it bakes the faction flags (a few image decodes): each is drawn
-     from the frame after its bake, the first frame does not wait for them.
+   commands
+     zoomIn(), zoomOut(), reset()
+     flyTo(x, y, k, ms = 750, done)        to a map point and zoom; done() on landing
+     flyTo(id, k = 3, ms = 800, done)      to a system, zoomed in to at least k; false if there is none
+     stop()                                stops a fly-to or eased zoom; its done() is not called
+     setLayers({ labels, gateways, territories, markup })   a key left out stays; a hidden layer takes no pointer
+     highlight({ systems, faction })       systems drawn lit (ids); the faction whose territories get the second
+                                           tint (null: none). A key left out stays
+     focus({ faction, systems })           the legend filters: what is left out steps back; null: no filter
+     select({ system, territory })         the one whose card is open: drawn lit, kept through a focus
+     hitAt(clientX, clientY)               -> { kind: 'system' | 'territory' | null, id }
+     inTerritory(id, x, y)                 whether a map point is inside a territory (evenodd)
+     mapToScreen(x, y)                     -> { x, y } in client px
+     screenOf(id)                          -> a system's marker in client px, or null
+     view()                                -> { x, y, k }: the map point at the centre, CSS px per map unit
+     fitK()                                -> k of the whole-map view
+     on(name, fn), off(name, fn)
 
-     commands (shell -> core)
-       map.zoomIn(), map.zoomOut()        the zoom buttons: ×1.6 / ÷1.6 about the centre, over 300 ms
-       map.reset()                        back to the whole map (⌂)
-       map.flyTo(x, y, k, ms = 750, done) to a map point and zoom; done() on landing
-       map.flyTo(id, k = 3, ms = 800, done)  to a system of data.nodes, zoomed in to at least k (focusNode() in
-                                          map.js); false if there is no such system
-       map.stop()                         stops a fly-to or eased zoom under way; its done() is not called (a card
-                                          closed meanwhile must not be pinned again on landing)
-       map.setLayers({ labels, gateways, territories, markup })  the legend's layer toggles; a key left out stays
-                                          as it is. A hidden layer takes no pointer either (labels, territories).
-                                          territories: their tints and borders, the flags and the mottos (map.css)
-       map.highlight({ systems, faction })
-                    systems               the systems drawn lit, as hovered or keyboard-focused ones in map.css: the
-                                          glow and the white ring (it fades in and out over .2 s), the label white
-                                          and shown at any zoom; an array of ids, [] for none
-                    faction               the faction whose territories take the second tint (.hl-t: .121 over the
-                                          .09 tint, faded towards the map edge as the tint), fading in and out over
-                                          .25 s; from one faction straight to another it changes place at once.
-                                          null: none. A faction without territories shows none (the tint shown
-                                          goes at once)
-                                          a key left out stays as it is
-       map.dim({ systems })               the systems stepped back to .25, their labels too (in the game,
-                                          unavailable ones), fading over .3 s; the same array of ids
-       map.focus({ faction, systems })    the legend's filters (#view[data-focus] and [data-tfocus] in map.css):
-                    faction               a faction id: the other factions' territories (borders, tints, their
-                                          highlight tint) step back to .25, the nebulae to .35 and the other factions'
-                                          flags to .1; null: none
-                    systems               the systems that pass the filters, an array of ids: the rest step back to
-                                          .25 with their labels; null: no filter
-                                          any focus also steps the gateways back to .35. The fades are map.css's:
-                                          .3 s, the highlight tint and the gateways at once. A key left out stays
-       map.select({ system, territory })  the one whose card is open (.active in map.css), each an id or null;
-                                          select(null): none. The selected system is drawn lit (as highlight()) and
-                                          the selected one stays at full strength through a focus()
-       map.hitAt(clientX, clientY)        -> { kind: 'system' | 'territory' | null, id }: what is under a point
-                                          (see «hit testing»)
-       map.inTerritory(id, x, y)          whether a map point is inside a territory's fill (fill-rule evenodd, as
-                                          isPointInFill() of its SVG path)
-       map.mapToScreen(x, y)              -> { x, y }: a map point in client (viewport) px
-       map.screenToMap(clientX, clientY)  -> { x, y }: a client point in map units
-       map.screenOf(id)                   -> { x, y }: a system's position in client (viewport) px, or null; a
-                                          member of a row (Luyten's Star, Procyon) where its marker is drawn
-       map.view()                         -> { x, y, k }: the map point at the centre, and CSS px per map unit
-       map.fitK()                         -> the k of the whole-map view (zoom levels are told relative to it)
-       map.requestRender()                draw a frame
-       map.on(name, fn), map.off(name, fn)
-
-     events (core -> shell)
-       'view'   { x, y, k }               the view changed, or the canvas's size; at most once per drawn frame,
-                                          after it is drawn (the shell keeps its cards at their anchors)
-       'hover'  { kind, id, clientX, clientY, pointerType }
-                                          what is under the pointer changed: a system ('system', its label
-                                          included), a territory ('territory') or nothing (kind null), and where
-                                          the pointer is. Told on pointer moves over the input element, when the
-                                          pointer leaves it, and when the map moves or changes under a pointer at
-                                          rest. Nothing while a drag or pinch moves the map: kind null when it
-                                          starts. A touch or pen pointer is told on its press and leaves on its
-                                          release (the site's shell shows no hover card for them, as map.js)
-       'click'  { kind, id, x, y, clientX, clientY, detail, ctrlKey, metaKey, shiftKey, altKey }
-                                          a click on the map: what was under it (kind null: empty space), the map
-                                          point and client point, the click count, the modifier keys. The click a
-                                          drag or pinch ends with is not told (releasedAt in map.js)
-       'frame'  { t, dt, drawn }          each frame of the core's loop: its rAF time, ms since the loop's previous
-                                          frame (0 for the first), and whether the map was drawn in it
-       'idle'   { idle }                  the decorative motion stopped (no input for 30 s, or the window left) or
-                                          came back
-     A double click zooms ×2 about the pointer, except on a system, label or territory.
-
-     coming with later stages (not here yet)
-       map.mark(id, kind)                 stage 5: a special mark, e.g. the current homeworld in the game */
+   events
+     'view'   { x, y, k }   the view or the canvas size changed; at most once per drawn frame, after drawing
+     'hover'  { kind, id, clientX, clientY, pointerType }   what is under the pointer changed (nothing while a drag
+              or pinch moves the map; a touch or pen is told on press and leaves on release)
+     'click'  { kind, id, x, y, clientX, clientY, detail, ctrlKey, metaKey, shiftKey, altKey }   a click on the map,
+              except the one a drag ends with
+     'frame'  { t, dt, drawn }   each frame of the loop
+   A double click zooms ×2 about the pointer, except on a system, label or territory. */
 (() => {
   'use strict';
 
@@ -114,18 +46,18 @@
   // '#rrggbb' -> [r, g, b] in 0..1
   const rgb = hex => { const n = parseInt(hex.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; };
 
-  // ---------- style (css/map.css, js/map.js) ----------
-  // Widths and dashes in CSS px on screen (vector-effect: non-scaling-stroke there), positions in map units
+  // ---------- style ----------
+  // widths and dashes in CSS px on screen (constant at any zoom), positions in map units
   const BG = '#05060a'; // var(--bg)
   const MARKUP = { // [colour, width, opacity]
-    plate: ['#1b2233', 1, 1],       // the .plate rect: stroke 1, non-scaling
-    gridMinor: ['#2a1a08', 1, 0.55], // .grid-minor
-    gridMajor: ['#0f5a1a', 1, 0.7],  // .grid-major
-    axis: ['#1d8f2c', 1, 0.38],      // .axis
-    ring: ['#ffc400', 1, 0.3],       // .ring
-    scaleTick: ['#ffd800', 1.5, 0.75], // .scale-tick
+    plate: ['#1b2233', 1, 1],
+    gridMinor: ['#2a1a08', 1, 0.55],
+    gridMajor: ['#0f5a1a', 1, 0.7],
+    axis: ['#1d8f2c', 1, 0.38],
+    ring: ['#ffc400', 1, 0.3],
+    scaleTick: ['#ffd800', 1.5, 0.75],
   };
-  // .terr-fill, .terr-line, .terr-gap and the dotted variant .terr-v.dashed
+  // territories: the tint, the border's line and the gap over it, and the dotted variant
   const TERR = {
     fillOpacity: 0.09,
     line: { width: 4.2, opacity: 0.95, join: 'round', dash: null },
@@ -133,43 +65,39 @@
     dashedLine: { width: 4.6, opacity: 1, join: 'miter', dash: [2.4, 2.4] },
     dashedGap: { width: 1.4, join: 'round' },
   };
-  // the six background glows: [cx, cy, r, 'r,g,b', alpha] (NEB in map.js)
+  // the six background glows: [cx, cy, r, 'r,g,b', alpha]
   const NEB = [[790, 640, 260, '255,16,48', 0.16], [600, 600, 330, '255,122,0', 0.11], [220, 560, 230, '42,163,201', 0.10],
     [1000, 230, 300, '212,208,0', 0.07], [910, 470, 120, '122,60,255', 0.10], [430, 800, 120, '255,122,0', 0.11]];
-  // the starfield (seedStars() in map.js)
+  // the starfield: depths and colours
   const STAR_D = [0.08, 0.18, 0.35], STAR_C = ['#ffffff', '#ffd9a8', '#a8c8ff'];
-  // gateways (.gw and .gw-* in map.css): the width in CSS px, and per kind [colour, dash and gap in CSS px, opacity];
-  // a stub (.gw-stub) keeps its kind's colour and dashes at an opacity of its own
+  // gateways: the width in CSS px, and per kind [colour, dash and gap in CSS px, opacity];
+  // a stub keeps its kind's colour and dashes at an opacity of its own
   const GW = { width: 1.4, stubOpacity: 0.28,
     working: ['#6a3cff', [2, 3], 1], closed: ['#ff2f3a', [2, 3], 0.9], unstable: ['#ffa502', [2, 4], 0.5] };
-  // system markers (TYPE_COLOR and marker() in map.js; .pulse, .spin, .spin-fast, .throb, .ring-hover in map.css)
+  // system markers' colours
   const TYPE_COLOR = {
     populated: '#c040ff', empty: '#54ff65', known: '#ffffff', dead: '#ff6a00',
     capital: '#c040ff', blackhole: '#ff3b3b', gestalt: '#ff2a2a', 'unknown-capital': '#c3c3c3', dyson: '#ff3b3b',
   };
-  // the lit marker's filter, drop-shadow(0 0 3px) drop-shadow(0 0 6px): Chrome takes the third length of
-  // drop-shadow() as the Gaussian's standard deviation (it blurs exactly as blur() of the same length), CSS px
+  // a lit marker's glow: two Gaussian blurs (sigma, CSS px), as CSS drop-shadow(0 0 3px) drop-shadow(0 0 6px)
   const GLOW_SIGMA = [3, 6];
   const GLOW_REACH = 3 * (GLOW_SIGMA[0] + GLOW_SIGMA[1]); // how far the glow reaches past the marker, CSS px
-  // the white ring of a lit system (.ring-hover): radius by kind, stroke width, opacity
+  // the white ring of a lit system: radius by kind, stroke width, opacity
   const RING_HOVER = { small: 7.5, big: 10, width: 1, opacity: 0.8 };
-  // the CSS transitions of a system's opacity (.node, legend filters) and of its ring (.ring-hover), ms
+  // fades of a system's opacity and of its ring, ms; a dimmed system's opacity
   const DIM_MS = 300, RING_MS = 200, DIM_OPACITY = 0.25;
-  // the hovered faction's second tint (.hl-t, .121 over the .09 tint: .2 together) and its fade (.hl-g), ms
+  // the highlighted faction's second tint (.121 over the .09 tint: .2 together) and its fade, ms
   const HL_OPACITY = 0.121, HL_MS = 250;
-  // what a legend focus leaves out steps back (#view[data-focus], [data-tfocus] in map.css): the other factions'
-  // territories (.terr-v, .terr-f: DIM_OPACITY, over DIM_MS) and their highlight tint (.hl-t ×.25, at once), the
-  // gateways (.gw-g, at once), the nebulae and the other factions' flags (both over DIM_MS)
+  // what a legend focus leaves out steps back to: the highlight tint (×), the gateways, the nebulae, other flags
   const FOCUS = { hl: 0.25, gateways: 0.35, nebulae: 0.35, flags: 0.1 };
-  // the systems' hit circles (.hit in map.js): CSS px, for kind 'system' and gestalts, and for the rest; and the
-  // territories' border band (.terr-hit: stroke-width 4.2, non-scaling)
+  // hit radii of systems, CSS px (ordinary systems and gestalts, the rest), and the width of a territory border's band
   const HIT_R = { small: 9, big: 12 }, TERR_HIT_W = 4.2;
-  // Luyten's Star and Procyon (7 units apart), Qo'lao and Xi'krro (4) are spread apart while closer than `gap` px (ROWS in map.js)
+  // close pairs, spread apart on screen while closer than `gap` px: Luyten's Star and Procyon (7 units), Qo'lao and Xi'krro (4)
   const ROWS = [
     { ids: ['luytens-star', 'procyon'], fixed: 'procyon', gap: 14 },
-    { ids: ['qolao', 'xikrro'], fixed: 'xikrro', gap: 14 }, // 4 units apart
+    { ids: ['qolao', 'xikrro'], fixed: 'xikrro', gap: 14 },
   ];
-  // CSS `ease`, the timing of the intro fade-in (.intro in map.css)
+  // CSS `ease` timing (the intro fade and tr())
   const ease = (() => {
     const x1 = 0.25, y1 = 0.1, x2 = 0.25, y2 = 1;
     const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
@@ -188,16 +116,14 @@
   })();
 
   // ---------- geometry (built once, on the CPU) ----------
-  // ringD() in map.js draws every territory point at +0.5: the data are pixel indices of the source image
+  // territory points are pixel indices of the source image: drawn at their centres, +0.5
   const shift = r => r.map(([x, y]) => [x + 0.5, y + 0.5]);
   const same = (a, b) => a[0] === b[0] && a[1] === b[1];
   const area2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   const signedArea = r => r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
 
-  // Territories are filled from triangles made here once, by ear clipping with the holes bridged into the outline.
-  // A stencil even-odd fill would need two passes per polygon every frame; the polygons are tiny (<= 40 points, one
-  // hole in all), so O(n^3) ear clipping costs well under a millisecond, once. Bridging a hole matches fill-rule
-  // evenodd for a hole inside its outline, which every hole in the data is
+  // Territories are filled from triangles made once by ear clipping, holes bridged into the outline (the polygons
+  // are tiny, so O(n^3) costs well under a millisecond; a stencil even-odd fill would cost two passes every frame)
   function crosses(a, b, c, d) { // segments ab and cd cross inside both (touching at an end does not count)
     const d1 = area2(a, b, c), d2 = area2(a, b, d), d3 = area2(c, d, a), d4 = area2(c, d, b);
     return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
@@ -272,7 +198,7 @@
   }
 
   // Lines: a polyline becomes triangles whose corners sit on the line and are pushed out sideways in the vertex
-  // shader by a width in screen pixels, so it keeps its width on screen at any zoom (as non-scaling-stroke).
+  // shader by a width in screen pixels, so it keeps its width on screen at any zoom.
   // Per vertex (STROKE_FLOATS floats):
   //   pos.xy  the point on the line (map units)
   //   ext.xy  direction and length of the push, in units of `e` (half the width plus the antialiasing margin)
@@ -385,9 +311,7 @@
     return pts;
   }
 
-  // ----- system markers: the shapes of marker() in map.js, its path data character for character. They are
-  // painted once with Canvas2D into a texture atlas (see buildMarkers() in create()), which is Skia as for the SVG,
-  // so a marker comes out as the SVG version rasterizes it
+  // ----- system markers: path data, painted once with Canvas2D into a texture atlas (buildMarkers() in create())
   const plusD = (x, y) => `M${x - 2.6} ${y}H${x + 2.6}M${x} ${y - 2.6}V${y + 2.6}`;
   const SPOKES = (() => { // the capital's eight spokes, long and short in turn
     let d = '';
@@ -412,20 +336,18 @@
     return d;
   })();
   const DYSON_STAR = 'M0 -2.1L.59 -.59L2.1 0L.59 .59L0 2.1L-.59 .59L-2.1 0L-.59 -.59Z';
-  // Canvas2D painters in CSS px about the marker's centre, with SVG's defaults where map.js sets nothing: butt caps,
-  // miter joins with a limit of 4 (Canvas2D's own is 10), nonzero fill
+  // Canvas2D painters in CSS px about the marker's centre: butt caps and miter joins limited to 4 unless given
   const strokeD = (d, color, width, cap = 'butt') => ctx => {
     ctx.lineWidth = width; ctx.lineCap = cap; ctx.lineJoin = 'miter'; ctx.miterLimit = 4;
     ctx.strokeStyle = color; ctx.stroke(new Path2D(d));
   };
   const fillD = (d, color) => ctx => { ctx.fillStyle = color; ctx.fill(new Path2D(d)); };
-  // a <text> with text-anchor middle, its baseline at y: Canvas2D draws text with Skia too, in the same font
+  // centred text, its baseline at y
   const textD = (s, font, y, color) => ctx => {
     ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = color; ctx.fillText(s, 0, y);
   };
-  // a <circle>: filled, then stroked; its outline starts at 3 o'clock and runs clockwise as SVG's does, so a dash
-  // pattern starts where the SVG's starts
+  // a circle, filled then stroked; its outline starts at 3 o'clock and runs clockwise (where a dash pattern starts)
   const circleDraw = (r, fill, stroke, width, dash) => ctx => {
     const p = new Path2D();
     p.arc(0, 0, r, 0, 2 * Math.PI);
@@ -433,21 +355,21 @@
     if (fill) { ctx.fillStyle = fill; ctx.fill(p); }
     if (stroke) { ctx.lineWidth = width; ctx.lineCap = 'butt'; ctx.setLineDash(dash || []); ctx.strokeStyle = stroke; ctx.stroke(p); ctx.setLineDash([]); }
   };
-  // The parts of a system's marker, bottom to top, as marker() in map.js stacks them:
+  // The parts of a system's marker, bottom to top:
   //   key     the sprite it is drawn from: parts that look alike share one
   //   draw    paints it (Canvas2D, CSS px about the marker's centre)
   //   r       how far it reaches from the centre, strokes and caps included, CSS px
-  //   anim    'spin', 'spin-fast', 'pulse' or 'throb' (map.css), or none; delay: the pulse's, s
-  //   pivot   the point it turns and scales about, if not the centre (map.js: `oy` of moving())
+  //   anim    'spin', 'spin-fast', 'pulse' or 'throb', or none; delay: the pulse's, s
+  //   pivot   the point it turns and scales about, if not the centre
   //   ring    [radius, width]: drawn by the shader instead of from the atlas (the pulse, which grows to 3.2x: a
   //           sprite would blur or break up); `draw` then serves its glow
-  //   ls      inside the unknown capital's .mk-z: scaled with the labels instead of keeping its size
+  //   ls      scaled with the labels instead of keeping its size (the unknown capital)
   // `font`: the font family of the map's text (create()'s option)
   function markerParts(n, font) {
     const type = n.dyson ? 'dyson' : n.type; // a system with a Dyson sphere is drawn as the sphere (Procyon)
     const color = TYPE_COLOR[type] || '#fff';
     if (type === 'capital') {
-      // the pulse's delay is random per capital, as map.js's (to 1/100 s)
+      // the pulse's delay is random per capital
       return { color, parts: [
         { key: 'capital-disc', draw: circleDraw(2.6, color), r: 2.6 },
         { key: 'capital-pulse', draw: circleDraw(5, null, color, 1.2), r: 5.6, ring: [5, 1.2], anim: 'pulse', delay: Math.round(Math.random() * 300) / 100 },
@@ -475,16 +397,13 @@
       ] };
     }
     if (type === 'unknown-capital') {
-      // its '?' under the ring is text, painted into the atlas once per label scale as the ring is: Canvas2D text is
-      // Skia's, as the SVG version's is, so at rest it comes out as the browser draws it (the labels' SDF text is for
-      // text that moves and scales freely). Both reach as far: the atlas steps their label-scale sprites alike (lsStep)
+      // its '?' is painted into the atlas like the ring, once per label scale; both reach as far (lsStep)
       return { color, parts: [
         { key: 'unknown-q', draw: textD('?', `700 7.5px ${font}`, 2.6, color), r: 5.5, ls: true },
         { key: 'unknown-ring', draw: circleDraw(5, null, color, 1, [1.6, 2]), r: 5.5, anim: 'spin', ls: true },
       ] };
     }
-    // ordinary systems stay still: a plus, two or three. Each plus is its own SVG path, so where the arms of a
-    // double star overlap they are painted twice, as here
+    // ordinary systems: one, two or three still pluses
     const pos = n.mult === 3 ? [[-2.9, 1.8], [2.9, 1.8], [0, -2.6]] : n.mult === 2 ? [[-2.9, 0], [2.9, 0]] : [[0, 0]];
     const mult = pos.length;
     return { color, parts: [
@@ -492,34 +411,31 @@
     ] };
   }
 
-  // ----- text: the style of map.css and map.js. Sizes and offsets of the system labels are label px (CSS px at label
-  // scale 1, the system at 0 0, y down), as in #labels
+  // ----- text. Sizes and offsets of the system labels are label px (CSS px at label scale 1, the system at 0 0, y down)
   const LABEL = {
-    size: 10, bigSize: 11, affSize: 9.5, // #labels, .big > .lt (bold), .la
-    // letter-spacing: .02em of #labels' 10px: the length is what its children inherit, whatever their font size
+    size: 10, bigSize: 11, affSize: 9.5, // a name, a capital's or special object's name (bold), a faction caption
+    // letter-spacing .02em of 10 px, the same at every size
     spacing: 0.2,
-    // -webkit-text-stroke: 2.5px rgba(0,0,0,.85) with paint-order: stroke fill: half the stroke shows, outside
+    // a dark halo under the fill, reaching 1.25 px past the outline
     halo: [0, 0, 0, 0.85], haloWidth: 1.25,
-    pad: 1.5,          // .lt's padding, which its underline spans too
-    lineAlpha: 0.85,   // the underline and the tick: color-mix(in srgb, currentColor 85%, transparent)
+    pad: 1.5,          // the name's padding, which its underline spans too
+    lineAlpha: 0.85,   // the underline and the tick
   };
-  // the scale labels (ringLabels in map.js): x, anchor, text. Parsecs stand on y 595, light years hang from y 603
-  // (dominant-baseline: text-before-edge)
+  // the scale labels: x, anchor, text. Parsecs stand on y 595, light years hang from y 603
   const RING_LABELS = [[622, 'start', '1 ps'], [694, 'end', '10 ly'], [904, 'start', '10 ps'], [1095, 'end', '50 ly']];
   const CORNERS = [[6, 22, 'α', 'start'], [1194, 22, 'β', 'end'], [6, 1194, 'γ', 'start'], [1194, 1194, 'δ', 'end']];
-  // the mottos (decoText() in map.js, .deco-fixed: uppercase): x, y, text, colour, size and letter-spacing (em) in
-  // map units, weight, textLength (lengthAdjust spacingAndGlyphs)
+  // the mottos (uppercase): x, y, text, colour, size and letter-spacing (em) in map units, weight, length to stretch to
   const MOTTOS = [
     [940, 24, 'Born into darkness to wander amongst the dark void between the light of stars without end', '#7fae6a', 7.2, 0.04, 400, 474],
     [541, 28, 'FORBIDDEN', '#a3262f', 13, 0, 700], [541, 44, 'AREA', '#a3262f', 13, 0, 700], [541, 62, '!', '#a3262f', 15, 0, 700],
   ];
-  // a stub's note, three times about its far end (map units), and its .gw-note style
+  // a stub's «?» note, three times about its far end (map units), and its style
   const NOTE_AT = [[4, -5], [13, 4], [5, 14]], NOTE = { color: '#ffa502', size: 1.2, opacity: 0.55 };
-  // the rank of a system (rankOf() in map.js): its label is hidden below a zoom (DETAIL): 0 never, 1 under k .5, 2
-  // under k .78; a rank-2 label fades in and out over .2 s, the others come and go at once (map.css)
+  // a system's rank: its label is hidden below a zoom (DETAIL): 0 never, 1 under k .5, 2 under k .78; a rank-2 label
+  // fades in and out over .2 s, the others come and go at once
   const rankOf = n => (n.kind !== 'system' ? 0 : n.desc ? 1 : 2);
   const DETAIL = [0.5, 0.78], RANK2_MS = 200;
-  const NEAR = 2.2, NEAR_MS = 600; // the stub notes show past k/fitK 2.2 (.near), fading over .6 s
+  const NEAR = 2.2, NEAR_MS = 600; // the stub notes show past k/fitK 2.2, fading over .6 s
 
   // ----- SDF glyphs. Each glyph is painted once with Canvas2D (Skia, in the page's font: the outlines the browser
   // draws) and turned into a signed distance field by TinySDF's method: the coverage of each texel, fractional ones
@@ -535,12 +451,9 @@
   const SDF_EM = 64, SDF_EM_BIG = 128;
   // the mottos have no halo: their cells keep only the field the antialiasing needs, in em (SDF_OUT for the rest)
   const SDF_BIG_OUT = 0.12;
-  // The weight. The browser draws small text a little heavier than its outline (Chrome on macOS: CoreText's font
-  // smoothing), and the bare field came out ~14% lighter at the smallest labels (7.8 CSS px at dpr 2), ~5% at 12 px,
-  // as measured against the SVG version pixel for pixel. So the fill's outline is moved out by TEXT_BOLD / em device
-  // px (em: the font size in device px): .16 at the smallest labels, .1 at 12 CSS px, which matches both in weight
-  // and stem width, and nothing to speak of on large text (the mottos zoomed in), which the browser draws as outlined.
-  // Under BOLD_PEAK device px it tapers off again: tiny text (the mottos zoomed out) is faint in the browser too
+  // The weight: the bare field draws small text ~5-14% lighter than the browser does, so the fill's outline is moved
+  // out by TEXT_BOLD / em device px (em: the font size in device px), next to nothing on large text; under BOLD_PEAK
+  // device px it tapers off again, as the browser draws tiny text faint
   const TEXT_BOLD = 2.4, BOLD_PEAK = 15;
   // text under this em (device px) is drawn from 16 samples a pixel (see TEXT_FS)
   const SS_EM = 12;
@@ -566,13 +479,10 @@
     for (let y = y0; y < y0 + h; y++) edt1(g, y * stride + x0, 1, w, f, v, z);
   }
 
-  // ---------- faction flags: the art (drawEmblems() in map.js) ----------
-  // The emblems are map art, the same for every shell, so they live here: each is the SVG markup map.js builds,
-  // shape for shape and number for number, and the core bakes it into a texture with the very renderer that draws
-  // the SVG version's (see «flags: what is baked where» in create()). Kept as markup rather than redrawn with Canvas2D
-  // or shaders: the gradients, the mask and the clip come out exactly as there, and a new or changed flag is a change
-  // of SVG here.
-  // A string builder stands in for map.js's el(): an element with its attributes (null ones left out) and content
+  // ---------- faction flags ----------
+  // Each flag is SVG markup, baked once into a texture by the browser (see «flags: baking» in create()): gradients,
+  // masks and clips come out as the browser draws them, and a new flag is a change of SVG here.
+  // an SVG element as a string: its attributes (null ones left out) and content
   const svgTag = (name, attrs, inner) => {
     let s = '<' + name;
     for (const k in attrs || {}) {
@@ -580,9 +490,9 @@
     }
     return inner === undefined ? s + '/>' : `${s}>${inner}</${name}>`;
   };
-  // a closed polygon through computed points, rounded to 0.1 (polyPath() in map.js)
+  // a closed polygon through computed points, rounded to 0.1
   const polyPath = pts => 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L') + 'Z';
-  // a territory's outline and holes (polyD() and ringD() in map.js: every point at +0.5)
+  // a territory's outline and holes as path data, every point at +0.5
   const terrPathD = t => [t.points, ...(t.holes || [])].map(r => 'M' + r.map(p => (p[0] + 0.5) + ' ' + (p[1] + 0.5)).join('L') + 'Z').join('');
   function arcSector(cx, cy, r, a0, a1) {
     const p = a => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)];
@@ -612,17 +522,16 @@
     }
     return d;
   }
-  // the radial gradients the flags fill with (radial() in map.js)
+  // a radial gradient
   const radialTag = (id, stops, attrs) => svgTag('radialGradient', Object.assign({ id }, attrs || {}),
     stops.map(([o, c, a]) => svgTag('stop', { offset: o, 'stop-color': c, 'stop-opacity': a })).join(''));
   // the left branch of the SCG laurel wreath, traced leaf by leaf from the SCG flag (sun centred on 600 600)
   const LAUREL_L = 'M554.1 549L554.7 549L554.7 549.6L554.1 550.2L553.5 555L550.5 561.6L546.9 565.2L543.3 567L540.9 567L539.7 567.6L539.7 562.2L540.3 561.6L540.3 560.4L541.5 558L546.3 553.2L548.1 552.6L549.3 551.4ZM532.5 553.8L534.3 556.8L534.3 558L536.1 561.6L536.1 563.4L536.7 564L536.7 570L536.1 570.6L536.1 571.8L534.9 574.2L531.9 577.2L530.1 575.4L528.3 571.8L528.3 570L527.7 569.4L527.7 565.2L528.3 564.6L528.3 562.8L528.9 562.2L529.5 559.2L530.7 557.4L530.7 556.2ZM549.9 567.6L551.7 567.6L551.1 568.2L550.5 571.2L548.7 574.2L548.7 575.4L547.5 576.6L546.3 579L542.1 582.6L540.9 582.6L538.5 583.8L534.9 583.8L534.9 580.2L535.5 579.6L535.5 578.4L536.7 576L540.9 571.8L541.5 571.8L542.7 570.6L545.1 569.4L546.3 569.4L548.1 568.2L549.3 568.2ZM522.3 573L522.9 573L522.9 573.6L524.7 575.4L524.7 576L527.1 579L528.3 581.4L528.3 582.6L529.5 584.4L529.5 591L527.1 595.8L525.9 595.8L522.9 592.8L522.9 592.2L521.7 591L521.7 589.8L520.5 587.4L520.5 579.6L521.1 579L521.1 576.6L521.7 576L521.7 574.2ZM541.5 585L542.1 585L542.1 589.2L541.5 589.8L541.5 593.4L540.9 594L539.7 598.8L536.1 603L535.5 603L533.1 604.8L530.1 605.4L529.5 604.2L529.5 599.4L530.1 598.8L530.1 597L531.3 594.6L532.5 593.4L532.5 592.8L537.3 588L537.9 588ZM515.1 594L516.9 594.6L518.1 595.8L520.5 597L525.9 602.4L527.7 606L527.7 608.4L528.3 609L528.3 610.2L527.7 610.8L527.7 613.8L525.9 613.8L522.3 612L518.7 608.4L516.9 604.8L516.9 603.6L516.3 603L516.3 601.2L515.7 600.6L515.7 597.6L515.1 597ZM540.9 601.8L541.5 601.8L541.5 603.6L542.1 604.2L542.1 607.8L542.7 608.4L542.1 615.6L541.5 616.2L541.5 617.4L540.3 619.8L537.3 622.8L536.7 622.8L535.5 624L534.3 624L533.1 622.2L533.1 620.4L532.5 619.8L532.5 615L533.1 614.4L533.7 611.4L534.9 610.2L535.5 608.4ZM513.3 613.8L520.5 615L527.7 618.6L528.9 619.8L531.3 624L531.9 627.6L530.7 628.2L528.3 628.2L527.7 627.6L525.3 627.6L521.7 625.8L515.7 619.2ZM544.5 619.2L545.1 619.2L545.7 620.4L545.7 622.2L546.3 622.8L546.3 624.6L546.9 625.2L546.9 628.8L547.5 629.4L547.5 631.8L546.9 632.4L546.9 634.8L545.1 638.4L541.5 642L540.3 642L539.1 640.2L539.1 639L537.9 636.6L537.9 631.8L538.5 631.2L539.1 628.2L541.5 623.4L544.5 619.8ZM516.3 629.4L524.7 630L525.3 630.6L526.5 630.6L527.1 631.2L528.3 631.2L530.7 632.4L533.7 634.8L536.7 640.8L536.1 641.4L531.3 642L530.7 641.4L528.3 641.4L524.7 639.6L518.7 633.6L518.7 633L516.9 631.2ZM552.3 630L552.9 630L555.9 636L556.5 639.6L557.1 640.2L557.1 646.8L556.5 647.4L555.9 649.8L552.9 653.4L551.7 652.8L551.7 652.2L549.3 649.2L549.3 648L548.7 647.4L548.7 644.4L548.1 643.8L548.7 642.6L548.7 639L549.3 638.4L550.5 633.6ZM561.3 639.6L566.7 645L566.7 645.6L567.9 646.8L570.3 651L570.3 652.8L570.9 653.4L570.9 657L570.3 657.6L570.3 659.4L569.1 661.8L566.7 661.2L563.1 657.6L561.3 654L561.3 651.6L560.7 651L560.7 642L561.3 641.4ZM530.7 644.4L535.5 644.4L536.1 645L539.1 645L539.7 645.6L540.9 645.6L543.3 647.4L543.9 647.4L545.7 649.2L547.5 652.8L545.7 654L543.9 654L543.3 654.6L539.1 654.6L538.5 654L536.7 654L531.3 651L525.3 645.6L525.9 645L530.1 645ZM573.3 652.2L577.5 652.8L578.1 653.4L581.1 654L585.9 656.4L589.5 660L590.7 662.4L590.7 663.6L591.3 664.2L591.3 667.2L585.9 667.2L582.3 665.4L578.1 661.2L578.1 660.6L575.7 657.6L574.5 655.2L574.5 654ZM547.5 656.4L552.3 656.4L552.9 657L554.7 657L558.9 659.4L561.3 662.4L560.1 663.6L557.7 664.8L556.5 664.8L555.9 665.4L549.9 665.4L549.3 664.8L547.5 664.8L544.5 663L543.3 663L542.1 661.8L540.3 661.2L538.5 659.4L537.9 659.4L538.5 658.8L539.7 658.8L542.1 657.6L546.9 657ZM564.3 665.4L571.5 665.4L572.1 666L574.5 666.6L576.9 668.4L573.3 672L569.7 673.8L567.3 673.8L566.7 674.4L559.5 673.8L558.9 673.2L557.1 673.2L556.5 672.6L553.5 672L553.5 671.4L554.1 671.4L557.7 668.4ZM585.3 670.8L591.3 672L593.7 673.8L590.1 678L586.5 679.8L585.3 679.8L584.7 680.4L576.3 680.4L575.7 679.8L570.9 679.2L570.9 678.6L572.7 676.8L573.3 676.8L576.9 673.8L580.5 672L581.7 672L582.3 671.4L584.7 671.4Z';
-  // The flags in map.js's order, the order they are drawn in. Per flag:
+  // The flags in drawing order. Per flag:
   //   f      its faction: the flag is clipped to that faction's territories, if it has any, and steps back with it
   //   attrs  of its .flag group (an opacity of the whole flag)
   //   defs   the gradients and masks it uses
-  //   box    the bounds of its shapes in map units, as getBBox() gives them in the SVG version (strokes left out, the
-  //          arcs as Chrome draws them): the bake's box starts from it, and comes out as map.js's own (checked)
+  //   box    the bounds of its shapes in map units, strokes left out: the bake's box starts from it
   //   body   its shapes
   const FLAGS = (() => {
     const T = svgTag, G = (attrs, inner) => T('g', attrs, inner), P = (attrs) => T('path', attrs);
@@ -711,19 +620,15 @@
       { f: 'vox', box: [399.31, 770.79, 460.69, 861.21], body: vox },
     ];
   })();
-  // The bake (bakeFlags() in map.js): each flag at FLAG_S(dpr) device px per map unit, clip included, the density of
-  // the SVG version's baked flags, which a texture shown with the same filtering reproduces; FLAG_M map units around
-  // the shapes for their strokes (getBBox() leaves them out): Vox's 14 x .33 with miters
+  // the bake's density, device px per map unit; FLAG_M map units around the shapes for their strokes (Vox's 14 × .33
+  // with miters)
   const FLAG_S = dpr => Math.min(3, 2 * dpr), FLAG_M = 6;
 
   // ---------- shaders ----------
-  // The colour space colours blend in. On a wide-gamut screen Chrome draws the SVG version (and any 2D canvas) in the
-  // screen's own space, Display P3: each colour is converted from sRGB first, then blended. WebGL blends in its drawing
-  // buffer's space, sRGB by default, and the result is converted afterwards: a translucent colour over another then
-  // comes out differently (measured: the SCG sun and the orange nebula up to ~6/255 less blue; opaque colours and greys
-  // are alike either way). So on such a screen the drawing buffer is Display P3 (setOutSpace() in create()) and every
-  // fragment shader converts its colour as it hands it to the blending: outColor(), premultiplied in and out. A baked
-  // texture's texels are converted one by one, as Chrome converts an image's
+  // Colour space. On a wide-gamut screen the browser draws the page in Display P3, converting each colour from sRGB
+  // before blending; WebGL blends in sRGB and converts afterwards, so translucent colours come out differently. So
+  // there the drawing buffer is Display P3 (setOutSpace() in create()) and every fragment shader converts its colour
+  // as it hands it to the blending: outColor(), premultiplied in and out
   const OUT_GLSL = `
 uniform bool u_p3;      // the drawing buffer is Display P3
 vec4 outColor(vec4 c) {
@@ -744,7 +649,7 @@ vec4 outColor(vec4 c) {
 
   // The edge fade (edgeFadeOf() in create() below) for a map of W × H, per pixel from the map point
   const FADE_GLSL = (W, H) => `
-float ramp(float d, float band) { // smoothstep at 9 stops, linear between them (the SVG gradient)
+float ramp(float d, float band) { // smoothstep at 9 stops, linear between them
   float t = clamp(d / band, 0.0, 1.0) * 8.0, i = floor(t), j = min(i + 1.0, 8.0);
   float a = i / 8.0, b = j / 8.0;
   return mix(a * a * (3.0 - 2.0 * a), b * b * (3.0 - 2.0 * b), t - i);
@@ -848,10 +753,9 @@ void main() {
   vec4 col = COLOR;
   float fade = edgeFade(v_map, u_fade, vec4(0.0)), a = col.a * clamp(0.5 - d, 0.0, 1.0) * fade;
 #ifndef VERTEX_STYLE
-  // A border's line and gap fade as one group in map.css (.terr-v: a legend focus, the intro): the gap hides the
-  // line under it before the group's opacity applies, so a faded border is still a double line. Drawn as two passes,
-  // the gap's (opacity u_group * g over this) composes to the group's exactly when this line takes
-  // (1 - g) / (1 - u_group * g) of its own alpha, g being the gap's own coverage here (butt ends, no dashes)
+  // A border's line and gap fade as one group: the gap hides the line under it before the group's opacity applies,
+  // so a faded border is still a double line. Drawn as two passes, the gap's (opacity u_group * g over this)
+  // composes to the group's when this line takes (1 - g) / (1 - u_group * g) of its alpha, g the gap's coverage here
   if (u_gapHw > 0.0) {
     float g = clamp(0.5 - max(ends, perp - u_gapHw), 0.0, 1.0) * fade;
     a *= (1.0 - g) / max(1.0 - u_group * g, 1e-3);
@@ -899,10 +803,7 @@ void main() {
   o = outColor(vec4(v_col * a, a));
 }`;
 
-  // ----- faction flags: one quad per flag over its bake's box, its texture drawn at the flag's opacity. Sampled
-  // trilinearly: shrunk, as on the overview, from its mipmaps (the bake is denser than the screen there, as map.js's
-  // own bitmap, which Chrome shrinks with mipmaps too); enlarged, bilinearly, as Chrome enlarges an SVG <image>
-  // (measured: the same ramps as Canvas2D's 'low' smoothing, not its cubic 'high')
+  // ----- faction flags: one quad per flag over its bake's box, sampled trilinearly (mipmaps when shrunk)
   const FLAG_VS = CAMERA_GLSL + `
 uniform vec4 u_box;     // the bake's box, map units (x0, y0, x1, y1)
 out vec2 v_uv;
@@ -920,7 +821,7 @@ void main() {
   o = outColor(texture(u_tex, v_uv) * u_alpha);
 }`;
 
-  // ----- stars: the seeded field of map.js in screen space with its parallax; the field repeats every window size,
+  // ----- stars: a seeded field in screen space with parallax; the field repeats every window size,
   // so it is drawn as 3x3 copies (instances), most of which fall off screen. One point sprite per star
   const STAR_VS = `
 in vec2 a_xy;
@@ -975,8 +876,7 @@ void main() {
   o = outColor(vec4(v_col * a, a));
 }`;
 
-  // ----- nebulae: six radial glows, linear from their alpha at the centre to 0 at the radius, as the canvas
-  // gradients map.js bakes into a bitmap; drawn in order, source-over, which composes as the bitmap does
+  // ----- nebulae: six radial glows, linear from their alpha at the centre to 0 at the radius
   const NEB_VS = CAMERA_GLSL + `
 in vec3 a_c;     // cx, cy, r
 in vec4 a_col;   // rgb, alpha
@@ -998,9 +898,8 @@ void main() {
 }`;
 
   // ----- the grid: some 240 lines of 1 px, drawn procedurally in one quad over the plate. The fragment shader
-  // measures the distance to the nearest line of each class in device px, so the lines keep 1 px at every zoom, and
-  // where lines of a class cross their coverage is united rather than painted twice (map.js draws each class as one
-  // path with an opacity, which composes the same way). Classes go over one another in map.js's order: minor, major, axis
+  // measures the distance to the nearest line of each class in device px, so lines keep 1 px at every zoom; where
+  // lines of a class cross, their coverage is united rather than painted twice. Minor, then major, then the axes
   const GRID_VS = CAMERA_GLSL + `
 uniform vec2 u_extent;
 out vec2 v_map;
@@ -1045,16 +944,11 @@ void main() {
 }`;
 
   // ----- system markers: one instanced quad per marker part, all markers in one draw call (buildMarkers() in
-  // create() makes the instances, MARK_FLOATS each). Why sprites rather than SDF shapes: every part is painted once
-  // with Canvas2D into an atlas at device-pixel density, from the very path data and strokes of map.js, so its shape
-  // and antialiasing are Skia's, as the SVG version's are; SDFs would re-derive each shape (arcs, square caps, miters,
-  // a dashed circle) and could not give the lit glow, which the atlas gets from the same blur as CSS's drop-shadow.
-  // The moving parts turn and scale as sprites, which is what Chrome does with the SVG version's moving parts too
-  // (map.js composites them as rasterized boxes, see moving() there). A part at rest is drawn texel for device pixel:
-  // the marker's centre is put on the device-pixel grid (at most half a device pixel from its place) rather than
-  // resampling the sprite, which would soften it. The pulse grows from .4 to 3.2x, past what one sprite serves
-  // sharply, so it is drawn analytically, as is the white ring of a lit system. The animations run from the clocks in
-  // uniforms: no marker is touched on the CPU while they run
+  // create() makes the instances, MARK_FLOATS each). Each part is a sprite painted once with Canvas2D into an atlas
+  // at device-pixel density, so its shape and antialiasing are the browser's, and its glow is the same blur as CSS's
+  // drop-shadow. A part at rest is drawn texel for device pixel: the marker's centre is put on the device-pixel grid
+  // rather than resampling the sprite. The pulse grows to 3.2x, past what one sprite serves sharply, so it is drawn
+  // analytically, as is the white ring of a lit system. The animations run from clocks in uniforms
   const MARK_VS = CAMERA_GLSL + `
 in vec2 a_pos;      // the system's point, map units
 in vec2 a_row;      // a row member (ROWS): its place in the spread row (CSS px from the fixed member) and its
@@ -1067,11 +961,11 @@ in vec4 a_kind;     // the animation (0 none, 1 spin, 2 spin-fast, 3 pulse, 4 th
                     // sprite drawn per label scale, 3 a sprite scaled by the label scale)
 in float a_node;    // the system's texel in u_state
 in vec4 a_col;      // a ring's colour; the part's opacity
-uniform highp sampler2D u_state; // per system (stage 3 drives it): opacity, glow on, white ring's opacity
+uniform highp sampler2D u_state; // per system: opacity, glow on, white ring's opacity
 uniform vec2 u_res;      // the drawing buffer, device px
 uniform float u_tx;      // atlas texels per CSS px
 uniform vec2 u_atlas;    // the atlas, texels
-uniform vec2 u_spin;     // the spinners' angles, radians: .spin (a turn in 14 s), .spin-fast (4 s)
+uniform vec2 u_spin;     // the spinners' angles, radians: a turn in 14 s, and in 4 s
 uniform float u_beat;    // s since the pulses and throbs started; < 0: at rest (no motion, or idle)
 uniform float u_ls;      // the label scale
 uniform float u_lsU;     // texels from the first label-scale sprite to the current one
@@ -1101,11 +995,11 @@ void main() {
   float s = 1.0, rot = 0.0;
   if (anim == 1) rot = u_spin.x;
   else if (anim == 2) rot = u_spin.y;
-  else if (anim == 3) { // .pulse: 3 s ease-out from scale .4 at opacity .9 to 3.2 at 0, from its delay on; at rest unseen
+  else if (anim == 3) { // pulse: 3 s ease-out from scale .4 at opacity .9 to 3.2 at 0, from its delay on; at rest unseen
     float t = u_beat - a_kind.y;
     if (u_beat < 0.0 || t < 0.0) a = 0.0;
     else { float e = bezier(fract(t / 3.0), EASE_OUT); s = 0.4 + 2.8 * e; a *= 0.9 * (1.0 - e); }
-  } else if (anim == 4 && u_beat >= 0.0) { // .throb: 2.2 s, ease-in-out to scale 1.25 at opacity .7 halfway, and back
+  } else if (anim == 4 && u_beat >= 0.0) { // throb: 2.2 s, ease-in-out to scale 1.25 at opacity .7 halfway, and back
     float h = fract(u_beat / 2.2) * 2.0, e = bezier(fract(h), EASE_IN_OUT);
     if (h >= 1.0) e = 1.0 - e;
     s = 1.0 + 0.25 * e;
@@ -1129,7 +1023,7 @@ void main() {
     float cs = cos(rot), sn = sin(rot);
     dp = (a_pivot + mat2(cs, sn, -sn, cs) * ((q - a_pivot) * s)) * u_tx; // clockwise on screen, as CSS rotate()
   }
-  // the marker's centre, moved along its row (layoutRows() in map.js), on the device-pixel grid
+  // the marker's centre, moved along its row, on the device-pixel grid
   float d = a_row.y * u_k, ox = abs(a_row.x) > abs(d) ? a_row.x - d : 0.0;
   vec2 css = (a_pos - u_center) * u_k + vec2(ox, 0.0) + 0.5 * u_size;
   vec2 clip = (floor(css * u_res / u_size + 0.5) + dp) / u_res * 2.0 - 1.0;
@@ -1156,26 +1050,22 @@ void main() {
   const MARK_FLOATS = 23;
   const MARK_ATTRS = { a_pos: [2, 0], a_row: [2, 2], a_box: [4, 4], a_uv: [4, 8], a_pivot: [2, 12], a_kind: [4, 14], a_node: [1, 18], a_col: [4, 19] };
   const ANIM = { spin: 1, 'spin-fast': 2, pulse: 3, throb: 4 };
-  // the label scale (commit() in map.js): the unknown capital's mark follows it. In steps of 1/50 from .78 to 1.2;
+  // the label scale at zoom k: the unknown capital's mark follows it. In steps of 1/50 from .78 to 1.2;
   // the atlas holds that mark once per step
   const LS_MIN = 39, LS_MAX = 60; // in 1/50
   const labelScale = k => Math.round(clamp(0.5 + 0.42 * k, LS_MIN / 50, LS_MAX / 50) * 50) / 50;
-  // --fs of map.js, the size unit of the scale labels, corner letters and stub notes: clamp(9k, 8, 12) CSS px
+  // fs, the size unit of the scale labels, corner letters and stub notes: clamp(9k, 8, 12) CSS px
   const fsOf = k => clamp(9 * k, 8, 12);
 
-  // ----- text: instanced quads, one per character cell of a line of text, and one per box (a label's underline and
-  // tick); every text layer is one draw call (buildText() in create() makes the instances, TEXT_FLOATS each).
-  // A cell samples the distance fields of its glyph and of the glyphs on either side and takes their union, so the
-  // dark halo goes under the whole line before its fill, as the browser paints a line's stroke and then its fill
-  // (paint-order: stroke fill): a glyph's halo never covers its neighbour. The cells of a line abut, so nothing is
-  // painted twice. Positions: an anchor point of the map plus offsets in the text's own unit, which the shader scales
-  // for the zoom: label px (times the label scale), --fs, or map units (the mottos). As in the browser, boxes keep
-  // their fractional place (transforms are not snapped) and a line's baseline is put on the device-pixel grid, as
-  // Skia draws horizontal text; the anchor itself is not snapped as the markers' centres are
+  // ----- text: instanced quads, one per character cell of a line, and one per box (a label's underline and tick);
+  // every text layer is one draw call (buildText() in create() makes the instances, TEXT_FLOATS each). A cell
+  // samples the fields of its glyph and of its neighbours and takes their union, so the halo goes under the whole
+  // line before its fill and never covers a neighbouring glyph. Positions: a map anchor plus offsets in the text's
+  // unit (label px times the label scale, fs, or map units); a line's baseline is put on the device-pixel grid
   const TEXT_VS = CAMERA_GLSL + `
 in vec2 a_pos;      // the anchor, map units
 in vec2 a_row;      // a row member's place (as MARK_VS's a_row); 0 0 for the rest
-in vec4 a_kind;     // the unit (0 label px, 1 --fs, 2 map units); the shape (0 a glyph cell, 1 a box); the label (its
+in vec4 a_kind;     // the unit (0 label px, 1 fs, 2 map units); the shape (0 a glyph cell, 1 a box); the label (its
                     // system's texel in u_lstate, -1 none); bits: 1 moved along its row, 2 and 4 the line's left and
                     // right end (the cell reaches a device px further there, for the antialiased edge)
 in vec4 a_box;      // the cell or box (x0, y0, x1, y1), units from the anchor
@@ -1189,7 +1079,7 @@ uniform highp sampler2D u_glyphs; // per glyph two texels: its cell in the atlas
 uniform highp sampler2D u_lstate; // per system: its label's opacity, lit
 uniform vec2 u_res;      // the drawing buffer, device px
 uniform float u_ls;      // the label scale
-uniform float u_fs;      // --fs, CSS px
+uniform float u_fs;      // fs, CSS px
 uniform float u_alpha;   // the layer's opacity
 out vec2 v_t;            // a glyph cell: atlas texels (before each glyph's own offset); a box: device px
 flat out vec4 v_c0;      // the three glyphs' cells in the atlas, texels; a box: its edges, device px
@@ -1290,8 +1180,7 @@ void main() {
     return;
   }
   float em = v_px.y, hw = v_px.z, cf = 0.0, ch = 0.0;
-  // the weight (TEXT_BOLD), highest at the smallest labels, less on larger text as measured, and tapering off on
-  // tiny text, which the browser draws faint
+  // the weight (TEXT_BOLD)
   float bold = u_bold * min(1.0 / em, em / ${BOLD_PEAK * BOLD_PEAK}.0);
   if (em >= ${SS_EM}.0) {
     float d = inside(vec2(0.0));
@@ -1317,7 +1206,7 @@ void main() {
   const TEXT_ATTRS = { a_pos: [2, 0], a_row: [2, 2], a_kind: [4, 4], a_box: [4, 8], a_pen: [4, 12], a_glyph: [3, 16],
     a_font: [3, 19], a_col: [4, 22], a_halo: [4, 26], a_hw: [1, 30] };
 
-  // a CSS transition of one number (`ease`, as map.css's), at rest at v; trAt(): its value at `now`; trRuns():
+  // a CSS-like transition of one number (`ease`), at rest at v; trAt(): its value at `now`; trRuns():
   // whether it is under way at `now`
   const tr = v => ({ from: v, to: v, t0: 0, dur: 0, rs: v, rf: 1 });
   const trRuns = (T, now) => now < T.t0 + T.dur;
@@ -1343,20 +1232,15 @@ void main() {
   function create(canvas, data, options = {}) {
     const D = data;
     const W = D.size[0], H = D.size[1];
-    // the element that takes the input; on the site #view, as in the SVG version (the benchmark script dispatches
-    // its events there)
     const input = options.input || canvas.parentElement;
     const motion = options.motion !== undefined ? !!options.motion : !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // false: no multisampling, the edges are antialiased in the shaders only; default: multisampled as well
     const AA = options.antialias !== false;
-    // the font family of all text (on the site var(--mono) of map.css), as CSS writes it; its faces must be loaded
     const FONT = options.font || 'monospace';
     let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
     const FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
     const facColor = id => (FAC[id] ? FAC[id].color : '#fff');
     const nodeById = new Map((D.nodes || []).map(n => [n.id, n]));
-    // flags, distance rings and their scale labels are overview furniture: they dissolve while zooming in (map.js).
-    // The SVG version applies it to the rings when its heavy layers are redrawn, after a zoom settles; here every frame
+    // flags, distance rings and their scale labels are overview furniture: they dissolve while zooming in
     const overviewOpacity = k => clamp(1 - (k / fitK - 1.4) / 2.2, 0, 1);
 
     // events: on(name, fn) / off(name, fn); a handler that throws is reported and does not stop the map
@@ -1369,14 +1253,12 @@ void main() {
       }
     }
 
-    // ---------- the edge fade (edgeFade() in map.js) ----------
+    // ---------- the edge fade ----------
     // Territories that run off the map (Skrell, Rezomi, the Forbidden area) fade out towards its edge: a smoothstep
-    // from transparent at the edge to full colour past a band, sampled at 9 stops as map.js's gradients are. Here it
-    // is computed per pixel from the map point (FADE_GLSL). Per territory: `mask`, the edges it fades towards [top,
-    // bottom, left, right]; `cut`, for two edges meeting in a corner (Skrell), the line map.js cuts the tint along
-    // (corner x, y and a direction): on one side the tint fades towards the horizontal edge only, on the other
-    // towards the vertical one. Its border is cut at a point outside both bands, where both fades are 1, so here it
-    // takes the product of the two. The border also leaves out its stretch along the map edge, as in map.js (openRing)
+    // from transparent at the edge to full colour past a band, computed per pixel (FADE_GLSL). Per territory: `mask`,
+    // the edges it fades towards [top, bottom, left, right]; `cut`, for two edges meeting in a corner (Skrell), the
+    // line the tint is split along (corner x, y and a direction): on each side it fades towards one edge only. The
+    // border leaves out its stretch along the map edge (`open`)
     const FADE_E = { t: [110, 1, 0], b: [75, 1, H], l: [75, 0, 0], r: [75, 0, W] }; // [band, horizontal, coordinate]
     function edgeFadeOf(t) {
       const E = FADE_E, p = t.points;
@@ -1387,7 +1269,7 @@ void main() {
       const es = Object.keys(E).filter(e => p.some(q => inBand(e, q)));
       const mask = ['t', 'b', 'l', 'r'].map(e => (es.includes(e) ? 1 : 0));
       const n = p.length, seg = i => [p[i], p[(i + 1) % n]], edgeSeg = i => es.some(e => seg(i).every(q => onEdge(e, q)));
-      // the ring opened at its one run of segments along the map edge (openRing() in map.js), shifted as ringD draws it
+      // the ring opened at its one run of segments along the map edge, shifted by +0.5
       let open = null;
       if (!t.holes) {
         const ends = p.map((q, i) => i).filter(i => edgeSeg(i) && !edgeSeg((i + 1) % n));
@@ -1402,11 +1284,11 @@ void main() {
         const eh = es.find(e => E[e][1]), ev = es.find(e => !E[e][1]);
         if (eh && ev) {
           const cx = E[ev][2], cy = E[eh][2], dx = (cx ? -1 : 1) * E[ev][0], dy = (cy ? -1 : 1) * E[eh][0];
-          const sgn = Math.sign(-dx * dy); // map.js's side() at [cx + 2 dx, cy], a point on eh's side
+          const sgn = Math.sign(-dx * dy); // the side of [cx + 2 dx, cy], a point on eh's side
           cut = [cx, cy, dx * sgn, dy * sgn];
         }
       }
-      if (es.length > 2 || (es.length === 2 && !cut[2])) console.warn('edge fade: a case map.js masks', t.id);
+      if (es.length > 2 || (es.length === 2 && !cut[2])) console.warn('edge fade: unsupported case', t.id);
       return { mask, cut, open };
     }
 
@@ -1420,14 +1302,14 @@ void main() {
     const addLine = (pts, closed, join) => { const first = lineData.length / STROKE_FLOATS; return [first, stroke(lineData, pts, closed, join)]; };
     const lineStyle = ([color, width, opacity]) => ({ rgb: rgb(color), width, opacity, dash: null, round: false, fade: null });
 
-    // the plate's outline and the distance rings with the scale line and its 1-parsec tick (map.js: base, rings)
+    // the plate's outline and the distance rings with the scale line and its 1-parsec tick
     const plate = { range: addLine([[0, 0], [W, 0], [W, H], [0, H]], true, 'miter'), s: lineStyle(MARKUP.plate) };
     const rings = [100, 300, 500].map(r => ({ range: addLine(circle(600, 600, r), true, 'miter'), s: lineStyle(MARKUP.ring) }));
     rings.push({ range: addLine([[600, 600], [1100, 600]], false, 'miter'), s: lineStyle(MARKUP.ring) });
     rings.push({ range: addLine([[630, 596.5], [630, 603.5]], false, 'miter'), s: lineStyle(MARKUP.scaleTick) });
     rings.forEach(r => { r.base = r.s.opacity; });
 
-    // territories: tints (one draw for all) and double borders, in data order as map.js's groups
+    // territories: tints (one draw for all) and double borders, in data order
     const fillData = [];
     const terrs = D.territories.map((t, index) => {
       const color = facColor(t.faction), c = rgb(color), fade = edgeFadeOf(t);
@@ -1461,7 +1343,7 @@ void main() {
     if (terrs.length > MAX_T) throw new Error('territories: raise MAX_T');
     const terrOps = new Float32Array(MAX_T), hlOps = new Float32Array(MAX_T); // per territory: the tint's, the highlight's
 
-    // gateways (the «gateways» block of map.js): a line from system to system, both at +0.5, then the stubs, whose
+    // gateways: a line from system to system, both at +0.5, then the stubs, whose
     // far end is a plain map point. In data order, each with its kind's style per vertex (GW_FLOATS)
     const gwData = [];
     {
@@ -1482,7 +1364,7 @@ void main() {
     }
     const gwCount = gwData.length / GW_FLOATS;
 
-    // system markers, in map.js's order (`sorted`): independent systems, the rest, special objects, capitals on top
+    // system markers in drawing order: independent systems, the rest, special objects, capitals on top
     const ORDER = { independent: 0, special: 2, capital: 3 };
     const marks = (D.nodes || []).slice().sort((a, b) => (ORDER[a.kind] || 1) - (ORDER[b.kind] || 1)).map((n, i) => Object.assign({
       n, i, x: n.x + 0.5, y: n.y + 0.5, row: null,
@@ -1496,24 +1378,22 @@ void main() {
     for (const r of ROWS) {
       const ms = r.ids.map(id => markOf.get(id)).filter(Boolean).sort((a, b) => a.n.x - b.n.x);
       const mid = ms.findIndex(m => m.n.id === r.fixed);
-      // A member's hit circle is no wider than half the gap: the neighbours' would cover one another. But the white
-      // ring's stroke takes the pointer too, seen or not (.ring-hover: pointer-events: stroke ignores visibility): it
-      // reaches past such a circle (7.5 + .5 > 7), elsewhere it lies inside the circle
+      // a member's hit circle is no wider than half the gap, so neighbours do not cover one another, but still
+      // reaches its white ring
       if (mid >= 0) ms.forEach((m, i) => {
         m.row = [(i - mid) * r.gap, m.n.x - ms[mid].n.x];
         m.hitR = Math.max(Math.min(m.hitR, r.gap / 2), m.ringR + RING_HOVER.width / 2);
       });
     }
-    // a row member's shift on screen at zoom k, CSS px (layoutRows() in map.js; the marker shader does the same):
-    // whichever is further from the fixed member, the even spread or the real place. Labels (stage 2) follow it
+    // a row member's shift on screen at zoom k, CSS px (as in MARK_VS): whichever is further from the fixed member,
+    // the even spread or the real place
     const rowShift = (m, k) => {
       if (!m.row) return 0;
       const g = m.row[0], d = m.row[1] * k;
       return Math.abs(g) > Math.abs(d) ? g - d : 0;
     };
-    // What the shell drives, per system in `marks` order: its opacity (dim(), focus()) and whether it is lit
-    // (highlight(), select()), with map.css's transitions: the opacity fades (.node), the glow (the .mk filter) comes and
-    // goes at once, the white ring fades (.ring-hover). u_state carries them to the shader: opacity, glow, ring
+    // Per system in `marks` order: its opacity (focus()) and whether it is lit (highlight(), select()); the opacity
+    // and the white ring fade, the glow comes and goes at once. u_state carries them to the shader
     const mstate = marks.map(() => ({ op: tr(1), ring: tr(0), glow: 0 }));
     const stateBytes = new Uint8Array(Math.max(1, marks.length) * 4);
     let stateDirty = true, stateRunning = false, stateUpload = true;
@@ -1533,26 +1413,24 @@ void main() {
       stateUpload = true;
       return stateRunning;
     }
-    // The interface's state (see the top of the file), as map.css's classes: lit (highlight(): .hover, .kbd,
-    // :focus-visible), dimmed (dim()), the legend's focus (focus(): #view[data-focus], [data-tfocus] and .focus; null
-    // ids: no filter) and the selected one (select(): .active)
-    let litIds = new Set(), dimIds = new Set(), focusIds = null, focusFaction = null;
+    // the interface's state: lit systems (highlight()), the legend's focus (focus(); null: no filter), the selection
+    let litIds = new Set(), focusIds = null, focusFaction = null;
     const sel = { system: null, territory: null };
-    // the faction whose highlight tint is drawn (it stays while the tint fades out) and that tint's fade (.hl-g)
+    // the faction whose highlight tint is drawn (it stays while the tint fades out) and that tint's fade
     let hlFaction = null;
     const hlT = tr(0);
     const hasTerr = new Set(D.territories.map(t => t.faction));
     // the furniture a focus steps back: the gateways (at once), the nebulae and each faction's flag
     let gwOpacity = 1;
     const nebT = tr(1), flagT = Object.fromEntries(D.factions.map(f => [f.id, tr(1)])), flagTs = Object.values(flagT);
-    // every system's targets from that state: a lit one glows and shows its white ring and its label lit; one dimmed,
-    // or left out of a focus unless selected, steps back with its label. trTo() leaves a target it already has alone
+    // every system's targets from that state: a lit one glows, shows its white ring and its label lit; one left out
+    // of a focus, unless selected, steps back with its label
     function refreshSystems() {
       const now = performance.now();
       for (let i = 0; i < marks.length; i++) {
         const id = marks[i].n.id, s = mstate[i], L = lstate[i];
         const lit = litIds.has(id) || sel.system === id;
-        const back = dimIds.has(id) || (focusIds !== null && !focusIds.has(id) && sel.system !== id);
+        const back = focusIds !== null && !focusIds.has(id) && sel.system !== id;
         s.glow = lit ? 1 : 0;
         trTo(s.ring, lit ? 1 : 0, motion ? RING_MS : 0, now);
         trTo(s.op, back ? DIM_OPACITY : 1, motion ? DIM_MS : 0, now);
@@ -1576,7 +1454,7 @@ void main() {
       invalidate();
     }
     // highlight({ faction }): straight from one faction to another the tint changes place at once, with the layer
-    // still shown; null fades it out, the faction's territories drawn until it is gone (showHlGroup() in map.js)
+    // still shown; null fades it out, the faction's territories drawn until it is gone
     function setHlFaction(fid) {
       const now = performance.now();
       if (fid) hlFaction = fid;
@@ -1591,12 +1469,10 @@ void main() {
       return false;
     }
 
-    // The labels' state, per system in `marks` order, as map.css sets it: a label's parts take one opacity, 0 where
-    // its rank is hidden at this zoom (not for a lit label: .hover, .active, .kbd), .25 where it is dimmed, else 1,
-    // and a lit label's text is white, its underline and tick full colour (the colour changes at once). Rank-2 labels
-    // fade every change over .2 s (`transition: opacity .2s, display .2s allow-discrete` and @starting-style); a
-    // rank-1 label is shown and hidden at once (display: none) and fades only when dimmed, over .3 s, as rank-0 ones.
-    // u_lstate carries them to the shader: opacity, lit
+    // The labels' state, per system in `marks` order: opacity 0 where its rank is hidden at this zoom (unless lit),
+    // .25 where it is dimmed, else 1; a lit label's text is white, its underline and tick full colour. Rank-2 labels
+    // fade every change over .2 s; rank-1 ones appear and vanish at once and fade only when dimmed, over .3 s, as
+    // rank-0 ones. u_lstate carries them to the shader: opacity, lit
     const lstate = marks.map(m => {
       const rank = rankOf(m.n);
       return { rank, op: tr(rank === 0 ? 1 : 0), shown: rank === 0, lit: false, dim: false };
@@ -1628,14 +1504,14 @@ void main() {
       lUpload = true;
       return lRunning;
     }
-    // the stub notes (.gw-noise): their fade in and out as the view comes near (NEAR) and goes
+    // the stub notes: their fade in and out as the view comes near (NEAR) and goes
     const nearT = tr(0);
     let near = false;
 
     // All text, built once: the glyphs of exactly the strings drawn (names, captions, mottos, corner letters, scale
     // labels, notes) in the weights and atlas sizes they need, their distance fields packed into one atlas, and the
     // instances of every text layer (TEXT_FLOATS each) with each layer's range. Nothing in it depends on the screen:
-    // the shader scales it. Kept for a lost context. The labels' boxes for hit testing (stage 3) come with it
+    // the shader scales it. Kept for a lost context. The labels' boxes for hit testing come with it
     function buildText() {
       const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
       const fontOf = (weight, S) => `${weight} ${S}px ${FONT}`;
@@ -1694,9 +1570,8 @@ void main() {
       const box = (o, b, col) => data.push(o.at[0], o.at[1], ...(o.row || [0, 0]), o.unit, 1, o.li, o.moved ? 1 : 0, ...b,
         0, 0, 0, 0, -1, -1, -1, 0, 0, 1, ...col, 0, 0, 0, 0, 0);
 
-      // the system labels (label() in map.js), in the markers' order: each the name and its underline, the caption
-      // lines, the tick. A row member's name, underline and tick move with its marker (.row in map.css), its
-      // captions do not
+      // the system labels, in the markers' order: each the name and its underline, the caption lines, the tick. A row
+      // member's name, underline and tick move with its marker, its captions do not
       const r0 = count();
       for (const m of marks) {
         const n = m.n;
@@ -1708,13 +1583,12 @@ void main() {
         // baseline, y1 its font size: its box is the font's ascent and descent, which the browser rounds to device px)
         const hit = [];
         const off = big ? 10 : 6, tY = below ? off + 10 : -off - 4;
-        // .lt: the name's baseline at tY, the span (its text and padding) centred on the system
+        // the name: its baseline at tY, the text and its padding centred on the system
         const R = run(n.name.toUpperCase(), big ? 700 : 400, SDF_EM, big ? LABEL.bigSize : LABEL.size, LABEL.spacing);
         const w = R.width + 2 * LABEL.pad, x0 = -w / 2 + LABEL.pad;
         line(R, Object.assign({}, o, { moved: true, x: x0, base: tY }));
         hit.push(x0, tY, x0 + R.width, R.size, 3);
-        // .lt::after: 22px below the top of the 20px line box over the baseline, or 9.5px below it under a name
-        // below its system
+        // the underline: 2 px under the baseline, or 10.5 px above it for a name below its system
         const uy = below ? tY - 20 + 9.5 : tY - 20 + 22, lineCol = [...c, LABEL.lineAlpha];
         box(Object.assign({}, o, { moved: true }), [-w / 2, uy, w / 2, uy + 1], lineCol);
         hit.push(-w / 2, uy, w / 2, uy + 1, 1);
@@ -1727,14 +1601,14 @@ void main() {
             hit.push(-A.width / 2, y, A.width / 2, A.size, 2);
           });
         }
-        // .tk: 1 x 3px from `top`, scaled to 2.5 high about its top, half a pixel left of the system
+        // the tick: 1 × 2.5 px between the name and the system, centred on it
         const ty = below ? (big ? 7 : 3) : (big ? -11 : -7);
         box(Object.assign({}, o, { moved: true }), [-0.5, ty, 0.5, ty + 2.5], lineCol);
         hit.push(-0.5, ty, 0.5, ty + 2.5, 1);
         boxes[m.i] = new Float32Array(hit);
       }
       const labels = [r0, count() - r0];
-      // the scale labels (.ring-label): 1.05 --fs, a halo of .35 --fs stroked under the fill (half of it outside)
+      // the scale labels: 1.05 fs, a dark halo .175 fs past the outline
       const r1 = count();
       for (const [x, anchor, s] of RING_LABELS) {
         const below = s.endsWith('ly'), R = run(s, 400, SDF_EM, 1.05, 0);
@@ -1742,14 +1616,14 @@ void main() {
           col: [...rgb('#ffd800'), 1], halo: [...rgb(BG), 1], hw: 0.175 });
       }
       const scale = [r1, count() - r1];
-      // the corner letters (.corner): 2.2 --fs at .7
+      // the corner letters: 2.2 fs at .7
       const r2 = count();
       for (const [x, y, s, anchor] of CORNERS) {
         const R = run(s, 400, SDF_EM, 2.2, 0);
         line(R, { at: [x, y], unit: 1, li: -1, x: anchor === 'end' ? -R.width : 0, base: 0, col: [...rgb('#2bff4a'), 0.7] });
       }
       const corners = [r2, count() - r2];
-      // the stub notes (.gw-note): 1.2 --fs at .55
+      // the stub notes
       const r3 = count();
       for (const s of D.stubs || []) {
         if (!s.note) continue;
@@ -1874,8 +1748,8 @@ void main() {
         s.paint(ctx, s.x, s.y);
         ctx.restore();
       }
-      // the instances: per system the glows of its parts (seen only while it is lit, under all its parts: the filter
-      // of .mk draws them so), its parts, and its white ring (outside .mk: no glow)
+      // the instances: per system the glows of its parts (seen only while it is lit, under all its parts), its parts,
+      // and its white ring (no glow)
       const count = marks.reduce((c, m) => c + 2 * m.parts.length + 1, 0), data = new Float32Array(count * MARK_FLOATS);
       let o = 0;
       const put = (m, s, uv, p, role, shape, col, alpha) => {
@@ -1949,12 +1823,11 @@ void main() {
       dst.shadowColor = 'transparent';
     }
 
-    // ---------- flags: what is baked where ----------
-    // Each flag of FLAGS is baked once, as map.js bakes its own (bakeFlags() there): its SVG markup with its defs and
-    // its faction's clip, drawn by the browser through an <img> of an SVG blob into a canvas, at flagS device px per map
-    // unit, and shown as a texture with mipmaps, a quad over the bake's box. The box is map.js's: the shapes' bounds
-    // and FLAG_M, no wider than the territories the flag is clipped to (+1 for ringD's half-unit shift), out to whole
-    // pixels of the bake (the same pixel grid, so the same pixels). The canvas is kept for a lost context
+    // ---------- flags: baking ----------
+    // Each flag's SVG markup, with its defs and its faction's clip, is drawn by the browser through an <img> of an SVG
+    // blob into a canvas at flagS device px per map unit, and shown as a mipmapped texture on a quad over the bake's
+    // box: the shapes' bounds and FLAG_M, no wider than the clipping territories (+1 for the half-unit shift), out to
+    // whole pixels of the bake. The canvas is kept for a lost context
     const flagS = FLAG_S(devicePixelRatio || 1);
     const flags = FLAGS.map(F => {
       const ts = D.territories.filter(t => t.faction === F.f && t.faction !== 'independent');
@@ -2041,7 +1914,7 @@ void main() {
       if (prog.u.u_dpr) gl.uniform1f(prog.u.u_dpr, f.dpr);
     }
 
-    // the seeded field of map.js (seedStars() below), uploaded with the next frame
+    // the starfield (seedStars() below), uploaded with the next frame
     let starData = new Float32Array(0), starCount = 0, starsUploaded = false;
 
     // GPU objects, made by initGL() at boot and again after a lost context is restored
@@ -2113,7 +1986,7 @@ void main() {
     // before anything listens: a map that cannot draw is not made at all, and the shell shows its fallback
     try { initGL(); } catch (e) { console.error(e); return null; }
 
-    // the seeded field of map.js, call for call (Park-Miller; the colour draws a second number only past the first test)
+    // the starfield, seeded (Park-Miller): about one star per 2600 px² of the window
     function seedStars() {
       let seed = 1337;
       const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -2137,7 +2010,7 @@ void main() {
       return stencilRef;
     }
     // a line range of the shared buffer, with style s: { rgb, width, opacity, dash, round, fade };
-    // stencil: each pixel painted once by this call, as one SVG path (an opacity < 1 over its own overlaps);
+    // stencil: each pixel painted once by this call (an opacity < 1 does not darken its own overlaps);
     // gapW, group: a territory's border line, the width (CSS px) of the gap drawn over it next and the opacity of
     // the two as one group (see LINE_FS)
     function drawLine(f, [first, count], s, opacity, stencil, gapW = 0, group = 1) {
@@ -2164,8 +2037,8 @@ void main() {
       if (stencil) gl.disable(gl.STENCIL_TEST);
     }
 
-    // The flags' bake (see «flags: what is baked where» above), after boot as in map.js: the first frame does not wait
-    // for it, and each flag is drawn from the frame after its own bake. One at a time, in order
+    // The flags' bake (see «flags: baking» above), after boot: the first frame does not wait for it, and each flag is
+    // drawn from the frame after its own bake. One at a time, in order
     async function bakeFlags() {
       await new Promise(r => setTimeout(r));
       for (const fl of flags) {
@@ -2250,10 +2123,8 @@ void main() {
     }
 
     // ---------- layers ----------
-    // Bottom to top, as the SVG layers of map.js stack. `group`: the legend toggle that hides it (setLayers(); in
-    // the SVG version #view.no-markup / .no-territories in map.css)
+    // Bottom to top. `group`: the legend toggle that hides it (setLayers()); `intro`: its fade-in, [duration, delay] ms
     const LAYERS = [
-      // <canvas id="stars">, under the SVG layers
       { name: 'stars', draw(f) {
         if (!starCount) return;
         const P = G.star, u = P.u;
@@ -2271,9 +2142,8 @@ void main() {
         gl.bindVertexArray(G.svao);
         gl.drawArraysInstanced(gl.POINTS, 0, starCount, 9);
       } },
-      // #map-bg
       { name: 'plate', group: 'markup', draw(f) { drawLine(f, plate.range, plate.s, plate.s.opacity, true); } },
-      // a faction focus steps them back (.nebulae: FOCUS.nebulae)
+      // a faction focus steps them back (FOCUS.nebulae)
       { name: 'nebulae', group: 'markup', draw(f) {
           gl.useProgram(G.neb.p);
           setCamera(G.neb, f);
@@ -2281,7 +2151,7 @@ void main() {
           gl.bindVertexArray(G.nvao);
           gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NEB.length);
         } },
-      { name: 'grid', group: 'markup', draw(f) { // .grid-minor, .grid-major, .axis
+      { name: 'grid', group: 'markup', draw(f) {
         const P = G.grid;
         gl.useProgram(P.p);
         setCamera(P, f);
@@ -2292,18 +2162,15 @@ void main() {
         gl.bindVertexArray(G.gvao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } },
-      // each ring is its own element with its own opacity in map.js, so its own call here: where they cross they add up
+      // each ring is drawn with its own opacity: where they cross they add up
       { name: 'rings', group: 'markup', draw(f) {
         const fo = overviewOpacity(f.k);
         if (fo > 0) for (const r of rings) drawLine(f, r.range, r.s, r.base * fo, true);
       } },
-      // the corner letters α β γ δ (.corner), then the mottos, FORBIDDEN AREA and the Dionaea motto (.mottos): at the
-      // end of #map-bg, under the territories' tints and borders
+      // the corner letters α β γ δ, then the mottos (FORBIDDEN AREA, the Dionaea motto), under the territories
       { name: 'corners', group: 'markup', draw(f) { drawText(f, 'corners', TX.corners, 1); } },
       { name: 'mottos', group: 'territories', draw(f) { drawText(f, 'mottos', TX.mottos, 1); } },
-      // #map-deco
-      // the faction flags (see «flags: what is baked where»), under the tints and borders. Each at the overview's
-      // opacity (they dissolve while zooming in, gone at 0) times its faction's step back under a focus (.flag-wrap)
+      // the faction flags, under the tints and borders: the overview's opacity times its faction's step back
       { name: 'flags', group: 'territories', draw(f) {
         const fo = overviewOpacity(f.k), P = G.flag, u = P.u;
         if (!(fo > 0)) return;
@@ -2337,8 +2204,8 @@ void main() {
         gl.bindVertexArray(G.fvao);
         gl.drawArrays(gl.TRIANGLES, 0, fillData.length / FILL_FLOATS);
       } },
-      // in data order, each territory's line then its gap, as map.js's groups: a later border covers the gap of an
-      // earlier one where they run together. The two fade as one (see LINE_FS)
+      // in data order, each territory's line then its gap: a later border covers the gap of an earlier one where they
+      // run together. The two fade as one (see LINE_FS)
       { name: 'terr-line', group: 'territories', intro: [1200, 0], draw(f) {
         for (const it of terrs) {
           const a = trAt(it.op, f.t) * f.intro;
@@ -2346,10 +2213,8 @@ void main() {
           drawLine(f, it.gap, it.gapS, it.base[1] * a, true);
         }
       } },
-      // #map-gw
-      // the hovered or pinned faction's second tint (.hl-t, HL_OPACITY over the tint, faded towards the map edge as the
-      // tint), drawn from the tints' triangles of that faction's territories; the whole tint fades in and out (.hl-g),
-      // a territory a faction focus steps back has its own stepped back at once (.hl-t:not(.focus, .active))
+      // the highlighted faction's second tint, from the tints' triangles of its territories; a territory a faction
+      // focus steps back has its own stepped back at once
       { name: 'highlight', group: 'territories', draw(f) {
         const a = trAt(hlT, f.t);
         if (!(a > 0) || hlFaction === null) return;
@@ -2362,10 +2227,7 @@ void main() {
         gl.bindVertexArray(G.fvao);
         for (const it of terrs) if (it.t.faction === hlFaction) gl.drawArrays(gl.TRIANGLES, it.fill[0], it.fill[1]);
       } },
-      // Each gateway is an SVG line of its own with its own opacity, so where lines cross they add up: no stencil (a
-      // line's pieces do not overlap one another). One call for all, in data order, the style per vertex. The intro
-      // fade and a focus's step back (gwOpacity) are opacities of the whole group in map.css; here each line takes
-      // them, which differs only where lines overlap, by the systems they meet at
+      // all gateways in one call, the style per vertex; no stencil, so where lines cross they add up
       { name: 'gateways', group: 'gateways', intro: [1600, 500], draw(f) {
           const a = gwOpacity * f.intro;
           if (!gwCount || !(a > 0)) return;
@@ -2380,17 +2242,13 @@ void main() {
           gl.bindVertexArray(G.gwvao);
           gl.drawArrays(gl.TRIANGLES, 0, gwCount);
         } },
-      // the «?» marks about a stub's far end (.gw-note), close up only: in .gw-g with the gateways, so they take its
-      // intro fade and its opacity too
+      // the «?» marks about a stub's far end, close up only; they fade with the gateways
       { name: 'gw-notes', group: 'gateways', intro: [1600, 500], draw(f) {
         drawText(f, 'notes', TX.notes, trAt(nearT, f.t) * gwOpacity * f.intro);
       } },
-      // #map
-      // the scale labels 1 ps, 10 ly, 10 ps, 50 ly (.ring-label): they dissolve with the rings
+      // the scale labels 1 ps, 10 ly, 10 ps, 50 ly: they dissolve with the rings
       { name: 'scale-labels', group: 'markup', draw(f) { drawText(f, 'scale', TX.scale, overviewOpacity(f.k)); } },
-      // System markers (see MARK_VS): one call for all, systems in map.js's order, each its glows (lit only), its parts
-      // and its white ring. The intro fade and a dimmed system's opacity are the opacity of each .node in map.css; here
-      // each part takes them, which differs only where the parts of one marker overlap
+      // system markers (see MARK_VS): one call for all, each system its glows (lit only), its parts and its white ring
       { name: 'markers', intro: [800, 0], draw(f) {
         if (!MK || !MK.count) return;
         if (!mkUploaded) uploadMarkers();
@@ -2415,7 +2273,7 @@ void main() {
         gl.bindVertexArray(G.mvao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, MK.count);
       } },
-      // #labels: the system names, each over the labels before it (in the markers' order, as the SVG version's)
+      // the system labels, each over the ones before it
       { name: 'labels', group: 'labels', intro: [800, 0], draw(f) { drawText(f, 'labels', TX.labels, f.intro); } },
     ];
     // the legend's «подписи», «гейтвеи», «границы» and «разметка» (setLayers())
@@ -2424,15 +2282,15 @@ void main() {
     // ---------- frames ----------
     // Drawn on demand: a frame is requested when something changed, and the loop runs on only while something moves
     // (a fly-to or an eased zoom, the intro fade, a system fading in or out, an animated marker in view). Without an
-    // animated marker in view the stars twinkle at ~10 frames a second, as in map.js
+    // animated marker in view the stars twinkle at ~10 frames a second
     let raf = 0, inFrame = false, dirty = false, lost = false, twinkleTimer = 0;
     let anim = null; // the step of a running fly-to or eased zoom, called with the frame time before drawing
     let dpr = 1, cw = 0, ch = 0;
-    // the intro fade-in (.intro in map.css), per layer its `intro`: [duration, delay] ms; ended by the first zoom or
+    // the intro fade-in, per layer its `intro`; ended by the first zoom or
     // after 2.6 s
     let introAt = NaN, introOn = motion, lastK = null;
     const INTRO_MS = Math.max(...LAYERS.map(L => (L.intro ? L.intro[0] + L.intro[1] : 0)));
-    // The markers' animation clocks (.spin, .spin-fast, .pulse, .throb in map.css, and #app.idle). The spinners' time
+    // The markers' animation clocks. The spinners' time
     // runs while the map is animated and stands still while it is idle, so they stop where they are and go on from
     // there; the pulses and throbs are at rest while idle and start over on waking, as CSS animations taken off and
     // put back. Kept in ms and turned into angles here, so the shader gets small numbers
@@ -2494,7 +2352,7 @@ void main() {
       f.beat = moving ? (now - beatAt) / 1000 : -1;
       f.ls = labelScale(view.k);
       f.fs = fsOf(view.k);
-      // what the zoom shows: the labels of which ranks (data-detail in map.js), and the stub notes (.near)
+      // what the zoom shows: the labels of which ranks, and the stub notes
       const det = view.k < DETAIL[0] ? 0 : view.k < DETAIL[1] ? 1 : 2;
       if (det !== detail) { detail = det; updateLabels(now); }
       if (near !== view.k / fitK > NEAR) { near = !near; trTo(nearT, near ? 1 : 0, motion ? NEAR_MS : 0, now); }
@@ -2529,7 +2387,7 @@ void main() {
       invalidate();
     });
 
-    // ---------- view (pan / zoom), as in map.js ----------
+    // ---------- view (pan / zoom) ----------
     const view = { x: W / 2, y: H / 2, k: 1 };
     let fitK = 1;
     let rect = canvas.getBoundingClientRect(); // the canvas on screen, in client px
@@ -2550,13 +2408,11 @@ void main() {
       view.x = clamp(view.x, 0, W);
       view.y = clamp(view.y, 0, H);
     }
+    // drawn once per frame, however many pointer and wheel events come
     function apply() {
       clampView();
       invalidate();
-      // the shell's pinned card follows its system on the 'view' event (positionTipAtNode in map.js)
     }
-    // pointer and wheel events can come many times a frame: the view is drawn once per frame
-    const scheduleApply = apply;
     function screenToMap(sx, sy) {
       return { x: view.x + (sx - rect.left - rect.width / 2) / view.k, y: view.y + (sy - rect.top - rect.height / 2) / view.k };
     }
@@ -2570,7 +2426,7 @@ void main() {
         view.k = k;
         view.x = p.x - (sx - rect.left - rect.width / 2) / k;
         view.y = p.y - (sy - rect.top - rect.height / 2) / k;
-        scheduleApply();
+        apply();
         return;
       }
       // a fly-to gives way; an eased zoom in progress takes the new notch on board
@@ -2613,17 +2469,13 @@ void main() {
     const resetView = () => flyTo(W / 2, H / 2, fitK);
 
     // ---------- hit testing ----------
-    // What is under a point, on the CPU in screen and map coordinates, stacked as the SVG version's layers are: the
-    // labels on top (#labels), then the systems' hit circles (.hit in #map), then the territories (.terr-hit, under the
-    // systems in #map); among each, a later one in map.js's order is on top. Gateways, flags, the scale labels and the
-    // other text never take the pointer, as there (pointer-events: none). 142 circles, a few hundred label boxes and
-    // 9 polygons: a loop over them costs a few microseconds, less than any GPU picking would
+    // What is under a point, on the CPU: labels on top, then the systems' hit circles, then the territories; among
+    // each, a later one in drawing order is on top. Gateways, flags and other text never take the pointer. ~140
+    // circles, a few hundred label boxes and 9 polygons: a loop costs microseconds, less than GPU picking would
 
-    // the system whose label is under a point (client px), the topmost one, or null.
-    // A label's targets are its lines of text, the name's underline and the tick (map.css: .lb > span > span,
-    // .lt::after, .tk), each a box in screen px: its box in label px (TX.boxes), scaled by the label scale about the
-    // system's point and moved along its row with the marker. A hidden label (its rank at this zoom, the layer off)
-    // has none, as display: none takes them away; one fading out keeps them until it is gone
+    // the system whose label is under a point (client px), the topmost one, or null. A label's targets are its lines
+    // of text, the name's underline and the tick (TX.boxes, label px), scaled about the system's point and moved along
+    // its row. A hidden label has none; one fading out keeps them until it is gone
     function labelAt(cx, cy) {
       if (!visibleGroups.labels) return null;
       const now = performance.now(), ls = labelScale(view.k);
@@ -2635,8 +2487,8 @@ void main() {
         for (let j = 0; j < B.length; j += 5) {
           const bits = B[j + 4], bx = x + (bits & 1 ? ox : 0);
           let y0 = B[j + 1], y1 = B[j + 3];
-          if (bits & 2) { // a line of text: baseline y0, font size y1, its metrics rounded at the layout's device px
-            const sz = y1 * dpr; // (the label scale is a transform, after layout)
+          if (bits & 2) { // a line of text: baseline y0, font size y1; its ascent and descent rounded to device px
+            const sz = y1 * dpr;
             y1 = y0 + Math.round(TX.DESC * sz) / dpr;
             y0 -= Math.round(TX.ASC * sz) / dpr;
           }
@@ -2659,8 +2511,7 @@ void main() {
       }
       return inside;
     }
-    // ... or within d map units of its outline or a hole's: the border's band of .terr-hit. Its joins are taken
-    // round, where SVG's default is miter: the band reaches up to ~.9 px less far out at a right-angled corner
+    // ... or within d map units of its outline or a hole's: the border's band (round joins)
     function nearOutline(it, x, y, d) {
       const b = it.box;
       if (x < b[0] - d || x > b[2] + d || y < b[1] - d || y > b[3] + d) return false;
@@ -2676,11 +2527,8 @@ void main() {
       }
       return false;
     }
-    // what is under a point (client px), into `out` ({ kind, id }; kind null for nothing). A system: its label (only
-    // where labels show), or its hit circle in CSS px about where its marker is drawn (markers keep their size, and a
-    // row member's moves along its row; `hitR`, see ROWS above). A territory, while «границы» shows them: its fill or
-    // its border's band. Compared with the SVG version's elementFromPoint() on a grid of points, overview and zoomed
-    // in, they differ only within a pixel or two of a label's edge, where Chrome rounds the boxes it hit-tests
+    // what is under a point (client px), into `out` ({ kind, id }; kind null for nothing). A system: its label, or its
+    // hit circle in CSS px about its marker. A territory, while shown: its fill or its border's band
     function hitAt(cx, cy, out) {
       out.kind = null; out.id = null;
       const lb = labelAt(cx, cy);
@@ -2700,8 +2548,7 @@ void main() {
       return out;
     }
 
-    // map input is taken on `input`, as in the SVG version (on the site #view: the benchmark script dispatches its
-    // events there)
+    // ---------- input ----------
     input.addEventListener('wheel', e => {
       e.preventDefault();
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
@@ -2762,7 +2609,7 @@ void main() {
         view.k = nk;
         view.x = pinch.mid.x - (mx - rect.left - rect.width / 2) / nk;
         view.y = pinch.mid.y - (my - rect.top - rect.height / 2) / nk;
-        scheduleApply();
+        apply();
         return;
       }
       if (!drag) return;
@@ -2771,7 +2618,7 @@ void main() {
         moved = true;
         input.classList.add('dragging');
         try { input.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
-        setHover(null, null); // nothing is hovered while the map moves (the shell hides its card: hideTip() in map.js)
+        setHover(null, null); // nothing is hovered while the map moves
       }
       if (moved) {
         view.x = drag.vx - dx / view.k;
@@ -2780,7 +2627,7 @@ void main() {
         const cx = clamp(view.x, 0, W), cy = clamp(view.y, 0, H);
         if (cx !== view.x) { drag.x += (view.x - cx) * view.k; view.x = cx; }
         if (cy !== view.y) { drag.y += (view.y - cy) * view.k; view.y = cy; }
-        scheduleApply();
+        apply();
       }
     });
     const endPtr = e => {
@@ -2811,8 +2658,8 @@ void main() {
     const resetPtrs = () => { ptrs.clear(); pinch = null; drag = null; moved = false; input.classList.remove('dragging'); };
     addEventListener('blur', resetPtrs);
     document.addEventListener('visibilitychange', () => { if (document.hidden) resetPtrs(); });
-    // a click on the map is told with what is under it; the one brought by a drag's release is not (told by its time
-    // stamp; never a keyboard or script click), as map.js swallows it
+    // a click on the map is told with what is under it; the one a drag's release brings is not (known by its time
+    // stamp; never a keyboard or script click)
     input.addEventListener('click', e => {
       const own = e.isTrusted && e.detail > 0 && e.timeStamp - releasedAt < 500;
       releasedAt = -Infinity;
@@ -2829,10 +2676,9 @@ void main() {
       zoomAt(e.clientX, e.clientY, 2);
     });
 
-    // ---------- idle (as in map.js) ----------
-    // With nobody touching the map (or the window in the background) the decorative motion stops: the star twinkle
-    // and the markers' animations. Any mouse move, touch, wheel or key brings it back at once.
-    // The shell hears it as 'idle' (the site sets #app.idle, which pauses its CSS animations)
+    // ---------- idle ----------
+    // With nobody touching the map for IDLE_MS (or the window in the background) the decorative motion stops: the
+    // star twinkle and the markers' animations. Any input brings it back at once
     const IDLE_MS = 30000;
     let lastInput = performance.now(), idleTimer = 0;
     function checkIdle() {
@@ -2848,13 +2694,11 @@ void main() {
       if (!isNaN(spinFrom)) { spinMs += Math.max(0, performance.now() - spinFrom); spinFrom = NaN; }
       beatAt = NaN;
       invalidate();
-      emit('idle', { idle: true });
     }
     function wake() {
       lastInput = performance.now();
       if (!idle) return;
       idle = false;
-      emit('idle', { idle: false });
       idleTimer = setTimeout(checkIdle, IDLE_MS);
       invalidate();
     }
@@ -2874,8 +2718,7 @@ void main() {
       seedStars();
       apply();
     }
-    // `resize` already fires at most once a frame; a move to a screen of another pixel density may fire none.
-    // A shell that listens to resize too (the ?fps meter) does so after create(), so it sees the new canvas size
+    // a move to a screen of another pixel density may fire no resize: watchDpr() catches it
     addEventListener('resize', onResize);
     function watchDpr() {
       matchMedia(`(resolution: ${devicePixelRatio || 1}dppx)`).addEventListener('change', () => { onResize(); watchDpr(); }, { once: true });
@@ -2896,7 +2739,7 @@ void main() {
       zoomIn() { flyTo(view.x, view.y, view.k * 1.6, 300); },
       zoomOut() { flyTo(view.x, view.y, view.k / 1.6, 300); },
       reset() { resetView(); },
-      // flyTo(x, y, k, ms, done), or flyTo(id, k, ms, done) to a system (focusNode() in map.js)
+      // flyTo(x, y, k, ms, done), or flyTo(id, k, ms, done) to a system
       flyTo(a, b, c, d, e) {
         if (typeof a !== 'string') { flyTo(a, b, c, d, e); return true; }
         const n = nodeById.get(a);
@@ -2914,7 +2757,6 @@ void main() {
         if (o.systems !== undefined) { litIds = new Set(o.systems || []); refreshSystems(); }
         if (o.faction !== undefined) setHlFaction(o.faction || null);
       },
-      dim(o) { if (o && o.systems !== undefined) { dimIds = new Set(o.systems || []); refreshSystems(); } },
       focus(o) {
         if (!o) return;
         if (o.faction !== undefined) focusFaction = o.faction || null;
@@ -2931,8 +2773,7 @@ void main() {
       hitAt(cx, cy) { const r = hitAt(cx, cy, { kind: null, id: null }); return { kind: r.kind, id: r.id }; },
       inTerritory(id, x, y) { const it = terrs.find(t => t.t.id === id); return !!it && inFill(it, x, y); },
       mapToScreen(x, y) { return { x: rect.left + rect.width / 2 + (x - view.x) * view.k, y: rect.top + rect.height / 2 + (y - view.y) * view.k }; },
-      screenToMap(cx, cy) { return screenToMap(cx, cy); },
-      // at the system's point (as anchorOf() in map.js), a row member where its marker is
+      // where the system's marker is drawn (a row member is moved along its row)
       screenOf(id) {
         const n = nodeById.get(id), m = markOf.get(id);
         if (!n) return null;
@@ -2940,11 +2781,15 @@ void main() {
       },
       view() { return { x: view.x, y: view.y, k: view.k }; },
       fitK() { return fitK; },
-      requestRender() { invalidate(); },
       on(name, fn) { (handlers[name] || (handlers[name] = new Set())).add(fn); return this; },
       off(name, fn) { if (handlers[name]) handlers[name].delete(fn); return this; },
     };
   }
 
-  window.MapCore = { create };
+  // a legend icon: the marker's still look (no pulse), painted with Canvas2D in CSS px about the context's origin
+  function drawMarker(ctx, n, font = 'monospace') {
+    for (const p of markerParts(n, font).parts) if (p.anim !== 'pulse') p.draw(ctx);
+  }
+
+  window.MapCore = { create, drawMarker };
 })();

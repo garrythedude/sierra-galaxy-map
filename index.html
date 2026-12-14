@@ -10,18 +10,53 @@
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#05060a">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/map.css?v=4c5f5435">
+  <!-- Loading screen: styled inline so it shows at once; the stylesheet is in <body> so it does not block it -->
+  <style>
+    html { background: #05060a; color-scheme: dark; }
+    body { margin: 0; overflow: hidden; }
+    #loading {
+      position: fixed; inset: 0; z-index: 100; display: grid; place-content: center; justify-items: center; gap: 14px;
+      background: #05060a; color: #8a96ad; text-align: center; padding: 24px;
+      font: 12px/1.45 "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+      transition: opacity .25s ease-out;
+    }
+    #loading p { margin: 0; letter-spacing: .04em; }
+    #loading i {
+      width: 26px; height: 26px; border-radius: 50%;
+      border: 2px solid rgba(255, 216, 0, .16); border-top-color: #ffd800;
+      animation: loading-spin .9s linear infinite;
+    }
+    #loading.failed i { display: none; }
+    #loading.done { opacity: 0; pointer-events: none; }
+    @keyframes loading-spin { to { transform: rotate(1turn); } }
+    @keyframes loading-pulse { 50% { opacity: .35; } }
+    @media (prefers-reduced-motion: reduce) {
+      #loading { transition: none; }
+      #loading i { animation: loading-pulse 1.6s ease-in-out infinite; }
+    }
+  </style>
+  <noscript><style>#loading { display: none; }</style></noscript>
 </head>
 <body>
+  <div id="loading" role="status"><i></i><p>Загрузка карты…</p></div>
+  <script>
+    // a script that failed to load or threw before the first frame: the loading screen says so and stays
+    (() => {
+      const box = document.getElementById('loading');
+      function fail(e) {
+        if (e.target !== window && !(e.target instanceof HTMLScriptElement)) return; // an image, a stylesheet: not fatal
+        if (!box.isConnected || box.classList.contains('done')) return;
+        box.classList.add('failed');
+        box.lastChild.textContent = 'Не удалось запустить карту. Попробуйте обновить страницу.';
+      }
+      addEventListener('error', fail, true); // capture: a script's load error does not bubble
+      addEventListener('unhandledrejection', fail);
+    })();
+  </script>
+  <link rel="stylesheet" href="css/map.css?v=3aa2f5f1">
   <div id="app">
     <div id="view">
-      <canvas id="stars" aria-hidden="true"></canvas>
-      <!-- stacked layers, bottom to top (see js/map.js) -->
-      <svg id="map-bg" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
-      <svg id="map-deco" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
-      <svg id="map-gw" class="layer" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
-      <svg id="map" class="layer" role="application" aria-label="Галактическая карта" xmlns="http://www.w3.org/2000/svg"></svg>
-      <div id="labels" class="layer" aria-hidden="true"></div>
+      <canvas id="gl" role="img" aria-label="Галактическая карта"></canvas>
     </div>
 
     <header class="panel top">
@@ -72,13 +107,14 @@
       <h2>О карте</h2>
       <p>Интерактивная версия галактической карты из лора <b>SierraBay12</b>. Наведите курсор на систему или территорию, чтобы увидеть краткую справку. Клик по системе закрепляет карточку, из неё можно открыть статью на <a href="https://sierra.celadon.pro/" target="_blank" rel="noopener">вики Sierra</a>. Закрыть карточку можно крестиком в её углу или кликом по пустому космосу.</p>
       <p>Чтобы поделиться системой, нажмите кнопку копирования в правом верхнем углу её карточки: ссылка будет с якорем системы, например <code>#sirius</code>.</p>
-      <p>Лор и исходная карта распространяются по лицензии Baystation12 и SierraBay12.</p>
+      <p>Лор и исходная карта распространяются по лицензии <a href="https://github.com/Baystation12/Baystation12" target="_blank" rel="noopener">Baystation12</a> и <a href="https://github.com/SierraBay/SierraBay12" target="_blank" rel="noopener">SierraBay12</a>.</p>
       <form method="dialog"><button>Закрыть</button></form>
     </dialog>
   </div>
 
   <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
   <script src="data/map-data.js?v=32e1a6ef"></script>
-  <script src="js/map.js?v=8d47a268"></script>
+  <script src="js/gl-core.js?v=9a440d93"></script>
+  <script src="js/site-shell.js?v=ab55a636"></script>
 </body>
 </html>

@@ -623,6 +623,18 @@
   // about
   const about = document.getElementById('about');
   document.getElementById('about-btn').onclick = () => (about.showModal ? about.showModal() : about.setAttribute('open', ''));
+  // a click on the backdrop closes it: the backdrop's clicks come to the dialog itself, outside its box. Both ends
+  // of the click must be outside, so a text selection dragged out of the card does not close it
+  let downOutside = false;
+  const outside = e => {
+    const r = about.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  about.addEventListener('pointerdown', e => { downOutside = e.target === about && outside(e); });
+  about.addEventListener('click', e => {
+    if (downOutside && e.target === about && outside(e) && about.close) about.close();
+    downOutside = false;
+  });
   // the FPS meter's switch: it writes ?fps into the address, so the link with the meter on can be shared
   const fpsBtn = document.getElementById('fps-toggle');
   function showFpsBtn(on) {

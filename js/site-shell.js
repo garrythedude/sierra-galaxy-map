@@ -5,13 +5,14 @@
   'use strict';
 
   // ---------- build number in the header ----------
-  // the site is published from main as it is, so its build is main's commit count (asked from GitHub, kept for 10 min)
+  // the build is main's commit count: tools/build.js writes it into the page (window.MAP_BUILD); the page as it is
+  // in the repository asks GitHub for it instead and keeps the answer for 10 min
   (async () => {
     const el = document.getElementById('build');
     const KEY = 'build-v1', TTL = 10 * 60e3;
-    let b = null;
-    try { b = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* no storage */ }
-    if (!b || Date.now() - b.at > TTL) {
+    let b = window.MAP_BUILD || null;
+    if (!b) try { b = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* no storage */ }
+    if (!window.MAP_BUILD && (!b || Date.now() - b.at > TTL)) {
       try {
         const r = await fetch('https://api.github.com/repos/garrythedude/sierra-galaxy-map/commits?sha=main&per_page=1');
         if (!r.ok) throw r.status;
@@ -31,7 +32,12 @@
   await (document.fonts && document.fonts.ready);
   const FONT = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace';
 
-  const D = window.MAP_DATA;
+  // the build (tools/build.js) puts the data into the page; the page as it is in the repository loads data/*.json
+  let D = window.MAP_DATA;
+  if (!D) {
+    const { schema, col } = await MapData.load('data/');
+    D = window.MAP_DATA = MapData.assemble(col, schema);
+  }
   const app = document.getElementById('app');
   const view$ = document.getElementById('view');
   const canvas = document.getElementById('gl');
@@ -66,7 +72,7 @@
   }
   const wikiTitle = t => (t ? t.replace(/_/g, ' ').replace('#', ' → ') : '');
 
-  // input is taken on #view, not the canvas: tools/perf-bench.js dispatches its events there
+  // input is taken on #view, not the canvas, so a benchmark can dispatch its events there
   const map = MapCore.create(canvas, D, { antialias: AA, input: view$, font: FONT, motion });
   if (!map) { fallback(); loaded(); return; }
   map.on('frame', function first(e) {
@@ -227,6 +233,23 @@
         : `Система: ${f.full}.`;
     }
     if (desc) h('p', 't-desc', desc, box);
+    // the system's populated worlds; on a pinned card those with an article are links
+    if (kind === 'node' && obj.worlds && obj.worlds.length) {
+      const p = h('p', 't-worlds', null, box);
+      h('span', 't-worlds-h', 'Заселённые миры: ', p);
+      obj.worlds.forEach((w, i) => {
+        if (i) p.append(' • ');
+        const u = wikiUrl(w.wiki);
+        if (u) {
+          const a = h('a', null, w.name, p);
+          a.href = u; a.target = '_blank'; a.rel = 'noopener';
+          a.title = wikiTitle(w.wiki);
+          if (!isPinned) a.tabIndex = -1;
+        } else {
+          h('span', null, w.name, p);
+        }
+      });
+    }
     const foot = h('div', 't-foot', null, box);
     // the wiki link is on a hover card too; it becomes clickable once the card is pinned
     if (url) {

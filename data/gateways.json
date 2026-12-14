@@ -1,0 +1,192 @@
+{
+  "gateways": [
+    {
+      "a": "altair",
+      "b": "gilgamesh",
+      "kind": "working"
+    },
+    {
+      "a": "altair",
+      "b": "vega",
+      "kind": "working"
+    },
+    {
+      "a": "d-pavonis",
+      "b": "copernicus",
+      "kind": "closed"
+    },
+    {
+      "a": "d-pavonis",
+      "b": "moghes",
+      "kind": "closed"
+    },
+    {
+      "a": "d-pavonis",
+      "b": "sirius",
+      "kind": "closed"
+    },
+    {
+      "a": "denebola",
+      "b": "d-pavonis",
+      "kind": "closed"
+    },
+    {
+      "a": "denebola",
+      "b": "lordania",
+      "kind": "working"
+    },
+    {
+      "a": "galilei",
+      "b": "altair",
+      "kind": "working"
+    },
+    {
+      "a": "galilei",
+      "b": "gilgamesh",
+      "kind": "working"
+    },
+    {
+      "a": "galilei",
+      "b": "kruger",
+      "kind": "working"
+    },
+    {
+      "a": "helios",
+      "b": "galilei",
+      "kind": "working"
+    },
+    {
+      "a": "helios",
+      "b": "kernel",
+      "kind": "working"
+    },
+    {
+      "a": "helios",
+      "b": "moghes",
+      "kind": "working"
+    },
+    {
+      "a": "helios",
+      "b": "partheno",
+      "kind": "working"
+    },
+    {
+      "a": "helios",
+      "b": "sirius",
+      "kind": "working"
+    },
+    {
+      "a": "helios",
+      "b": "sol",
+      "kind": "working"
+    },
+    {
+      "a": "kruger",
+      "b": "altair",
+      "kind": "working"
+    },
+    {
+      "a": "lordania",
+      "b": "d-pavonis",
+      "kind": "closed"
+    },
+    {
+      "a": "moghes",
+      "b": "sirius",
+      "kind": "working"
+    },
+    {
+      "a": "nyx",
+      "b": "van-maanens-star",
+      "kind": "working"
+    },
+    {
+      "a": "procyon",
+      "b": "sirius",
+      "kind": "working"
+    },
+    {
+      "a": "siirahn-ir",
+      "b": "zamsiin-ir",
+      "kind": "working"
+    },
+    {
+      "a": "sirius",
+      "b": "sol",
+      "kind": "working"
+    },
+    {
+      "a": "t-ceti",
+      "b": "galilei",
+      "kind": "working"
+    },
+    {
+      "a": "t-ceti",
+      "b": "kruger",
+      "kind": "working"
+    },
+    {
+      "a": "t-ceti",
+      "b": "sol",
+      "kind": "working"
+    },
+    {
+      "a": "t-ceti",
+      "b": "van-maanens-star",
+      "kind": "working"
+    },
+    {
+      "a": "theia",
+      "b": "nyx",
+      "kind": "working"
+    },
+    {
+      "a": "theia",
+      "b": "t-ceti",
+      "kind": "working"
+    },
+    {
+      "a": "theia",
+      "b": "van-maanens-star",
+      "kind": "working"
+    },
+    {
+      "a": "valy",
+      "b": "galilei",
+      "kind": "working"
+    },
+    {
+      "a": "valy",
+      "b": "gilgamesh",
+      "kind": "working"
+    },
+    {
+      "a": "victors-star",
+      "b": "helios",
+      "kind": "working"
+    },
+    {
+      "a": "victors-star",
+      "b": "kernel",
+      "kind": "working"
+    },
+    {
+      "a": "victors-star",
+      "b": "partheno",
+      "kind": "working"
+    },
+    {
+      "a": "victors-star",
+      "b": "zamsiin-ir",
+      "kind": "working"
+    }
+  ],
+  "stubs": [
+    {
+      "a": "alkidr",
+      "to": [2, 512],
+      "kind": "unstable",
+      "note": "?"
+    }
+  ]
+}

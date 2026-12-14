@@ -1,0 +1,48 @@
+# Builds the site from data/*.json and the sources (node tools/build.js) and publishes dist/ to GitHub Pages.
+# Needs Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# A build with errors in the data publishes nothing: the site keeps its last version.
+name: Site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number in the header is main's commit count
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the data
+        run: node tools/check.js
+      - name: Build
+        run: node tools/build.js
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

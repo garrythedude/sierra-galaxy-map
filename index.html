@@ -53,7 +53,7 @@
       addEventListener('unhandledrejection', fail);
     })();
   </script>
-  <link rel="stylesheet" href="css/map.css?v=a42fef9d">
+  <link rel="stylesheet" href="css/map.css">
   <div id="app">
     <div id="view">
       <canvas id="gl" role="img" aria-label="Галактическая карта"></canvas>
@@ -107,7 +107,7 @@
       <h2>О карте</h2>
       <p>Интерактивная версия галактической карты из лора <b>SierraBay12</b>. Наведите курсор на систему или территорию, чтобы увидеть краткую справку. Клик по системе закрепляет карточку, из неё можно открыть статью на <a href="https://sierra.celadon.pro/" target="_blank" rel="noopener">вики Sierra</a>. Закрыть карточку можно крестиком в её углу или кликом по пустому космосу.</p>
       <p>Чтобы поделиться системой, нажмите кнопку копирования в правом верхнем углу её карточки: ссылка будет с якорем системы, например <code>#sirius</code>.</p>
-      <p>Лор и исходная карта распространяются по лицензии <a href="https://github.com/Baystation12/Baystation12" target="_blank" rel="noopener">Baystation12</a> и <a href="https://github.com/SierraBay/SierraBay12" target="_blank" rel="noopener">SierraBay12</a>.</p>
+      <p>Лор и исходная карта — авторов <a href="https://github.com/Baystation12/Baystation12" target="_blank" rel="noopener">Baystation12</a> и <a href="https://github.com/SierraBay/SierraBay12" target="_blank" rel="noopener">SierraBay12</a>. Данные и тексты карты распространяются по лицензии <a href="https://creativecommons.org/licenses/by-sa/3.0/deed.ru" target="_blank" rel="noopener">CC BY-SA 3.0</a>, код — по <a href="https://github.com/garrythedude/sierra-galaxy-map/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>. <a href="https://github.com/garrythedude/sierra-galaxy-map" target="_blank" rel="noopener">Исходный код</a>.</p>
       <form method="dialog" class="dlg-actions">
         <button type="button" id="fps-toggle" class="secondary" aria-pressed="false">Показать счётчик FPS</button>
         <button>Закрыть</button>
@@ -116,8 +116,10 @@
   </div>
 
   <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
-  <script src="data/map-data.js?v=9c1a31d0"></script>
-  <script src="js/gl-core.js?v=9a440d93"></script>
-  <script src="js/site-shell.js?v=f67046aa"></script>
+  <!-- the page as it is in the repository: it loads data/*.json itself; tools/build.js inlines all of this into one file -->
+  <script src="js/geometry.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/gl-core.js"></script>
+  <script src="js/site-shell.js"></script>
 </body>
 </html>

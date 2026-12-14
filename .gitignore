@@ -4,7 +4,10 @@ __pycache__/
 *.raw
 *.pyc
 
+# the build's output (tools/build.js); GitHub Actions builds it again for Pages
+dist/
+
 # local maintenance only (not needed by the site)
 reference/
-tools/
 docs/
+tools/byond-test/

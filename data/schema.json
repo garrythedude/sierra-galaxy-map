@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "about": "The map's data schema: fields, types, character limits and geometry constants. The site, the editor and the checks all work from it (js/data.js). Fields are listed in the order they are written to the files. label is a field's name in English (tools, CI), labelRu in Russian (the editor).",
+  "map": {
+    "size": [1200, 1200],
+    "wikiHost": "sierra.celadon.pro",
+    "wikiBase": "https://sierra.celadon.pro/index.php/"
+  },
+  "geometry": {
+    "gap": 4,
+    "gapTolerance": 0.1,
+    "minSystemDistance": 4,
+    "minBorderToSystem": 2,
+    "grid": 0.5,
+    "precision": 0.01,
+    "about": "gap: the space between the borders of different territories (and the offset of a frontier's parallel); minSystemDistance: between system centres; minBorderToSystem: from a border to a system's centre; grid: the editor's grid snap step; precision: of stored coordinates."
+  },
+  "files": {
+    "factions": {
+      "file": "factions.json",
+      "order": "file",
+      "about": "Factions. The order in the file is the order in the legend.",
+      "fields": {
+        "id": { "type": "id", "required": true },
+        "name": { "type": "line", "max": 20, "required": true, "label": "Short name", "labelRu": "Короткое имя" },
+        "full": { "type": "line", "max": 60, "required": true, "label": "Full name", "labelRu": "Полное имя" },
+        "color": { "type": "color", "required": true, "label": "Colour", "labelRu": "Цвет" },
+        "desc": { "type": "text", "max": 160, "required": true, "label": "Description", "labelRu": "Описание" },
+        "wiki": { "type": "wiki", "max": 100, "label": "Wiki article", "labelRu": "Статья вики" }
+      }
+    },
+    "territories": {
+      "file": "territories.json",
+      "order": "id",
+      "about": "Territories. A vertex is [x, y] or [x, y, \"label\"]; labels mark the ends of the leading side of a frontier. The following side is {\"follow\": id, \"from\": label, \"to\": label}; the follower's vertices on either side of it are the ends of the parallel.",
+      "fields": {
+        "id": { "type": "id", "required": true },
+        "faction": { "type": "ref", "to": "factions", "required": true, "label": "Faction", "labelRu": "Фракция" },
+        "name": { "type": "line", "max": 60, "required": true, "label": "Name", "labelRu": "Название" },
+        "wiki": { "type": "wiki", "max": 100, "label": "Wiki article", "labelRu": "Статья вики" },
+        "dashed": { "type": "flag", "label": "Dashed border", "labelRu": "Пунктирная граница" },
+        "points": { "type": "ring", "required": true, "label": "Outline", "labelRu": "Контур" },
+        "holes": { "type": "rings", "label": "Holes", "labelRu": "Вырезы" }
+      }
+    },
+    "systems": {
+      "file": "systems.json",
+      "order": "id",
+      "about": "Star systems. An id never changes: SierraBay12 refers to it (homeworlds.json).",
+      "fields": {
+        "id": { "type": "id", "required": true },
+        "name": { "type": "line", "max": 24, "required": true, "label": "Name (Latin, as on the map)", "labelRu": "Название (латиница, как на карте)" },
+        "ru": { "type": "line", "max": 24, "label": "Russian name", "labelRu": "Русское название" },
+        "faction": { "type": "ref", "to": "factions", "required": true, "label": "Faction", "labelRu": "Фракция" },
+        "type": { "type": "enum", "values": ["populated", "empty", "known", "dead", "capital", "blackhole", "gestalt", "unknown-capital"], "required": true, "label": "Type", "labelRu": "Тип" },
+        "mult": { "type": "enum", "values": [1, 2, 3], "required": true, "label": "Star multiplicity", "labelRu": "Кратность звезды" },
+        "kind": { "type": "enum", "values": ["system", "capital", "special"], "required": true, "label": "Marker kind", "labelRu": "Вид маркера" },
+        "label": { "type": "enum", "values": ["a", "b"], "required": true, "label": "Name placement: a above, b below", "labelRu": "Подпись: a — над, b — под" },
+        "x": { "type": "coord", "required": true },
+        "y": { "type": "coord", "required": true },
+        "aff": { "type": "lines", "max": 20, "maxItems": 3, "label": "Faction caption", "labelRu": "Подпись фракции" },
+        "affAbove": { "type": "flag", "label": "Faction caption above the name", "labelRu": "Подпись фракции над названием" },
+        "nolabel": { "type": "flag", "label": "No name label", "labelRu": "Без подписи" },
+        "dyson": { "type": "flag", "label": "Dyson sphere", "labelRu": "Сфера Дайсона" },
+        "wiki": { "type": "wiki", "max": 100, "label": "Wiki article", "labelRu": "Статья вики" },
+        "desc": { "type": "text", "max": 240, "label": "Description", "labelRu": "Описание" },
+        "worlds": {
+          "type": "list", "maxItems": 12, "label": "Populated worlds", "labelRu": "Заселённые миры",
+          "item": {
+            "name": { "type": "line", "max": 32, "required": true, "label": "World", "labelRu": "Мир" },
+            "wiki": { "type": "wiki", "max": 100, "label": "Wiki article", "labelRu": "Статья вики" }
+          }
+        }
+      }
+    },
+    "gateways": {
+      "file": "gateways.json",
+      "key": "gateways",
+      "order": "ab",
+      "about": "Gateways between two systems.",
+      "fields": {
+        "a": { "type": "ref", "to": "systems", "required": true },
+        "b": { "type": "ref", "to": "systems", "required": true },
+        "kind": { "type": "enum", "values": ["working", "closed", "unstable"], "required": true, "label": "Status", "labelRu": "Статус" }
+      }
+    },
+    "stubs": {
+      "file": "gateways.json",
+      "key": "stubs",
+      "order": "a",
+      "about": "Dead-end gateways: from a system into open space.",
+      "fields": {
+        "a": { "type": "ref", "to": "systems", "required": true },
+        "to": { "type": "point", "required": true },
+        "kind": { "type": "enum", "values": ["working", "closed", "unstable"], "required": true, "label": "Status", "labelRu": "Статус" },
+        "note": { "type": "line", "max": 24, "label": "Caption", "labelRu": "Подпись" }
+      }
+    }
+  }
+}

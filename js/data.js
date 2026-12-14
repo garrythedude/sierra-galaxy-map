@@ -1,0 +1,422 @@
+/* Galactic map of SierraBay12 — the map's data files (data/*.json): loading, checking against data/schema.json,
+   writing in their stable form and putting together the object the map core draws (window.MAP_DATA).
+   Shared by the site, the editor, the build and the checks (tools/build.js, tools/check.js) and the game.
+
+   Collections and their files (data/schema.json, "files"):
+     factions    factions.json     an array, in legend order
+     territories territories.json  an array, sorted by id
+     systems     systems.json      an array, sorted by id
+     gateways    gateways.json     {"gateways": [...], "stubs": [...]}, sorted by their ends
+     stubs       gateways.json
+
+   Works as a classic script (window.MapData, needs js/geometry.js before it) and as a CommonJS module. */
+(function (root, factory) {
+  'use strict';
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./geometry.js'));
+  else root.MapData = factory(root.MapGeometry);
+})(typeof self !== 'undefined' ? self : this, function (G) {
+  'use strict';
+
+  const COLLECTIONS = ['factions', 'territories', 'systems', 'gateways', 'stubs'];
+  const FILES = ['factions.json', 'territories.json', 'systems.json', 'gateways.json'];
+  const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const LABEL_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const COLOR_RE = /^#[0-9a-f]{6}$/;
+  // control characters, line and paragraph separators: the texts are one plain paragraph
+  const hasCtrl = t => [...t].some(c => {
+    const n = c.codePointAt(0);
+    return n < 32 || (n >= 127 && n < 160) || n === 0x2028 || n === 0x2029;
+  });
+  // a message in two languages: en for the tools and the CI (GitHub), ru for the editor
+  const M = (en, ru) => ({ en, ru });
+  const len = s => [...s].length; // in characters, not UTF-16 units
+
+  // ---------- plain text and wiki links ----------
+  // one paragraph: runs of whitespace (line breaks too) become one space, none at the ends
+  const cleanText = s => String(s).replace(/\s+/g, ' ').trim();
+
+  // A wiki link as typed: a page title or a full address on the wiki's host. Returns { title } in the stored
+  // form (spaces as underscores, first letter capital, "#section" kept), { title: null } for an empty field,
+  // or { error: { en, ru } } for another site or something that is not a link.
+  function normalizeWiki(input, schema) {
+    const host = schema.map.wikiHost;
+    let s = cleanText(input == null ? '' : input);
+    if (!s) return { title: null };
+    let title = s;
+    const looksUrl = /^[a-z][a-z0-9+.-]*:/i.test(s) || /^\/\//.test(s) || /^[\w-]+(\.[\w-]+)+\//.test(s);
+    if (looksUrl) {
+      let u;
+      try { u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : 'https://' + s.replace(/^\/\//, '')); } catch (e) { return { error: M('this is not a page address', 'это не адрес страницы') }; }
+      if (!/^https?:$/.test(u.protocol)) return { error: M('the link must lead to ' + host, 'ссылка должна вести на ' + host) };
+      if (u.hostname.replace(/^www\./, '') !== host) return { error: M('links to ' + host + ' only', 'ссылки только на ' + host) };
+      let path = null;
+      if (u.searchParams.get('title')) path = u.searchParams.get('title');
+      else {
+        const m = /^\/(?:index\.php|wiki)\/(.+)$/.exec(u.pathname);
+        if (m) path = m[1];
+      }
+      if (!path) return { error: M('this is not the address of a wiki article', 'это не адрес статьи вики') };
+      try { title = decodeURIComponent(path.replace(/\+/g, u.searchParams.get('title') ? ' ' : '+')); } catch (e) { title = path; }
+      if (u.hash.length > 1) {
+        let frag = u.hash.slice(1);
+        try { frag = decodeURIComponent(frag); } catch (e) { /* as is */ }
+        title += '#' + frag;
+      }
+    }
+    let [page, ...rest] = title.split('#');
+    let frag = rest.join('#');
+    const tidy = t => t.replace(/[\s_]+/g, '_').replace(/^_+|_+$/g, '');
+    page = tidy(page);
+    frag = tidy(frag);
+    if (!page) return { error: M('no article title', 'нет названия статьи') };
+    if (/[<>[\]{}|]/.test(page) || hasCtrl(page)) return { error: M('characters not allowed in an article title', 'недопустимые символы в названии статьи') };
+    page = page[0].toUpperCase() + page.slice(1); // MediaWiki: the first letter of a title is always capital
+    return { title: frag ? page + '#' + frag : page };
+  }
+  function wikiUrl(title, schema) {
+    if (!title) return null;
+    const [page, ...rest] = title.split('#');
+    let u = schema.map.wikiBase + encodeURIComponent(page.replace(/ /g, '_')).replace(/%2F/gi, '/');
+    if (rest.length) u += '#' + encodeURIComponent(rest.join('#').replace(/ /g, '_'));
+    return u;
+  }
+
+  // ---------- files <-> collections ----------
+  // parsed file contents { 'factions.json': value, ... } -> { factions: [...], ..., stubs: [...] }
+  function fromFiles(files, schema) {
+    const out = {};
+    for (const name of COLLECTIONS) {
+      const spec = schema.files[name], v = files[spec.file];
+      out[name] = spec.key ? (v && v[spec.key]) : v;
+    }
+    return out;
+  }
+
+  // keys in schema order (unknown keys last, in their own order); nested objects too
+  function orderKeys(obj, fields) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
+    const out = {};
+    for (const k of Object.keys(fields)) if (k in obj) out[k] = obj[k];
+    for (const k of Object.keys(obj)) if (!(k in out)) out[k] = obj[k];
+    for (const [k, f] of Object.entries(fields)) {
+      if (f.type === 'list' && Array.isArray(out[k])) out[k] = out[k].map(it => orderKeys(it, f.item));
+      if ((f.type === 'ring') && Array.isArray(out[k])) out[k] = out[k].map(orderVertex);
+      if ((f.type === 'rings') && Array.isArray(out[k])) out[k] = out[k].map(r => (Array.isArray(r) ? r.map(orderVertex) : r));
+    }
+    return out;
+  }
+  const orderVertex = p => (G.isFollow(p) ? orderKeys(p, { follow: 1, from: 1, to: 1 }) : p);
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const SORTS = {
+    file: null,
+    id: (a, b) => cmp(a.id, b.id),
+    ab: (a, b) => cmp(a.a, b.a) || cmp(a.b, b.b),
+    a: (a, b) => cmp(a.a, b.a) || cmp(JSON.stringify(a.to), JSON.stringify(b.to)),
+  };
+  // the collections in their stored order, keys in schema order: what stringify writes
+  function canonical(col, schema) {
+    const out = {};
+    for (const name of COLLECTIONS) {
+      const spec = schema.files[name];
+      let arr = Array.isArray(col[name]) ? col[name].map(o => orderKeys(o, spec.fields)) : col[name];
+      if (Array.isArray(arr) && SORTS[spec.order]) arr = arr.slice().sort(SORTS[spec.order]);
+      out[name] = arr;
+    }
+    return out;
+  }
+
+  // Stable JSON: two-space indent; every object of a collection on its own lines, one key per line; a list of
+  // lists or objects one element per line; numbers, strings and flat lists inline. So a change shows in a diff as
+  // the lines of the one object and field it touched.
+  function stringifyValue(v, ind) {
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    const flat = x => x === null || typeof x !== 'object' || (Array.isArray(x) && x.every(y => y === null || typeof y !== 'object'));
+    if (Array.isArray(v)) {
+      if (!v.length) return '[]';
+      if (v.every(x => x === null || typeof x !== 'object')) return '[' + v.map(x => JSON.stringify(x)).join(', ') + ']';
+      const pad = ind + '  ';
+      return '[\n' + v.map(x => pad + stringifyValue(x, pad)).join(',\n') + '\n' + ind + ']';
+    }
+    const keys = Object.keys(v);
+    if (!keys.length) return '{}';
+    if (keys.every(k => flat(v[k]))) return '{ ' + keys.map(k => JSON.stringify(k) + ': ' + stringifyValue(v[k], ind)).join(', ') + ' }';
+    return stringifyObject(v, ind);
+  }
+  function stringifyObject(v, ind) {
+    const pad = ind + '  ';
+    return '{\n' + Object.keys(v).map(k => pad + JSON.stringify(k) + ': ' + stringifyValue(v[k], pad)).join(',\n') + '\n' + ind + '}';
+  }
+  function stringifyCollection(arr) {
+    if (!Array.isArray(arr) || !arr.length) return '[]';
+    return '[\n' + arr.map(o => '  ' + (o && typeof o === 'object' && !Array.isArray(o) ? stringifyObject(o, '  ') : stringifyValue(o, '  '))).join(',\n') + '\n]';
+  }
+  // collections -> { 'factions.json': text, ... } in the stable form, each text ending with a newline
+  function toFiles(col, schema) {
+    const c = canonical(col, schema), out = {};
+    for (const name of COLLECTIONS) {
+      const spec = schema.files[name];
+      if (spec.key) (out[spec.file] = out[spec.file] || {})[spec.key] = c[name];
+      else out[spec.file] = c[name];
+    }
+    const text = {};
+    for (const [file, v] of Object.entries(out)) {
+      if (Array.isArray(v)) text[file] = stringifyCollection(v) + '\n';
+      else text[file] = '{\n' + Object.keys(v).map(k => '  ' + JSON.stringify(k) + ': ' + stringifyCollection(v[k]).replace(/\n/g, '\n  ')).join(',\n') + '\n}\n';
+    }
+    return text;
+  }
+
+  // ---------- what the map core draws ----------
+  // territory id -> its rings (outline first, then holes) with every frontier expanded; throws G.FrontierError
+  function territoryRings(col, schema) {
+    const byId = Object.fromEntries((col.territories || []).map(t => [t.id, t]));
+    const gap = schema.geometry.gap, out = {};
+    for (const t of col.territories || []) {
+      out[t.id] = [G.expandRing(t.points, byId, gap, t.id), ...(t.holes || []).map(h => G.expandRing(h, byId, gap, t.id))];
+    }
+    return out;
+  }
+  // collections -> window.MAP_DATA: { size, wikiBase, factions, territories, nodes, gateways, stubs }
+  function assemble(col, schema) {
+    const rings = territoryRings(col, schema);
+    return {
+      size: schema.map.size.slice(),
+      wikiBase: schema.map.wikiBase,
+      factions: col.factions.map(f => Object.assign({}, f)),
+      territories: col.territories.map(t => {
+        const o = Object.assign({}, t, { points: rings[t.id][0] });
+        if (t.holes) o.holes = rings[t.id].slice(1);
+        return o;
+      }),
+      nodes: col.systems.map(s => Object.assign({}, s)),
+      gateways: col.gateways.map(g => Object.assign({}, g)),
+      stubs: col.stubs.map(s => Object.assign({}, s)),
+    };
+  }
+
+  // ---------- checks ----------
+  // Every message comes in two languages: `msg` in English (the tools, the CI, everything on GitHub) and `ru` in
+  // Russian (the editor). M(en, ru) makes such a pair; a field's name is a pair too, from the schema's label/labelRu.
+  const fieldName = (k, f) => M(f.label || k, f.labelRu || f.label || k);
+  const sub = (ctx, name) => (ctx ? M(`${ctx.en}, ${name.en}`, `${ctx.ru}, ${name.ru}`) : name);
+
+  // { errors: [...], warnings: [...] }; each { file, id, field, msg, ru }. format() makes a line of one.
+  function validate(col, schema) {
+    const errors = [], warnings = [];
+    const geo = schema.geometry, [W, H] = schema.map.size;
+    const where = (name, obj, i) => ({ file: schema.files[name].file, id: obj && typeof obj === 'object' && obj.id ? obj.id : (name === 'gateways' || name === 'stubs') && obj ? [obj.a, obj.b || (obj.to && obj.to.join(','))].filter(Boolean).join(' — ') : '#' + (i + 1) });
+    const err = (w, field, m) => errors.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }));
+    const warn = (w, field, m) => warnings.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }));
+    const ids = {};
+    for (const name of COLLECTIONS) {
+      if (!Array.isArray(col[name])) { err({ file: schema.files[name].file, id: '' }, name, M('must be a list', 'должен быть список')); col = Object.assign({}, col, { [name]: [] }); }
+      if (schema.files[name].fields.id) ids[name] = new Set(col[name].filter(o => o && typeof o.id === 'string').map(o => o.id));
+    }
+    const onGrid = x => Math.abs(x / geo.precision - Math.round(x / geo.precision)) < 1e-6;
+    const coordOk = (v, max) => typeof v === 'number' && isFinite(v) && v >= 0 && v <= max && onGrid(v);
+    const tooLong = (n, v, max) => M(`${n.en}: ${len(v)} characters, at most ${max}`, `${n.ru}: ${len(v)} символов, можно не больше ${max}`);
+
+    function checkField(w, k, f, v, nm) {
+      const n = nm || fieldName(k, f);
+      switch (f.type) {
+        case 'id':
+          if (typeof v !== 'string' || !ID_RE.test(v) || v.length > 40) err(w, k, M(`id "${v}": lowercase Latin letters, digits and hyphens only, up to 40 characters`, `id «${v}»: только строчные латинские буквы, цифры и дефисы, до 40 символов`));
+          break;
+        case 'line': case 'text':
+          if (typeof v !== 'string') { err(w, k, M(`${n.en}: must be a string`, `${n.ru}: должна быть строка`)); break; }
+          if (!v) err(w, k, M(`${n.en}: empty value; remove the field or fill it in`, `${n.ru}: пустое значение — уберите поле или заполните его`));
+          else if (hasCtrl(v) || v !== cleanText(v)) err(w, k, M(`${n.en}: one paragraph, without line breaks, double spaces or spaces at the ends`, `${n.ru}: один абзац без переносов строк, двойных пробелов и пробелов по краям`));
+          if (f.max && len(v) > f.max) err(w, k, tooLong(n, v, f.max));
+          break;
+        case 'lines':
+          if (!Array.isArray(v) || !v.length) { err(w, k, M(`${n.en}: must be a non-empty list of strings`, `${n.ru}: должен быть непустой список строк`)); break; }
+          if (f.maxItems && v.length > f.maxItems) err(w, k, M(`${n.en}: at most ${f.maxItems} lines`, `${n.ru}: не больше ${f.maxItems} строк`));
+          v.forEach(s => checkField(w, k, { type: 'line', max: f.max }, s, n));
+          break;
+        case 'color':
+          if (typeof v !== 'string' || !COLOR_RE.test(v)) err(w, k, M(`${n.en}: a colour like #1a2b3c (lowercase)`, `${n.ru}: цвет вида #1a2b3c (строчные буквы)`));
+          break;
+        case 'wiki': {
+          if (typeof v !== 'string' || !v) { err(w, k, M(`${n.en}: must be a string`, `${n.ru}: должна быть строка`)); break; }
+          const r = normalizeWiki(v, schema);
+          if (r.error) err(w, k, M(`${n.en}: ${r.error.en}`, `${n.ru}: ${r.error.ru}`));
+          else if (r.title !== v) err(w, k, M(`${n.en}: is written as "${r.title}"`, `${n.ru}: записывается как «${r.title}»`));
+          if (f.max && len(v) > f.max) err(w, k, tooLong(n, v, f.max));
+          break;
+        }
+        case 'ref':
+          if (typeof v !== 'string' || !ids[f.to].has(v)) err(w, k, M(`${n.en}: no object "${v}" in ${schema.files[f.to].file}`, `${n.ru}: нет такого объекта «${v}» в ${schema.files[f.to].file}`));
+          break;
+        case 'enum':
+          if (!f.values.includes(v)) err(w, k, M(`${n.en}: "${v}"; allowed: ${f.values.join(', ')}`, `${n.ru}: «${v}» — допустимо ${f.values.join(', ')}`));
+          break;
+        case 'flag':
+          if (v !== true) err(w, k, M(`${n.en}: only true is written; otherwise remove the field`, `${n.ru}: пишется только true, иначе поле убирают`));
+          break;
+        case 'coord': {
+          const max = k === 'y' ? H : W;
+          if (!coordOk(v, max)) err(w, k, M(`${k}: a number from 0 to ${max} with precision ${geo.precision}`, `${k}: число от 0 до ${max} с точностью ${geo.precision}`));
+          break;
+        }
+        case 'point':
+          if (!Array.isArray(v) || v.length !== 2 || !coordOk(v[0], W) || !coordOk(v[1], H)) err(w, k, M(`${n.en}: a point [x, y] within the map`, `${n.ru}: точка [x, y] в пределах карты`));
+          break;
+        case 'ring': checkRing(w, k, v, n); break;
+        case 'rings':
+          if (!Array.isArray(v) || !v.length) err(w, k, M(`${n.en}: must be a non-empty list of outlines`, `${n.ru}: должен быть непустой список контуров`));
+          else v.forEach((r, i) => checkRing(w, k, r, M(`${n.en} ${i + 1}`, `${n.ru} ${i + 1}`)));
+          break;
+        case 'list': {
+          if (!Array.isArray(v) || !v.length) { err(w, k, M(`${n.en}: a non-empty list, or remove the field`, `${n.ru}: непустой список — или уберите поле`)); break; }
+          if (f.maxItems && v.length > f.maxItems) err(w, k, M(`${n.en}: ${v.length}, at most ${f.maxItems}`, `${n.ru}: ${v.length}, можно не больше ${f.maxItems}`));
+          const seen = new Set();
+          v.forEach((it, i) => {
+            const ctx = M(`${n.en} ${i + 1}`, `${n.ru} ${i + 1}`);
+            if (!it || typeof it !== 'object' || Array.isArray(it)) { err(w, k, M(`${ctx.en}: must be an object`, `${ctx.ru}: должен быть объект`)); return; }
+            checkObject(w, it, f.item, ctx, k);
+            if (typeof it.name === 'string') {
+              if (seen.has(it.name)) err(w, k, M(`${n.en}: "${it.name}" is repeated`, `${n.ru}: «${it.name}» повторяется`));
+              seen.add(it.name);
+            }
+          });
+          break;
+        }
+        default: err(w, k, M(`unknown field type in the schema: ${f.type}`, `неизвестный тип поля в схеме: ${f.type}`));
+      }
+    }
+    function checkRing(w, k, r, n) {
+      if (!Array.isArray(r) || r.length < 3) { err(w, k, M(`${n.en}: needs at least 3 vertices`, `${n.ru}: нужно хотя бы 3 вершины`)); return; }
+      const labels = new Set();
+      r.forEach((p, i) => {
+        if (G.isFollow(p)) {
+          const extra = Object.keys(p).filter(x => !['follow', 'from', 'to'].includes(x));
+          if (extra.length || typeof p.from !== 'string' || typeof p.to !== 'string') err(w, k, M(`${n.en}, element ${i + 1}: a frontier is written as {"follow": id, "from": label, "to": label}`, `${n.ru}, элемент ${i + 1}: фронтир пишется как {"follow": id, "from": метка, "to": метка}`));
+          return;
+        }
+        if (!Array.isArray(p) || (p.length !== 2 && p.length !== 3) || !coordOk(p[0], W) || !coordOk(p[1], H)) {
+          err(w, k, M(`${n.en}, vertex ${i + 1}: [x, y] or [x, y, "label"] within the map, precision ${geo.precision}`, `${n.ru}, вершина ${i + 1}: [x, y] или [x, y, "метка"] в пределах карты с точностью ${geo.precision}`));
+          return;
+        }
+        if (p.length === 3) {
+          if (typeof p[2] !== 'string' || !LABEL_RE.test(p[2])) err(w, k, M(`${n.en}, vertex ${i + 1}: a label is lowercase Latin letters, digits and hyphens`, `${n.ru}, вершина ${i + 1}: метка — строчные латинские буквы, цифры и дефисы`));
+          else if (labels.has(p[2])) err(w, k, M(`${n.en}: label "${p[2]}" is repeated`, `${n.ru}: метка «${p[2]}» повторяется`));
+          labels.add(p[2]);
+        }
+      });
+    }
+    function checkObject(w, obj, fields, ctx, parentKey) {
+      const pre = ctx ? M(`${ctx.en}: `, `${ctx.ru}: `) : M('', '');
+      for (const [k, f] of Object.entries(fields)) {
+        if (!(k in obj) || obj[k] === undefined) {
+          if (f.required) err(w, parentKey || k, M(`${pre.en}missing required field "${k}"`, `${pre.ru}нет обязательного поля «${k}»`));
+          continue;
+        }
+        if (obj[k] === null) { err(w, parentKey || k, M(`${pre.en}${k}: null is not written; remove the field`, `${pre.ru}${k}: null не пишут — уберите поле`)); continue; }
+        checkField(w, parentKey || k, f, obj[k], ctx ? sub(ctx, fieldName(k, f)) : undefined);
+      }
+      for (const k of Object.keys(obj)) if (!(k in fields)) err(w, parentKey || k, M(`${pre.en}unknown field "${k}"`, `${pre.ru}неизвестное поле «${k}»`));
+    }
+
+    // fields of every object, ids unique
+    for (const name of COLLECTIONS) {
+      const spec = schema.files[name], seen = new Set();
+      col[name].forEach((o, i) => {
+        const w = where(name, o, i);
+        if (!o || typeof o !== 'object' || Array.isArray(o)) { err(w, '', M('must be an object', 'должен быть объект')); return; }
+        checkObject(w, o, spec.fields);
+        if (spec.fields.id && typeof o.id === 'string') {
+          if (seen.has(o.id)) err(w, 'id', M(`id "${o.id}" is repeated`, `id «${o.id}» повторяется`));
+          seen.add(o.id);
+        }
+      });
+    }
+    if (!ids.factions.has('independent')) err({ file: schema.files.factions.file, id: '' }, 'id', M('the faction "independent" is required: the map draws systems without a faction with it', 'нужна фракция «independent»: ею карта рисует системы без фракции'));
+
+    // gateways: two different ends, each pair once
+    const pairs = new Set();
+    col.gateways.forEach((g, i) => {
+      if (!g || typeof g !== 'object') return;
+      const w = where('gateways', g, i);
+      if (g.a === g.b) err(w, 'b', M('a gateway from a system to itself', 'гейтвей из системы в неё же'));
+      const key = [g.a, g.b].sort().join('|');
+      if (pairs.has(key)) err(w, 'a', M('this gateway already exists', 'такой гейтвей уже есть'));
+      pairs.add(key);
+    });
+
+    // geometry; skipped where the fields are already broken
+    const systems = col.systems.filter(s => s && typeof s.x === 'number' && typeof s.y === 'number' && typeof s.id === 'string');
+    for (let i = 0; i < systems.length; i++) {
+      for (let j = i + 1; j < systems.length; j++) {
+        const a = systems[i], b = systems[j], d = +Math.hypot(a.x - b.x, a.y - b.y).toFixed(2);
+        if (d < geo.minSystemDistance - 1e-9) err(where('systems', a), 'x', M(`closer than ${geo.minSystemDistance} to system "${b.id}" (${d})`, `ближе ${geo.minSystemDistance} к системе «${b.id}» (${d})`));
+      }
+    }
+    let rings = null;
+    try {
+      if (!errors.some(e => e.file === schema.files.territories.file)) rings = territoryRings(col, schema);
+    } catch (e) {
+      if (!(e instanceof G.FrontierError)) throw e;
+      err({ file: schema.files.territories.file, id: '' }, 'points', M(e.message, e.ru || e.message));
+    }
+    if (rings) {
+      const T = col.territories;
+      // labels that no frontier uses
+      const used = new Set();
+      for (const t of T) for (const r of [t.points, ...(t.holes || [])]) for (const p of r) if (G.isFollow(p)) { used.add(p.follow + '|' + p.from); used.add(p.follow + '|' + p.to); }
+      for (const t of T) for (const r of [t.points, ...(t.holes || [])]) for (const p of r) {
+        const l = G.labelOf(p);
+        if (l && !used.has(t.id + '|' + l)) warn(where('territories', t), 'points', M(`label "${l}" is not used by any frontier`, `метка «${l}» не используется ни одним фронтиром`));
+      }
+      for (const t of T) {
+        rings[t.id].forEach((r, k) => {
+          const x = G.selfCrossings(r);
+          if (x.length) err(where('territories', t), k ? 'holes' : 'points', M(`${k ? 'hole ' + k : 'the outline'} crosses itself (edges ${x[0][0] + 1} and ${x[0][1] + 1})`, `${k ? 'вырез ' + k : 'контур'} пересекает сам себя (рёбра ${x[0][0] + 1} и ${x[0][1] + 1})`));
+          if (k && !G.pointInRing(r[0], rings[t.id][0])) err(where('territories', t), 'holes', M(`hole ${k} lies outside the outline`, `вырез ${k} лежит вне контура`));
+        });
+      }
+      for (let i = 0; i < T.length; i++) {
+        for (let j = i + 1; j < T.length; j++) {
+          const A = T[i], B = T[j], ra = rings[A.id], rb = rings[B.id];
+          let d = Infinity;
+          for (const r1 of ra) for (const r2 of rb) d = Math.min(d, G.ringDistance(r1, r2).d);
+          d = +d.toFixed(2);
+          const inside = ra[0].some(p => G.pointInShape(p, rb)) || rb[0].some(p => G.pointInShape(p, ra));
+          if (inside) err(where('territories', A), 'points', M(`overlaps territory "${B.id}"`, `перекрывается с территорией «${B.id}»`));
+          else if (d < geo.gap - geo.gapTolerance) err(where('territories', A), 'points', M(`border closer than ${geo.gap} to territory "${B.id}" (${d})`, `граница ближе ${geo.gap} к территории «${B.id}» (${d})`));
+        }
+      }
+      for (const s of systems) {
+        let d = Infinity, near = null;
+        for (const t of T) {
+          const dt = G.distToRings([s.x, s.y], rings[t.id]);
+          if (dt < d) { d = dt; near = t.id; }
+        }
+        d = +d.toFixed(2);
+        if (d < geo.minBorderToSystem - 1e-9) err(where('systems', s), 'x', M(`closer than ${geo.minBorderToSystem} to the border of territory "${near}" (${d})`, `ближе ${geo.minBorderToSystem} к границе территории «${near}» (${d})`));
+        const home = T.find(t => !t.dashed && G.pointInShape([s.x, s.y], rings[t.id]));
+        if (home && home.faction !== s.faction && s.faction !== 'independent') warn(where('systems', s), 'faction', M(`a "${s.faction}" system in territory "${home.id}" (${home.faction})`, `система фракции «${s.faction}» на территории «${home.id}» (${home.faction})`));
+      }
+    }
+    return { errors, warnings };
+  }
+  // one line of an error or a warning; lang 'en' (default) or 'ru'
+  const format = (e, lang = 'en') => `${e.file}${e.id ? ' · ' + e.id : ''}${e.field ? ' · ' + e.field : ''}: ${lang === 'ru' && e.ru ? e.ru : e.msg}`;
+
+  // ---------- loading ----------
+  // base: the folder of the data files, with a trailing slash (data/ on the site, a raw.githubusercontent.com
+  // address for another version). Resolves to { schema, col }.
+  async function load(base, fetchFn = fetch) {
+    const get = async name => {
+      const r = await fetchFn(base + name, { cache: 'no-cache' });
+      if (!r.ok) throw new Error(`${base}${name}: ${r.status}`);
+      return r.json();
+    };
+    const [schema, ...parts] = await Promise.all(['schema.json', ...FILES].map(get));
+    return { schema, col: fromFiles(Object.fromEntries(FILES.map((f, i) => [f, parts[i]])), schema) };
+  }
+
+  return {
+    COLLECTIONS, FILES, cleanText, normalizeWiki, wikiUrl, fromFiles, canonical, toFiles, territoryRings, assemble,
+    validate, format, load,
+  };
+});

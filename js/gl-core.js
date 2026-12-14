@@ -5,7 +5,7 @@
 
    MapCore.create(canvas, data, options) -> map, or null when WebGL2 is missing or fails to start
      canvas    the <canvas> to draw into; its buffer follows its CSS box × devicePixelRatio
-     data      the map data (data/map-data.js)
+     data      the map data (window.MAP_DATA: MapData.assemble() of data/*.json, js/data.js)
      options   antialias  multisampling on top of the shaders' own edge antialiasing (default true)
                input      the element that takes wheel, pointer and click input (default canvas.parentElement); it gets
                           the class `dragging` during a drag and data-hit="system" | "territory" under the pointer

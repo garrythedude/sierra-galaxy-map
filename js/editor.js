@@ -39,10 +39,9 @@
   const KIND_RU = { working: 'рабочий', closed: 'закрытый', unstable: 'нестабильный' };
   const GW_COLOR = { working: '#8f6bff', closed: '#ff2f3a', unstable: '#ffa502' };
   const TYPE_RU = {
-    populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая', capital: 'столица', blackhole: 'чёрная дыра',
-    gestalt: 'гештальт', 'unknown-capital': 'столица (место неизвестно)',
+    populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая', blackhole: 'чёрная дыра',
+    gestalt: 'гештальт', unknown: 'местоположение неизвестно',
   };
-  const MARK_RU = { system: 'обычный', capital: 'столица (крупный)', special: 'особый объект (крупный)' };
   const MULT_RU = { 1: 'одиночная', 2: 'двойная', 3: 'тройная' };
   const LABEL_RU = { a: 'над системой', b: 'под системой' };
   const COLL_RU = { systems: 'Система', gateways: 'Гейтвей', stubs: 'Обрывающийся гейтвей', factions: 'Фракция', territories: 'Территория' };
@@ -141,8 +140,8 @@
 
     // ---------- the draft ----------
     function loadDraft(d) {
-      const base = d.base ? MD.fromFiles(d.base, schema) : site;
-      const col = MD.fromFiles(d.data, schema);
+      const base = d.base ? MD.upgrade(MD.fromFiles(d.base, schema)) : site;
+      const col = MD.upgrade(MD.fromFiles(d.data, schema));
       for (const n of MD.COLLECTIONS) if (!Array.isArray(col[n]) || !Array.isArray(base[n])) throw new Error('в черновике нет ' + n);
       S.base = canon(base);
       S.col = canon(col);
@@ -337,7 +336,7 @@
       for (const l of MD.wikiLinks(S.col, schema)) {
         const st = wikiState(l.title);
         if (!st || st.kind === 'bad') continue; // validate() reports those
-        const w = { file: l.file, id: l.id, field: l.name === 'systems' && l.world !== undefined ? 'worlds' : l.field };
+        const w = { file: l.file, id: l.id, field: l.name === 'systems' && l.world !== undefined ? 'worlds' : l.field, wiki: true };
         if (st.kind === 'missing') errors.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}статьи «${l.title}» на вики нет` }));
         else if (st.kind === 'redirect') errors.push(Object.assign(w, { msg: `"${l.title}" is a redirect to "${st.to}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}«${l.title}» — перенаправление, настоящее название «${st.to}»`,
           fix: { name: l.name, id: l.id, world: l.world, to: st.to } }));
@@ -447,9 +446,18 @@
       setLit();
     }
     // to a map point and zoom, the point landing in the middle of what the dock leaves of the window
-    function flyCenter(x, y, kk) {
+    function flyCenter(x, y, kk, done) {
       const r = dock.getBoundingClientRect(), free = Math.max(0, innerWidth - r.left);
-      map.flyTo(x + free / 2 / kk, y, kk, 600);
+      map.flyTo(x + free / 2 / kk, y, kk, 600, done);
+    }
+    // To a box of the map [x0, y0, x1, y1] (map units), framed in what the dock leaves of the window with `pad` px
+    // around it: the zoom stays when the box fits at it, else it zooms out just enough
+    function flyFrame(b, done, pad = 80) {
+      const freeW = dock.getBoundingClientRect().left, freeH = innerHeight;
+      const bw = Math.max(b[2] - b[0], 1e-6), bh = Math.max(b[3] - b[1], 1e-6);
+      const fit = Math.min((freeW - 2 * pad) / bw, (freeH - 2 * pad) / bh);
+      const kk = Math.max(map.fitK() * 0.8, Math.min(map.view().k, fit, 12));
+      flyCenter((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, kk, done);
     }
     function flyToSel() {
       const s = S.sel, o = selObj();
@@ -622,7 +630,7 @@
       const home = homeOf(x, y);
       const id = freeId('New System');
       const s = { id, name: id === 'new-system' ? 'New System' : 'New System ' + id.split('-').pop(), faction: home ? home.faction : 'independent',
-        type: 'known', mult: 1, kind: 'system', label: 'a', x, y };
+        type: 'known', mult: 1, label: 'a', x, y };
       commit(Object.assign({}, S.col, { systems: S.col.systems.concat([s]) }), { sel: { kind: 'system', id }, rerender: true });
       select({ kind: 'system', id });
       const f = panel.querySelector('[data-key="name"]');
@@ -665,8 +673,8 @@
     // ---------- a system's look: type, star, marker, label (the panel and the quick menu on the map) ----------
     const FONT = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace';
     const PLUS_TYPES = ['populated', 'empty', 'known', 'dead']; // drawn as pluses: one, two or three by `mult`
-    const TYPE_SHORT = { populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая', capital: 'столица',
-      blackhole: 'чёрная дыра', gestalt: 'гештальт', 'unknown-capital': 'столица ?' };
+    const TYPE_SHORT = { populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая',
+      blackhole: 'чёрная дыра', gestalt: 'гештальт', unknown: 'неизвестно где' };
     // a marker as the map and the legend draw it (MapCore.drawMarker), w x h CSS px
     function markerIcon(n, w = 26, ht = 22) {
       const r = devicePixelRatio || 1, c = h('canvas', { class: 'ed-mk', 'aria-hidden': 'true' });
@@ -678,20 +686,31 @@
       return c;
     }
     // Pickers for a system's look; each click is one step: apply(patch). The icons show the look that click gives
-    function lookControls(o, apply) {
+    // the factions as chips (swatch and short name); onPick(id)
+    function factionChips(current, onPick, keyPrefix = 'fac.') {
+      return S.col.factions.map(f => h('button', { type: 'button', class: 'ed-opt ed-facchip', 'data-key': keyPrefix + f.id, 'aria-pressed': String(f.id === current),
+        title: f.full || f.name, onclick: () => onPick(f.id) }, h('span', { class: 'chip', style: `color:${f.color}` }), h('span', { text: f.name })));
+    }
+    // Pickers for a system's look; each click is one step: apply(patch). The icons show the look that click gives.
+    // Type and multiplicity are one choice each; the traits (capital, Dyson sphere) go with any type and together.
+    // withFaction: the faction chips first (the quick menu)
+    function lookControls(o, apply, withFaction) {
       const opt = (key, on, title, kids, p) => h('button', { type: 'button', class: 'ed-opt', 'data-key': 'look.' + key, 'aria-pressed': String(!!on), title, onclick: () => apply(p) }, kids);
       const group = (label, cls, items) => h('div', { class: 'ed-look-g' }, h('div', { class: 'ed-look-h', text: label }), h('div', { class: 'ed-look-row ' + cls }, items));
-      const plusType = PLUS_TYPES.includes(o.type) ? o.type : 'known';
+      const plus = PLUS_TYPES.includes(o.type), plusType = plus ? o.type : 'known';
+      const multNote = !plus ? ' (видна у заселённых, пустых, известных, мёртвых)' : o.capital ? ' (у столицы не видна)' : '';
       return h('div', { class: 'ed-look' },
+        withFaction ? group(labelOf('systems', 'faction'), 'facs', factionChips(o.faction, id => apply({ faction: id }), 'look.fac.')) : null,
         group(labelOf('systems', 'type'), 'types', SPEC.systems.fields.type.values.map(v => opt('type.' + v, o.type === v, TYPE_RU[v] || v,
-          [markerIcon({ id: o.id, type: v, mult: o.mult }), h('span', { text: TYPE_SHORT[v] || v })], { type: v }))),
-        group(labelOf('systems', 'mult') + (PLUS_TYPES.includes(o.type) ? '' : ' (видна у заселённых, пустых, известных, мёртвых)'), 'mults',
+          [markerIcon({ id: o.id, type: v, mult: o.mult, capital: o.capital }), h('span', { text: TYPE_SHORT[v] || v })], { type: v }))),
+        group(labelOf('systems', 'mult') + multNote, 'mults',
           SPEC.systems.fields.mult.values.map(v => opt('mult.' + v, o.mult === v, MULT_RU[v] || String(v),
             [markerIcon({ type: plusType, mult: v }), h('span', { text: MULT_RU[v] || String(v) })], { mult: v }))),
-        group('Маркер и подпись', 'kinds', [
-          ...SPEC.systems.fields.kind.values.map(v => opt('kind.' + v, o.kind === v, `Вид маркера: ${MARK_RU[v] || v}`, h('span', { text: { system: 'обычный', capital: 'столица', special: 'особый' }[v] || v }), { kind: v })),
+        group('Особенности — можно вместе', 'traits', [
+          opt('capital', o.capital, o.capital ? 'Столица фракции: снять' : 'Столица фракции: пульсирует, крупная подпись видна всегда, «столица» в легенде',
+            [markerIcon({ id: o.id, type: o.type, mult: o.mult, capital: true }, 22, 20), h('span', { text: 'столица' })], { capital: o.capital ? undefined : true }),
           opt('dyson', o.dyson, o.dyson ? 'Сфера Дайсона: снять' : 'Сфера Дайсона: система рисуется сферой',
-            [markerIcon({ type: o.type, dyson: true }, 20, 18), h('span', { text: 'сфера Дайсона' })], { dyson: o.dyson ? undefined : true }),
+            [markerIcon({ type: o.type, dyson: true, capital: o.capital }, 22, 20), h('span', { text: 'сфера Дайсона' })], { dyson: o.dyson ? undefined : true }),
         ]),
         group('Подпись', 'labels', [
           opt('label.a', o.label === 'a' && !o.nolabel, 'Название над системой', h('span', { text: 'над' }), { label: 'a', nolabel: undefined }),
@@ -706,6 +725,24 @@
       commit(withObj('systems', id, s => patch(s, p)), { rerender: S.tab === 'object' });
       hist.merge = null;
     }
+
+    // the faction picker under an element (the card's faction chip, the panel's faction button): one click, one step
+    const facPick = h('div', { class: 'ed-facpick', hidden: true, role: 'dialog', 'aria-label': 'Фракция системы' });
+    function openFacPicker(anchor) {
+      const o = selObj();
+      if (!o || S.sel.kind !== 'system') return;
+      facPick.textContent = '';
+      facPick.append(h('div', { class: 'ed-look-h', text: 'Фракция системы' }),
+        h('div', { class: 'ed-look-row facs' }, factionChips(o.faction, id => { closeFacPicker(); applyLook(o.id, { faction: id }); }, 'pick.')));
+      facPick.hidden = false;
+      const r = anchor.getBoundingClientRect(), w = facPick.offsetWidth, hh = facPick.offsetHeight;
+      const x = Math.max(8, Math.min(innerWidth - w - 8, r.left)), y = r.bottom + hh + 6 > innerHeight ? Math.max(8, r.top - hh - 6) : r.bottom + 6;
+      facPick.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
+      const cur = facPick.querySelector('[aria-pressed="true"]') || facPick.querySelector('button');
+      if (cur) cur.focus({ preventScroll: true });
+    }
+    function closeFacPicker() { facPick.hidden = true; }
+    addEventListener('pointerdown', e => { if (!facPick.hidden && !facPick.contains(e.target)) closeFacPicker(); }, true);
 
     // the quick menu beside the selected system: its handle (a small button), or a right click on a system
     let quickOpen = false;
@@ -734,7 +771,7 @@
       quick.textContent = '';
       quick.append(h('div', { class: 'ed-quick-head' }, h('span', { text: o.name }),
         h('button', { type: 'button', class: 'ed-icon', title: 'Закрыть (Esc)', text: '✕', onclick: closeQuick })),
-      lookControls(o, p => applyLook(o.id, p)));
+      lookControls(o, p => applyLook(o.id, p), true));
       if (keep) { const b = quick.querySelector(`[data-key="${CSS.escape(keep)}"]`); if (b) b.focus({ preventScroll: true }); }
     }
     // the handle at the system's upper right, the menu beside it, both kept in the window and out of the dock
@@ -745,12 +782,14 @@
       const show = !!q && S.tool === 'select' && !(DR && DR.moved) && q.x > 0 && q.x < right && q.y > 0 && q.y < innerHeight;
       quickBtn.hidden = !show;
       if (!show) { if (quickOpen && !q) closeQuick(); quick.hidden = true; return; }
-      quickBtn.style.translate = `${Math.round(q.x + 9)}px ${Math.round(q.y - 27)}px`;
+      // right of the marker at its height: the name and the faction caption are above or below it, never beside
+      const rr = MD.markerKind(o) === 'system' ? 7 : 11;
+      quickBtn.style.translate = `${Math.round(q.x + rr + 3)}px ${Math.round(q.y - 10)}px`;
       if (!quickOpen) return;
       quick.hidden = false;
       const w = quick.offsetWidth, hh = quick.offsetHeight;
-      let x = q.x + 22, y = q.y - hh / 2;
-      if (x + w > right) x = q.x - w - 22;
+      let x = q.x + 40, y = q.y - hh / 2;
+      if (x + w > right) x = q.x - w - 24;
       x = Math.max(8, x);
       y = Math.max(8, Math.min(innerHeight - hh - 8, y));
       quick.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
@@ -768,8 +807,11 @@
     const octx = ov.getContext('2d');
     const hint = h('div', { class: 'ed-hint', hidden: true });
     app.appendChild(hint);
-    app.append(quickBtn, quick);
+    app.append(quickBtn, quick, facPick);
     let drawRaf = 0;
+    // the flash of a change shown from «Изменения» (showChange()): { at, marks }; 1.6 s, a removed object's ghost 3 s
+    let FL = null;
+    const FL_MS = 1600, GHOST_MS = 3000;
     function drawSoon() { if (!drawRaf) drawRaf = requestAnimationFrame(draw); }
     function sizeOverlay() {
       const r = devicePixelRatio || 1;
@@ -785,6 +827,8 @@
     const k = () => map.view().k;
     function draw() {
       drawRaf = 0;
+      const flashing = FL && performance.now() - FL.at < (FL.marks.ghost ? GHOST_MS : FL_MS);
+      if (FL && !flashing) FL = null;
       const r = devicePixelRatio || 1, c = octx;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, ov.width, ov.height);
@@ -793,6 +837,12 @@
       const line = (a, b, color, w, dash) => {
         c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y);
         c.strokeStyle = color; c.lineWidth = w; c.setLineDash(dash || []); c.stroke(); c.setLineDash([]);
+      };
+      // a gateway marked without hiding it: a thin line on either side, `gap` px off, its own colour and dashes between
+      const outline = (a, b, color, w = 1.5, gap = 4) => {
+        const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L * gap, ny = dx / L * gap;
+        line({ x: a.x + nx, y: a.y + ny }, { x: b.x + nx, y: b.y + ny }, color, w);
+        line({ x: a.x - nx, y: a.y - ny }, { x: b.x - nx, y: b.y - ny }, color, w);
       };
       const ring = (p, rad, color, w, dash) => {
         c.beginPath(); c.arc(p.x, p.y, rad, 0, 2 * Math.PI);
@@ -809,11 +859,11 @@
       }
       for (const key of errObjects.gateways) {
         const g = I.gw.get(key), a = g && I.sys.get(g.a), b = g && I.sys.get(g.b);
-        if (a && b) line(sysPt(a), sysPt(b), 'rgba(255,59,59,.85)', 3);
+        if (a && b) outline(sysPt(a), sysPt(b), 'rgba(255,59,59,.85)');
       }
       for (const key of errObjects.stubs) {
         const g = I.stub.get(key), a = g && I.sys.get(g.a);
-        if (a) line(sysPt(a), sp(g.to[0], g.to[1]), 'rgba(255,59,59,.85)', 3);
+        if (a) outline(sysPt(a), sp(g.to[0], g.to[1]), 'rgba(255,59,59,.85)');
       }
       for (const id of errObjects.systems) {
         const s = I.sys.get(id);
@@ -823,12 +873,14 @@
       const o = selObj();
       if (o && S.sel.kind === 'gateway') {
         const a = I.sys.get(o.a), b = I.sys.get(o.b);
-        if (a && b) line(sysPt(a), sysPt(b), 'rgba(255,216,0,.75)', 3.5);
+        if (a && b) outline(sysPt(a), sysPt(b), 'rgba(255,216,0,.9)', 1.5, 4.5);
       }
       if (o && S.sel.kind === 'stub') {
         const a = I.sys.get(o.a), to = SD ? SD.to : o.to;
         if (a) {
-          line(sysPt(a), sp(to[0], to[1]), 'rgba(255,216,0,.75)', 3.5);
+          // while its end is dragged the line itself is not redrawn by the map yet: drawn here in its colour
+          if (SD) line(sysPt(a), sp(to[0], to[1]), GW_COLOR[o.kind] || '#fff', 1.4, [2, 3]);
+          outline(sysPt(a), sp(to[0], to[1]), 'rgba(255,216,0,.9)', 1.5, 4.5);
           const q = sp(to[0], to[1]);
           c.beginPath(); c.arc(q.x, q.y, 5, 0, 2 * Math.PI); c.fillStyle = '#ffd800'; c.fill();
           c.strokeStyle = '#05060a'; c.lineWidth = 1.5; c.stroke();
@@ -836,7 +888,7 @@
       }
       if (S.tool === 'select' && hoverGw && !(o && hoverGw.obj === o)) {
         const g = hoverGw.obj, a = I.sys.get(g.a), b = hoverGw.stub ? null : I.sys.get(g.b);
-        if (a) line(sysPt(a), b ? sysPt(b) : sp(g.to[0], g.to[1]), 'rgba(255,255,255,.45)', 3);
+        if (a) outline(sysPt(a), b ? sysPt(b) : sp(g.to[0], g.to[1]), 'rgba(255,255,255,.5)', 1, 3.5);
       }
       // a system being dragged: its neighbours' keep-out circles, the one it rests against in red
       if (DR && DR.moved) {
@@ -870,6 +922,34 @@
         ring(q, GEOM.minSystemDistance * k(), AT.ok ? 'rgba(84,255,101,.8)' : 'rgba(255,59,59,.9)', 1.5, [4, 3]);
         c.strokeStyle = AT.ok ? '#54ff65' : '#ff3b3b'; c.lineWidth = 1.7;
         c.beginPath(); c.moveTo(q.x - 3, q.y); c.lineTo(q.x + 3, q.y); c.moveTo(q.x, q.y - 3); c.lineTo(q.x, q.y + 3); c.stroke();
+      }
+      // a change shown from «Изменения»: pulses of yellow (three beats, fading); a removed object as a ghost
+      if (flashing) {
+        const t = (performance.now() - FL.at) / FL_MS, M = FL.marks;
+        const a = Math.max(0, 1 - t) * (0.55 + 0.45 * Math.cos(t * Math.PI * 6));
+        const col = `rgba(255,216,0,${a.toFixed(3)})`;
+        if (a > 0) {
+          for (const id of M.systems) { const s = I.sys.get(id); if (s) { ring(sysPt(s), 14 + 6 * t, col, 2.5); } }
+          for (const [p0, p1, gone] of M.segs) if (!gone) outline(sp(p0[0], p0[1]), sp(p1[0], p1[1]), col, 2, 5);
+          for (const r of M.rings) {
+            c.beginPath();
+            r.forEach((p, i) => { const q = sp(p[0] + 0.5, p[1] + 0.5); if (i) c.lineTo(q.x, q.y); else c.moveTo(q.x, q.y); });
+            c.closePath(); c.strokeStyle = col; c.lineWidth = 3; c.stroke();
+          }
+        }
+        if (M.ghost) {
+          const g = Math.max(0, 1 - (performance.now() - FL.at) / GHOST_MS), gc = `rgba(255,120,130,${(0.9 * g).toFixed(3)})`;
+          for (const [p0, p1, gone] of M.segs) if (gone) line(sp(p0[0], p0[1]), sp(p1[0], p1[1]), gc, 2, [5, 4]);
+          const q = sp(M.ghost.x, M.ghost.y);
+          if (!M.ghost.noRing) {
+            ring(q, 9, gc, 1.5, [3, 3]);
+            c.beginPath(); c.moveTo(q.x - 4, q.y - 4); c.lineTo(q.x + 4, q.y + 4); c.moveTo(q.x + 4, q.y - 4); c.lineTo(q.x - 4, q.y + 4);
+            c.strokeStyle = gc; c.lineWidth = 1.5; c.stroke();
+          }
+          c.font = '11px ' + FONT; c.textAlign = 'center'; c.fillStyle = gc;
+          c.fillText(M.ghost.text, q.x, q.y - 14);
+        }
+        drawSoon(); // the next frame of the flash
       }
     }
     map.on('view', () => { drawSoon(); placeHint(); placeAsk(); placeQuick(); });
@@ -1273,6 +1353,7 @@
       if (mod && !e.altKey && (code === 'KeyS' || key === 's')) { e.preventDefault(); saveNow(); toast('Черновик сохранён в браузере'); return; }
       if (e.key === 'Escape') {
         if (!ask.hidden) { closeAsk(); return; }
+        if (!facPick.hidden) { closeFacPicker(); return; }
         if (quickOpen) { closeQuick(); return; }
         if (typing) { typing.blur(); return; }
         if (DR) return;
@@ -1345,7 +1426,10 @@
           savedEl),
         h('div', { class: 'ed-st-line' },
           h('button', { type: 'button', class: 'ed-link' + (cl.length ? ' bad' : ' ok'), text: cl.length ? `Чейнджлог: ${cl[0]}` : 'Чейнджлог заполнен', onclick: () => setChangelog(true) }),
-          h('button', { type: 'button', class: 'ed-btn primary', text: 'Отправить', disabled: true, title: 'Отправка правок заявкой появится на следующем этапе. Пока: «Экспорт» и файл владельцу карты' })));
+          h('button', { type: 'button', class: 'ed-btn primary', text: 'Отправить', disabled: true, title: 'Отправка правок заявкой появится на следующем этапе' })),
+        // why it is off, in plain sight: until submission exists (stage 4) the draft goes to the map's owner as a file
+        h('div', { class: 'ed-st-note' }, 'Отправка заявкой будет позже. Пока: ',
+          h('button', { type: 'button', class: 'ed-link', text: 'Экспорт', onclick: exportFile }), ' — и файл владельцу карты.'));
     }
     function setSaved(ok, msg) {
       savedEl.textContent = ok ? (dirty() ? 'черновик сохранён' : '') : 'черновик не сохранён!';
@@ -1464,6 +1548,7 @@
     function updateFieldErrors() {
       const by = new Map();
       for (const e of issues.errors.concat(issues.warnings.map(w => Object.assign({ warn: true }, w)))) {
+        if (e.wiki) continue; // a link's state is shown once, under its field (updateWikiUI)
         const k = `${e.file}|${e.id}|${e.field}`;
         if (!by.has(k)) by.set(k, []);
         by.get(k).push(e);
@@ -1498,7 +1583,19 @@
       const s = S.sel, o = selObj();
       if (!o) return;
       const fac = Object.fromEntries(S.col.factions.map(f => [f.id, f]));
-      if (s.kind === 'system') shell.renderCard(box, 'node', o, { pinned: true, buttons: false, factions: fac });
+      if (s.kind === 'system') {
+        shell.renderCard(box, 'node', o, { pinned: true, buttons: false, factions: fac });
+        // the faction chip is the way to change the faction: a click opens the picker
+        const chip = box.querySelector('.t-fac');
+        if (chip) {
+          chip.classList.add('ed-pickable');
+          chip.title = 'Сменить фракцию';
+          chip.tabIndex = 0;
+          chip.setAttribute('role', 'button');
+          chip.onclick = () => openFacPicker(chip);
+          chip.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFacPicker(chip); } };
+        }
+      }
       else if (s.kind === 'territory') shell.renderCard(box, 'terr', o, { pinned: true, buttons: false, factions: fac });
       else if (s.kind === 'faction') {
         const t = S.col.territories.filter(x => x.faction === o.id).sort((a, b) => b.points.length - a.points.length)[0];
@@ -1542,6 +1639,11 @@
         h('button', { type: 'button', class: 'ed-btn', text: 'Показать', onclick: flyToSel }),
         h('button', { type: 'button', class: 'ed-btn danger', text: 'Удалить', title: 'Удалить систему и её гейтвеи (Delete)', onclick: deleteSel }),
       ]));
+      const fo = ix().fac.get(o.faction);
+      const facBtn = h('button', { type: 'button', class: 'ed-facbtn', 'data-key': 'faction', title: 'Сменить фракцию',
+        onclick: () => openFacPicker(facBtn) }, h('span', { class: 'chip', style: `color:${fo ? fo.color : '#fff'}` }),
+      h('span', { text: fo ? `${fo.name}${fo.full && fo.full !== fo.name ? ' — ' + fo.full : ''}` : o.faction }), h('span', { class: 'ed-sub', text: '▾' }));
+      panel.append(row(labelOf('systems', 'faction'), facBtn, { err: err('faction') }));
       panel.append(preview());
       const card = h('fieldset', { class: 'ed-group' }, h('legend', { text: 'Карточка' }));
       const nm = textInput('name', { max: maxOf('systems', 'name'), get: get('name'), set: v => setSystemName(S.sel.id, v, `sys:${S.sel.id}:name`), required: true });
@@ -1568,10 +1670,8 @@
       panel.append(card);
 
       const onmap = h('fieldset', { class: 'ed-group' }, h('legend', { text: 'На карте' }));
-      const enumSet = (k, num) => v => setField(S.sel, k, num ? +v : v, { merge: null });
-      onmap.append(row(labelOf('systems', 'faction'), select$('faction', S.col.factions.map(f => [f.id, `${f.name} — ${f.full}`]), get('faction'), enumSet('faction')), { err: err('faction') }));
       onmap.append(lookControls(o, p => applyLook(S.sel.id, p)));
-      for (const k of ['type', 'mult', 'kind', 'label', 'nolabel', 'dyson']) onmap.append(h('span', { class: 'ed-err', 'data-err': err(k) }));
+      for (const k of ['type', 'mult', 'capital', 'label', 'nolabel', 'dyson']) onmap.append(h('span', { class: 'ed-err', 'data-err': err(k) }));
       onmap.append(affEditor(o));
       const flag = k => h('label', { class: 'ed-check' }, check$(k, get(k), v => setField(S.sel, k, v)), labelOf('systems', k));
       onmap.append(h('div', { class: 'ed-checks' }, flag('affAbove')));
@@ -1837,6 +1937,54 @@
       return o.name || o.id;
     }
     const fieldRu = (name, k) => (k === 'x' || k === 'y' ? k : labelOf(name, k));
+    // a field's value as the editor names it: Russian names of enum values, factions and systems by name, flags yes/no
+    function valueRu(name, k, v) {
+      const f = SPEC[name] && SPEC[name].fields[k];
+      if (f && f.type === 'flag') return v ? 'да' : 'нет';
+      if (v === undefined) return '—';
+      if (f && f.type === 'ref') return f.to === 'factions' ? facName(v) : f.to === 'systems' ? sysName(v) : String(v);
+      if (f && f.type === 'enum') {
+        const names = k === 'type' ? TYPE_RU : k === 'mult' ? MULT_RU : k === 'label' ? LABEL_RU : k === 'kind' ? KIND_RU : null;
+        if (names && names[v] !== undefined) return names[v];
+      }
+      return valueText(v);
+    }
+
+    // A change on the map: the camera frames where it is (where it was, for a removed object, which shows as a
+    // ghost there for a moment) and the place flashes once it lands. The selection stays as it is
+    function changeBox(e) {
+      const B = baseIx(), I = ix();
+      const sysAt = id => I.sys.get(id) || B.systems.get(id);
+      const pts = [], marks = { systems: [], segs: [], rings: [], ghost: null };
+      const o = e.to || e.from;
+      if (e.name === 'systems') {
+        const s = e.op === 'remove' ? e.from : I.sys.get(e.key) || e.to;
+        pts.push([s.x + 0.5, s.y + 0.5]);
+        if (e.op === 'remove') marks.ghost = { x: s.x + 0.5, y: s.y + 0.5, text: 'удалена: ' + s.name };
+        else marks.systems.push(s.id);
+      } else if (e.name === 'gateways' || e.name === 'stubs') {
+        const a = sysAt(o.a), b = e.name === 'gateways' ? sysAt(o.b) : null;
+        if (!a) return null;
+        const pa = [a.x + 0.5, a.y + 0.5], pb = b ? [b.x + 0.5, b.y + 0.5] : o.to.slice();
+        pts.push(pa, pb);
+        marks.segs.push([pa, pb, e.op === 'remove']);
+        if (e.op === 'remove') marks.ghost = { x: (pa[0] + pb[0]) / 2, y: (pa[1] + pb[1]) / 2, text: 'удалён гейтвей', noRing: true };
+      } else if (e.name === 'territories' || e.name === 'factions') {
+        const R = rings();
+        const ts = e.name === 'territories' ? [I.terr.get(e.key)].filter(Boolean) : S.col.territories.filter(t => t.faction === e.key);
+        for (const t of ts) if (R && R[t.id]) { marks.rings.push(R[t.id][0]); for (const p of R[t.id][0]) pts.push([p[0] + 0.5, p[1] + 0.5]); }
+      }
+      if (!pts.length) return null;
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      return { box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], marks };
+    }
+    function showChange(e) {
+      if (e.op === 'order') return;
+      const c = changeBox(e);
+      if (!c) return;
+      FL = null;
+      flyFrame(c.box, () => { FL = { at: performance.now(), marks: c.marks }; drawSoon(); });
+    }
     function renderChanges() {
       const d = diffNow();
       if (S.baseStale) panel.append(h('p', { class: 'ed-note warn', text: 'Данные на сайте изменились после начала черновика: изменения считаются от версии, с которой он начат.' }));
@@ -1853,7 +2001,9 @@
           continue;
         }
         const t = { coll: e.name, key: e.key };
-        const box = h('div', { class: 'ed-change ' + e.op },
+        const box = h('div', { class: 'ed-change ' + e.op, tabindex: '0', role: 'button', title: 'Показать на карте', 'aria-label': `${COLL_RU[e.name]} ${entryTitle(e)}: показать на карте`,
+          onclick: ev => { if (!ev.target.closest('button')) showChange(e); },
+          onkeydown: ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); showChange(e); } } },
           h('div', { class: 'ed-change-h' },
             h('span', { class: 'ed-op', text: OP[e.op][0] }),
             h('span', { class: 'ed-kind', text: COLL_RU[e.name] }),
@@ -1870,7 +2020,7 @@
           for (const f of fs) {
             box.append(h('div', { class: 'ed-diff' },
               h('span', { class: 'ed-label', text: f.field === 'position' ? 'Положение' : fieldRu(e.name, f.field) }),
-              h('span', { class: 'ed-from', text: valueText(f.from) }), h('span', { class: 'ed-arrow', text: '→' }), h('span', { class: 'ed-to', text: valueText(f.to) })));
+              h('span', { class: 'ed-from', text: valueRu(e.name, f.field, f.from) }), h('span', { class: 'ed-arrow', text: '→' }), h('span', { class: 'ed-to', text: valueRu(e.name, f.field, f.to) })));
           }
         }
         panel.append(box);
@@ -1914,7 +2064,10 @@
       if (re) renderChangelog();
       else { const p = cl$.querySelector('.ed-cl-pre'); if (p) p.textContent = clText(); const ch = cl$.querySelector('.ed-cl-check'); if (ch) fillClCheck(ch); }
     }
-    const clText = () => `🆑${S.changelog.author.trim()}\n${S.changelog.lines.map(l => `${l.tag}: ${MD.cleanText(l.text)}`).join('\n')}\n/🆑`;
+    // The block as it goes into the PR (and, as is, into the mirror in SierraBay12): the author line carries the map's
+    // prefix before the nick, which the nick field leaves out
+    const CL_AUTHOR_PREFIX = 'Galaxy Map Update: ';
+    const clText = () => `🆑${CL_AUTHOR_PREFIX}${S.changelog.author.trim()}\n${S.changelog.lines.map(l => `${l.tag}: ${MD.cleanText(l.text)}`).join('\n')}\n/🆑`;
     function fillClCheck(box) {
       const is = clIssues();
       box.textContent = is.length ? '✗ ' + is.join('; ') : '✓ чейнджлог в порядке (как проверяет SierraBay12)';
@@ -1927,7 +2080,7 @@
         h('div', { class: 'ed-actions' }, h('button', { type: 'button', class: 'ed-icon', title: 'Закрыть', text: '✕', onclick: () => setChangelog(false) }))));
       const nick = h('input', { type: 'text', value: c.author, spellcheck: false, placeholder: 'как вас подписать', 'data-cl': 'author' });
       nick.addEventListener('input', () => { c.author = nick.value; try { localStorage.setItem(AUTHOR_KEY, nick.value.trim()); } catch (e) { /* no storage */ } clChanged(); });
-      cl$.append(row('Ник в чейнджлоге', nick));
+      cl$.append(row('Ник в чейнджлоге (в ПР: «Galaxy Map Update: ник»)', nick));
       // written by the lore editor, in any language; nothing checks it
       const title = h('input', { type: 'text', value: c.title, placeholder: 'коротко: что изменено (на любом языке)', 'data-cl': 'title' });
       title.addEventListener('input', () => { c.title = title.value; clChanged(); });
@@ -1959,7 +2112,7 @@
     function suggest() {
       const d = diffNow();
       if (!d.length) { toast('Изменений пока нет'); return; }
-      const LOOK = ['type', 'mult', 'kind', 'label', 'aff', 'affAbove', 'nolabel', 'dyson'];
+      const LOOK = ['type', 'mult', 'capital', 'label', 'aff', 'affAbove', 'nolabel', 'dyson'];
       const out = [];
       for (const e of d) {
         const name = entryTitle(e), fs = e.fields.map(f => f.field);
@@ -2063,7 +2216,7 @@
     updateBar();
     setSaved(true);
     if (dirty()) toast(`Загружен черновик из браузера: изменений ${diffNow().length}`);
-    window.MapEditor.debug = { S, hist, issues: () => issues, commit, undo, redo, diff: diffNow, draft: draftObject, WK };
+    window.MapEditor.debug = { S, hist, flash: () => FL, showChange, issues: () => issues, commit, undo, redo, diff: diffNow, draft: draftObject, WK };
   }
 
   window.MapEditor = { start };

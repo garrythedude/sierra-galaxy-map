@@ -44,7 +44,10 @@
     let s = cleanText(input == null ? '' : input);
     if (!s) return { title: null };
     let title = s;
-    const looksUrl = /^[a-z][a-z0-9+.-]*:/i.test(s) || /^\/\//.test(s) || /^[\w-]+(\.[\w-]+)+\//.test(s);
+    // an address: a scheme, //host, host/path, or a bare host name such as youtube.com or www.example.org (Latin
+    // labels with a letters-only last label and no spaces: no article title of the wiki looks like that)
+    const looksUrl = /^[a-z][a-z0-9+.-]*:/i.test(s) || /^\/\//.test(s) || /^[\w-]+(\.[\w-]+)+\//.test(s) ||
+      /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[/?#].*)?$/i.test(s);
     if (looksUrl) {
       let u;
       try { u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : 'https://' + s.replace(/^\/\//, '')); } catch (e) { return { error: M('this is not a page address', 'это не адрес страницы') }; }
@@ -264,7 +267,12 @@
     }
     return out;
   }
-  // collections -> window.MAP_DATA: { size, wikiBase, factions, territories, nodes, gateways, stubs }
+  // A system's marker class, which the map core sizes and orders markers and labels by: a capital (the trait), a
+  // special object (a black hole, a gestalt, an unlocated system) or an ordinary system. Not stored: it follows from
+  // the data (data/schema.json, systems)
+  const SPECIAL_TYPES = ['blackhole', 'gestalt', 'unknown'];
+  const markerKind = s => (s.capital ? 'capital' : SPECIAL_TYPES.includes(s.type) ? 'special' : 'system');
+  // collections -> window.MAP_DATA: { size, wikiBase, factions, territories, nodes (each with its `kind`), gateways, stubs }
   function assemble(col, schema) {
     const rings = territoryRings(col, schema);
     return {
@@ -276,7 +284,7 @@
         if (t.holes) o.holes = rings[t.id].slice(1);
         return o;
       }),
-      nodes: col.systems.map(s => Object.assign({}, s)),
+      nodes: col.systems.map(s => Object.assign({}, s, { kind: markerKind(s) })),
       gateways: col.gateways.map(g => Object.assign({}, g)),
       stubs: col.stubs.map(s => Object.assign({}, s)),
     };
@@ -293,7 +301,7 @@
     const errors = [], warnings = [];
     const geo = schema.geometry, [W, H] = schema.map.size;
     const where = (name, obj, i) => ({ file: schema.files[name].file, id: obj && typeof obj === 'object' && obj.id ? obj.id : (name === 'gateways' || name === 'stubs') && obj ? [obj.a, obj.b || (obj.to && obj.to.join(','))].filter(Boolean).join(' — ') : '#' + (i + 1) });
-    const err = (w, field, m) => errors.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }));
+    const err = (w, field, m, extra) => errors.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }, extra));
     const warn = (w, field, m) => warnings.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }));
     const ids = {};
     for (const name of COLLECTIONS) {
@@ -327,7 +335,7 @@
         case 'wiki': {
           if (typeof v !== 'string' || !v) { err(w, k, M(`${n.en}: must be a string`, `${n.ru}: должна быть строка`)); break; }
           const r = normalizeWiki(v, schema);
-          if (r.error) err(w, k, M(`${n.en}: ${r.error.en}`, `${n.ru}: ${r.error.ru}`));
+          if (r.error) err(w, k, M(`${n.en}: ${r.error.en}`, `${n.ru}: ${r.error.ru}`), { wiki: true }); // wiki: the editor shows it by the field
           else if (r.title !== v) err(w, k, M(`${n.en}: is written as "${r.title}"`, `${n.ru}: записывается как «${r.title}»`));
           if (f.max && len(v) > f.max) err(w, k, tooLong(n, v, f.max));
           break;
@@ -494,6 +502,24 @@
   // one line of an error or a warning; lang 'en' (default) or 'ru'
   const format = (e, lang = 'en') => `${e.file}${e.id ? ' · ' + e.id : ''}${e.field ? ' · ' + e.field : ''}: ${lang === 'ru' && e.ru ? e.ru : e.msg}`;
 
+  // ---------- older data ----------
+  // Systems as written before the capital became a trait (2026-12-14): type "capital" (now "populated" + capital)
+  // and "unknown-capital" ("unknown" + capital), and a stored `kind` (now derived). Drafts saved by the editor before
+  // then come through this; a new collections object, the rest shared
+  function upgrade(col) {
+    if (!col || !Array.isArray(col.systems)) return col;
+    const old = s => s && (s.kind !== undefined || s.type === 'capital' || s.type === 'unknown-capital');
+    if (!col.systems.some(old)) return col;
+    return Object.assign({}, col, { systems: col.systems.map(s => {
+      if (!old(s)) return s;
+      const n = Object.assign({}, s);
+      if (n.type === 'capital') { n.type = 'populated'; n.capital = true; }
+      if (n.type === 'unknown-capital') { n.type = 'unknown'; n.capital = true; }
+      delete n.kind;
+      return n;
+    }) });
+  }
+
   // ---------- what changed ----------
   // An object's key within its collection: the id; a gateway's two ends, in order; a stub's system and far end
   function keyOf(name, o) {
@@ -547,6 +573,6 @@
 
   return {
     COLLECTIONS, FILES, cleanText, normalizeWiki, wikiUrl, fromFiles, canonical, toFiles, territoryRings, assemble,
-    validate, format, load, wikiLinks, wikiPage, wikiPages, wikiRedirected, checkWiki, keyOf, diff, len,
+    validate, format, load, markerKind, upgrade, wikiLinks, wikiPage, wikiPages, wikiRedirected, checkWiki, keyOf, diff, len,
   };
 });

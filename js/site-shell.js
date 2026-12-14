@@ -63,8 +63,8 @@
 
   const TYPE_RU = {
     populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая',
-    capital: 'столица', blackhole: 'чёрная дыра', gestalt: 'гештальт', 'unknown-capital': 'столица (местоположение неизвестно)',
-    dyson: 'сфера Дайсона',
+    blackhole: 'чёрная дыра', gestalt: 'гештальт', unknown: 'местоположение неизвестно',
+    capital: 'столица', dyson: 'сфера Дайсона',
   };
   const MULT_RU = { 2: 'двойная', 3: 'тройная' };
 
@@ -246,7 +246,10 @@
     const meta = h('div', 't-meta', null, box);
     if (kind === 'node') {
       h('span', 't-tag t-fac', f.id === 'independent' ? 'Независимая' : f.name, meta);
+      // a capital is «столица», with its type unless it is a populated one: «столица (местоположение неизвестно)»,
+      // «столица · гештальт»
       let ty = TYPE_RU[obj.type] || obj.type;
+      if (obj.capital) ty = obj.type === 'populated' ? TYPE_RU.capital : obj.type === 'unknown' ? `${TYPE_RU.capital} (${ty})` : `${TYPE_RU.capital} · ${ty}`;
       if (MULT_RU[obj.mult]) ty += ' · ' + MULT_RU[obj.mult];
       h('span', 't-tag', ty, meta);
       if (obj.dyson) h('span', 't-tag', TYPE_RU.dyson, meta);
@@ -565,24 +568,24 @@
     lgT.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b._key === key)));
     applyFilters();
   }
-  // the legend rows and the kind filter: [key, marker type, mult, text, predicate]; texts shared with the cards
+  // the legend rows and the kind filter: [key, the icon's marker, text, predicate]; texts shared with the cards.
+  // «столица» is the trait: every capital, whatever its type (the gestalt Dionaea, the unlocated A'Neech)
   const TYPE_ROWS = [
-    ['populated', 'populated', 1, TYPE_RU.populated, n => n.type === 'populated'],
-    ['empty', 'empty', 1, TYPE_RU.empty, n => n.type === 'empty'],
-    ['known', 'known', 1, TYPE_RU.known, n => n.type === 'known'],
-    ['dead', 'dead', 1, TYPE_RU.dead, n => n.type === 'dead'],
-    ['double', 'known', 2, MULT_RU[2], n => n.mult === 2],
-    ['triple', 'known', 3, MULT_RU[3], n => n.mult === 3],
-    // «столица» covers the unlocated capital too
-    ['capital', 'capital', 1, TYPE_RU.capital, n => n.type === 'capital' || n.type === 'unknown-capital'],
-    ['gestalt', 'gestalt', 1, TYPE_RU.gestalt, n => n.type === 'gestalt'],
-    ['dyson', 'dyson', 1, TYPE_RU.dyson, n => !!n.dyson],
-    ['blackhole', 'blackhole', 1, TYPE_RU.blackhole, n => n.type === 'blackhole'],
+    ['populated', { type: 'populated' }, TYPE_RU.populated, n => n.type === 'populated'],
+    ['empty', { type: 'empty' }, TYPE_RU.empty, n => n.type === 'empty'],
+    ['known', { type: 'known' }, TYPE_RU.known, n => n.type === 'known'],
+    ['dead', { type: 'dead' }, TYPE_RU.dead, n => n.type === 'dead'],
+    ['double', { type: 'known', mult: 2 }, MULT_RU[2], n => n.mult === 2],
+    ['triple', { type: 'known', mult: 3 }, MULT_RU[3], n => n.mult === 3],
+    ['capital', { type: 'populated', capital: true }, TYPE_RU.capital, n => !!n.capital],
+    ['gestalt', { type: 'gestalt' }, TYPE_RU.gestalt, n => n.type === 'gestalt'],
+    ['dyson', { type: 'dyson' }, TYPE_RU.dyson, n => !!n.dyson],
+    ['blackhole', { type: 'blackhole' }, TYPE_RU.blackhole, n => n.type === 'blackhole'],
   ];
-  const TYPE_FILTERS = Object.fromEntries(TYPE_ROWS.map(r => [r[0], r[4]]));
+  const TYPE_FILTERS = Object.fromEntries(TYPE_ROWS.map(r => [r[0], r[3]]));
   const lgT = document.getElementById('lg-types');
   const iconDpr = devicePixelRatio || 1;
-  TYPE_ROWS.forEach(([key, type, mult, text]) => {
+  TYPE_ROWS.forEach(([key, marker, text]) => {
     const li = h('li', null, null, lgT);
     const b = h('button', null, null, li);
     b.type = 'button';
@@ -594,7 +597,7 @@
     icon.setAttribute('aria-hidden', 'true');
     const ctx = icon.getContext('2d');
     ctx.setTransform(iconDpr, 0, 0, iconDpr, 9 * iconDpr, 7 * iconDpr);
-    MapCore.drawMarker(ctx, { type, mult }, FONT);
+    MapCore.drawMarker(ctx, Object.assign({ mult: 1 }, marker), FONT);
     b.append(text);
     b.onclick = () => setTypeFilter(typeFilter === key ? null : key);
     b._key = key;
@@ -912,7 +915,10 @@
   // The «Редактор» button and ?edit: the editor's stylesheet and scripts are loaded only then. Where they are:
   // window.MAP_EDITOR (tools/build.js writes it into the built page), or the repository's files
   const edBtn = document.getElementById('editor-btn');
-  const EDITOR = window.MAP_EDITOR || { css: 'css/editor.css', js: ['js/editor.js'] };
+  // the built page names them with a content hash (?v=), so an update is never served from a stale cache; the page as it
+  // is in the repository is the developer's, and asks for them afresh each time
+  const fresh = '?v=' + Date.now().toString(36);
+  const EDITOR = window.MAP_EDITOR || { css: 'css/editor.css' + fresh, js: ['js/editor.js' + fresh] };
   let editorLoad = null;
   function loadEditor() {
     if (editorLoad) return editorLoad;

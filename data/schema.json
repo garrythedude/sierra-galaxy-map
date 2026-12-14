@@ -47,15 +47,15 @@
     "systems": {
       "file": "systems.json",
       "order": "id",
-      "about": "Star systems. An id never changes: SierraBay12 refers to it (homeworlds.json).",
+      "about": "Star systems. An id never changes: SierraBay12 refers to it (homeworlds.json). type is the marker's look; capital (a faction's capital) and dyson (a Dyson sphere) are traits that go with any type: a capital pulses, has a bigger label that is always shown and counts as «столица» in the legend; a Dyson sphere is drawn instead of the type's marker. The marker's size class (system, capital, special: blackhole, gestalt, unknown) follows from them and is not stored.",
       "fields": {
         "id": { "type": "id", "required": true },
         "name": { "type": "line", "max": 24, "required": true, "label": "Name (Latin, as on the map)", "labelRu": "Название (латиница, как на карте)" },
         "ru": { "type": "line", "max": 24, "label": "Russian name", "labelRu": "Русское название" },
         "faction": { "type": "ref", "to": "factions", "required": true, "label": "Faction", "labelRu": "Фракция" },
-        "type": { "type": "enum", "values": ["populated", "empty", "known", "dead", "capital", "blackhole", "gestalt", "unknown-capital"], "required": true, "label": "Type", "labelRu": "Тип" },
+        "type": { "type": "enum", "values": ["populated", "empty", "known", "dead", "blackhole", "gestalt", "unknown"], "required": true, "label": "Type", "labelRu": "Тип" },
         "mult": { "type": "enum", "values": [1, 2, 3], "required": true, "label": "Star multiplicity", "labelRu": "Кратность звезды" },
-        "kind": { "type": "enum", "values": ["system", "capital", "special"], "required": true, "label": "Marker kind", "labelRu": "Вид маркера" },
+        "capital": { "type": "flag", "label": "Faction capital", "labelRu": "Столица" },
         "label": { "type": "enum", "values": ["a", "b"], "required": true, "label": "Name placement: a above, b below", "labelRu": "Подпись: a — над, b — под" },
         "x": { "type": "coord", "required": true },
         "y": { "type": "coord", "required": true },

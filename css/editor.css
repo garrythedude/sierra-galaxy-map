@@ -249,3 +249,27 @@ body.ed-on #view.ed-dragging { cursor: move; }
 .ed-fac-del { margin-top: 10px; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,.1); }
 .ed-users { font-size: 11.5px; margin: 4px 0 6px; line-height: 1.6; }
 .ed-fac-del .ed-line select { flex: 1; }
+.ed-st-note { color: var(--muted); font-size: 11px; text-align: right; }
+
+/* system traits, faction chips and pickers */
+.ed-look-row.traits .ed-opt { flex: 1; }
+.ed-look-row.facs { display: grid; grid-template-columns: repeat(3, 1fr); }
+.ed-facchip { justify-content: flex-start; padding: 3px 6px; }
+.ed-facchip .chip { width: 10px; height: 10px; }
+.ed-facbtn {
+  font: inherit; font-size: 12.5px; color: var(--text); cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 5px 8px; background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; text-align: left;
+}
+.ed-facbtn:hover, .ed-facbtn:focus-visible { border-color: rgba(255,216,0,.65); outline: none; }
+.ed-facbtn .ed-sub { margin-left: auto; }
+.tip.ed-preview .t-fac.ed-pickable { cursor: pointer; outline: 1px dashed color-mix(in srgb, var(--tc) 60%, transparent); outline-offset: 1px; }
+.tip.ed-preview .t-fac.ed-pickable:hover, .tip.ed-preview .t-fac.ed-pickable:focus-visible { outline-style: solid; }
+.tip.ed-preview .t-fac.ed-pickable::after { content: " ▾"; opacity: .7; }
+.ed-facpick {
+  position: fixed; left: 0; top: 0; z-index: 12; width: 330px; padding: 8px 10px 10px; border-radius: 9px;
+  background: rgba(8,10,16,.98); border: 1px solid rgba(255,216,0,.45); box-shadow: 0 8px 26px rgba(0,0,0,.6); font-size: 12px;
+}
+.ed-facpick[hidden] { display: none; }
+.ed-change[role="button"] { cursor: pointer; transition: background-color .12s, border-color .12s; }
+.ed-change[role="button"]:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.2); }
+.ed-change[role="button"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }

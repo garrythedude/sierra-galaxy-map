@@ -90,7 +90,7 @@
   // system markers' colours
   const TYPE_COLOR = {
     populated: '#c040ff', empty: '#54ff65', known: '#ffffff', dead: '#ff6a00',
-    capital: '#c040ff', blackhole: '#ff3b3b', gestalt: '#ff2a2a', 'unknown-capital': '#c3c3c3', dyson: '#ff3b3b',
+    blackhole: '#ff3b3b', gestalt: '#ff2a2a', unknown: '#c3c3c3', dyson: '#ff3b3b',
   };
   // a lit marker's glow: two Gaussian blurs (sigma, CSS px), as CSS drop-shadow(0 0 3px) drop-shadow(0 0 6px)
   const GLOW_SIGMA = [3, 6];
@@ -376,42 +376,48 @@
   //   pivot   the point it turns and scales about, if not the centre
   //   ring    [radius, width]: drawn by the shader instead of from the atlas (the pulse, which grows to 3.2x: a
   //           sprite would blur or break up); `draw` then serves its glow
-  //   ls      scaled with the labels instead of keeping its size (the unknown capital)
-  // `font`: the font family of the map's text (create()'s option)
+  //   ls      scaled with the labels instead of keeping its size (the unlocated system)
+  // `font`: the font family of the map's text (create()'s option).
+  // The look is the type's, or a Dyson sphere's (n.dyson). A capital (n.capital, a trait) pulses: one of the four
+  // plus types becomes the capital's emblem in its colour (a disc and turning spokes, as Sol); the black hole, the
+  // gestalt and the sphere get the pulse under their own parts; the unlocated system keeps its turning dashed ring
+  const PLUS_TYPES = ['populated', 'empty', 'known', 'dead'];
   function markerParts(n, font) {
     const type = n.dyson ? 'dyson' : n.type; // a system with a Dyson sphere is drawn as the sphere (Procyon)
     const color = TYPE_COLOR[type] || '#fff';
-    if (type === 'capital') {
-      // the pulse's delay is random-looking per capital, from its id, so it keeps its beat when the data is redrawn
-      let h = 0;
-      for (const ch of String(n.id)) h = (h * 31 + ch.charCodeAt(0)) % 301;
+    // the pulse's delay is random-looking per capital, from its id, so it keeps its beat when the data is redrawn
+    let h = 0;
+    for (const ch of String(n.id)) h = (h * 31 + ch.charCodeAt(0)) % 301;
+    const pulse = { key: 'capital-pulse-' + color, draw: circleDraw(5, null, color, 1.2), r: 5.6, ring: [5, 1.2], anim: 'pulse', delay: h / 100 };
+    const withPulse = parts => ({ color, parts: n.capital ? [pulse, ...parts] : parts });
+    if (n.capital && PLUS_TYPES.includes(type)) {
       return { color, parts: [
-        { key: 'capital-disc', draw: circleDraw(2.6, color), r: 2.6 },
-        { key: 'capital-pulse', draw: circleDraw(5, null, color, 1.2), r: 5.6, ring: [5, 1.2], anim: 'pulse', delay: h / 100 },
-        { key: 'capital-spokes', draw: strokeD(SPOKES, color, 1.8, 'round'), r: 8.1, anim: 'spin' },
+        { key: 'capital-disc-' + color, draw: circleDraw(2.6, color), r: 2.6 },
+        pulse,
+        { key: 'capital-spokes-' + color, draw: strokeD(SPOKES, color, 1.8, 'round'), r: 8.1, anim: 'spin' },
       ] };
     }
     if (type === 'blackhole') {
-      return { color, parts: [
+      return withPulse([
         { key: 'blackhole-disc', draw: circleDraw(6.5, '#000', color, 1.2), r: 7.1 },
         // the swirl's box spans -5..2.5 vertically: it turns about 1.25 above the centre
         { key: 'blackhole-swirl', draw: strokeD(SWIRL, color, 1.3), r: 5.7, anim: 'spin-fast', pivot: [0, -1.25] },
-      ] };
+      ]);
     }
     if (type === 'gestalt') {
-      return { color, parts: [
+      return withPulse([
         { key: 'gestalt-out', draw: strokeD(GESTALT_OUT, color, 0.9), r: 5.3 },
         { key: 'gestalt-in', draw: fillD(GESTALT_IN, color), r: 3, anim: 'throb' },
-      ] };
+      ]);
     }
     if (type === 'dyson') {
-      return { color, parts: [
+      return withPulse([
         { key: 'dyson-disc', draw: circleDraw(4.2, '#000'), r: 4.2 },
         { key: 'dyson-shell', draw: strokeD(DYSON_SHELL, color, 1.1), r: 4.5, anim: 'spin' },
         { key: 'dyson-star', draw: fillD(DYSON_STAR, color), r: 2.1, anim: 'throb' },
-      ] };
+      ]);
     }
-    if (type === 'unknown-capital') {
+    if (type === 'unknown') {
       // its '?' is painted into the atlas like the ring, once per label scale; both reach as far (lsStep)
       return { color, parts: [
         { key: 'unknown-q', draw: textD('?', `700 7.5px ${font}`, 2.6, color), r: 5.5, ls: true },
@@ -1652,10 +1658,15 @@ void main() {
         const uy = below ? tY - 20 + 9.5 : tY - 20 + 22, lineCol = [...c, LABEL.lineAlpha];
         box(Object.assign({}, o, { moved: true }), [-w / 2, uy, w / 2, uy + 1], lineCol);
         hit.push(-w / 2, uy, w / 2, uy + 1, 1);
-        if (n.aff) { // the faction caption: under the system, or above the name with affAbove
-          const up = n.affAbove && !below;
+        if (n.aff) {
+          // The faction caption. A name above the system: the caption under the system, or above the name with
+          // affAbove. A name below: the caption under the name, or above the system (where the name would be) with
+          // affAbove. Lines of a caption above end at its lowest line's baseline and go up 10.5 apart
+          const last = n.aff.length - 1;
           n.aff.forEach((s, i) => {
-            const y = up ? tY - 12 - (n.aff.length - 1 - i) * 10.5 : off + 11 + i * 11;
+            const y = below
+              ? (n.affAbove ? -off - 4 - (last - i) * 10.5 : tY + 12 + i * 11)
+              : (n.affAbove ? tY - 12 - (last - i) * 10.5 : off + 11 + i * 11);
             const A = run(s.toUpperCase(), 400, SDF_EM, LABEL.affSize, LABEL.spacing);
             line(A, Object.assign({}, o, { x: -A.width / 2, base: y }));
             hit.push(-A.width / 2, y, A.width / 2, A.size, 2);

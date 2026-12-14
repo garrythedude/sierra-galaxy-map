@@ -54,7 +54,10 @@ function main(outArg) {
   // the editor's bundle: the shared code, the data files as they are (the editor edits those, not MAP_DATA), the editor
   const source = { schema, files: Object.fromEntries(MapData.FILES.map(f => [f, JSON.parse(texts[f])])) };
   const editorJs = [read('js/geometry.js'), read('js/data.js'), 'window.MAP_SOURCE = ' + jsonForScript(source) + ';\n', read('js/editor.js')].join('\n');
-  const editorInfo = { css: 'editor.css', js: ['editor.js'] };
+  // their addresses carry a hash of their content: a new version is a new address, never a stale cached file
+  const hash = t => require('crypto').createHash('sha1').update(t).digest('hex').slice(0, 10);
+  const editorCss = read('css/editor.css');
+  const editorInfo = { css: 'editor.css?v=' + hash(editorCss), js: ['editor.js?v=' + hash(editorJs)] };
 
   // index.html: the stylesheet and the scripts of the page in the repository, inlined
   let page = read('index.html');
@@ -74,7 +77,7 @@ function main(outArg) {
   const put = (f, text) => fs.writeFileSync(path.join(out, f), text);
   put('index.html', page);
   put('editor.js', editorJs);
-  put('editor.css', read('css/editor.css'));
+  put('editor.css', editorCss);
   for (const f of ['favicon.svg', 'gl.html']) fs.copyFileSync(path.join(ROOT, f), path.join(out, f));
   put('game/starmap_core.js', core);
   put('game/starmap_data.js', dataJs);

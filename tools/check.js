@@ -22,18 +22,22 @@ async function main(argv) {
   let data;
   try { data = readData(); } catch (e) { console.error('error: ' + e.message); return 1; }
   let { schema, col, texts } = data;
+  let upgraded = false;
   if (draftFile) {
     // a draft from the editor's «Экспорт»: { format, version, data: { 'factions.json': value, ... }, ... }
     let d;
     try { d = JSON.parse(fs.readFileSync(draftFile, 'utf8')); } catch (e) { console.error(`error: ${draftFile}: ${e.message}`); return 1; }
     if (!d || d.format !== 'sierra-galaxy-map-draft' || !d.data) { console.error(`error: ${draftFile}: not a draft exported by the map editor`); return 1; }
-    col = MapData.fromFiles(d.data, schema);
+    const raw = MapData.fromFiles(d.data, schema);
+    col = MapData.upgrade(raw); // a draft from before the capital trait: upgraded
+    upgraded = col !== raw;
     texts = null;
     data = d;
   }
   const { errors, warnings } = MapData.validate(col, schema);
+  if (upgraded) warnings.push({ file: '', id: '', field: '', msg: 'the draft was written in the older format (system types "capital", "unknown-capital" and a stored "kind"): read as upgraded', ru: 'черновик в старом формате (типы «capital», «unknown-capital» и поле «kind»): прочитан с обновлением' });
   // the editor writes a draft's data in the stable order of keys and objects already
-  if (!errors.length && draftFile) {
+  if (!errors.length && draftFile && !upgraded) {
     for (const [f, text] of Object.entries(MapData.toFiles(col, schema))) {
       if (JSON.stringify(data.data[f]) !== JSON.stringify(JSON.parse(text))) errors.push({ file: f, id: '', field: '', msg: 'the draft\'s data is not in the stable order of keys and objects', ru: 'данные черновика не в устойчивом порядке ключей и объектов' });
     }

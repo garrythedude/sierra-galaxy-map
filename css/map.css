@@ -62,6 +62,10 @@ h1 span { color: var(--accent); }
 .editor-btn:hover, .editor-btn:focus-visible { color: var(--text); border-color: rgba(255,216,0,.6); outline: none; }
 .editor-btn:disabled { cursor: progress; opacity: .6; }
 .editor-btn + .search { margin-left: 0; }
+/* the page is older than the editor's files on the server (site-shell.js, staleNotice()) */
+.stale-notice { left: 50%; top: 30%; translate: -50% 0; z-index: 50; width: min(420px, 90vw); padding: 16px 18px; display: grid; gap: 8px; }
+.stale-notice p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.stale-notice button { justify-self: start; font: inherit; font-weight: 700; background: var(--accent); color: #05060a; border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
 .search input {
   width: min(280px, 46vw);
   padding: 9px 12px;

@@ -915,8 +915,9 @@
   // The «Редактор» button and ?edit: the editor's stylesheet and scripts are loaded only then. Where they are:
   // window.MAP_EDITOR (tools/build.js writes it into the built page), or the repository's files
   const edBtn = document.getElementById('editor-btn');
-  // the built page names them with a content hash (?v=), so an update is never served from a stale cache; the page as it
-  // is in the repository is the developer's, and asks for them afresh each time
+  // The built page names them with their content's hash (editor.<hash>.js): a page kept in a browser's cache after an
+  // update asks for files the server no longer has, never for newer ones; and the editor checks the build's id it
+  // shares with the page. The page as it is in the repository is the developer's and asks for them afresh each time
   const fresh = '?v=' + Date.now().toString(36);
   const EDITOR = window.MAP_EDITOR || { css: 'css/editor.css' + fresh, js: ['js/editor.js' + fresh] };
   let editorLoad = null;
@@ -925,23 +926,47 @@
     const css = new Promise((ok, fail) => {
       const l = document.createElement('link');
       l.rel = 'stylesheet'; l.href = EDITOR.css;
-      l.onload = ok; l.onerror = () => fail(new Error(EDITOR.css + ': not loaded'));
+      l.onload = ok; l.onerror = () => fail(Object.assign(new Error(EDITOR.css + ': not loaded'), { loadFailed: true }));
       document.head.appendChild(l);
     });
     const js = EDITOR.js.reduce((p, src) => p.then(() => new Promise((ok, fail) => {
       const sc = document.createElement('script');
       sc.src = src;
-      sc.onload = ok; sc.onerror = () => fail(new Error(src + ': not loaded'));
+      sc.onload = ok; sc.onerror = () => fail(Object.assign(new Error(src + ': not loaded'), { loadFailed: true }));
       document.body.appendChild(sc);
     })), Promise.resolve());
-    editorLoad = Promise.all([css, js]).then(() => window.MapEditor.start(window.MapShell));
+    editorLoad = Promise.all([css, js]).then(() => {
+      if (!window.MapEditor || typeof window.MapEditor.start !== 'function') throw Object.assign(new Error('the editor did not start'), { stale: true });
+      return window.MapEditor.start(window.MapShell);
+    });
     editorLoad.catch(e => {
       console.error(e);
       editorLoad = null;
       edBtn.disabled = false;
-      alert('Не удалось загрузить редактор: ' + e.message);
+      // a missing file or a version mix: the page itself is older than the server's files
+      if (e.stale || e.loadFailed) staleNotice();
+      else alert('Не удалось загрузить редактор: ' + e.message);
     });
     return editorLoad;
+  }
+  // «the site was updated»: the page from the browser's cache is older than the files on the server. Reloading with a
+  // fresh query string fetches the page itself anew; ?edit stays
+  function staleNotice() {
+    if (document.getElementById('stale')) return;
+    const box = h('div', 'panel stale-notice', null, app);
+    box.id = 'stale';
+    box.setAttribute('role', 'alertdialog');
+    h('b', null, 'Сайт обновился — обновите страницу', box);
+    h('p', null, 'Браузер показал сохранённую старую страницу, а файлы редактора на сервере уже новые. После обновления всё заработает.', box);
+    const b = h('button', null, 'Обновить', box);
+    b.type = 'button';
+    b.onclick = () => {
+      const q = new URLSearchParams(location.search);
+      q.set('r', Date.now().toString(36));
+      if (!q.has('edit')) q.set('edit', '');
+      location.replace(location.pathname + '?' + q.toString().replace(/=(?=&|$)/g, '') + location.hash);
+    };
+    b.focus();
   }
   function openEditor() {
     edBtn.disabled = true;

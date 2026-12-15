@@ -273,3 +273,4 @@ body.ed-on #view.ed-dragging { cursor: move; }
 .ed-change[role="button"] { cursor: pointer; transition: background-color .12s, border-color .12s; }
 .ed-change[role="button"]:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.2); }
 .ed-change[role="button"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.ed-auto { flex: none; font-size: 10px; padding: 0 5px; border-radius: 4px; color: var(--muted); border: 1px solid rgba(255,255,255,.14); }

@@ -5,8 +5,9 @@
 
    dist/
      index.html, favicon.svg, gl.html   the site (GitHub Pages publishes this folder, .github/workflows/pages.yml)
-     editor.js, editor.css              the editor, loaded by the page only when it is opened («Редактор», ?edit):
-                                        js/geometry.js, js/data.js, the data as data/*.json holds it and js/editor.js
+     editor.<hash>.js, editor.<hash>.css   the editor, loaded by the page only when it is opened («Редактор», ?edit):
+                                        js/geometry.js, js/data.js, the data as data/*.json holds it and js/editor.js;
+                                        named by their content's hash, with the build's id in both the page and the editor
      game/starmap_core.js               the game package: flat names, as the BYOND window serves them
      game/starmap_data.js
      game/starmap.css */
@@ -53,11 +54,16 @@ function main(outArg) {
   const css = read('css/map.css'), core = read('js/gl-core.js'), shell = read('js/site-shell.js');
   // the editor's bundle: the shared code, the data files as they are (the editor edits those, not MAP_DATA), the editor
   const source = { schema, files: Object.fromEntries(MapData.FILES.map(f => [f, JSON.parse(texts[f])])) };
-  const editorJs = [read('js/geometry.js'), read('js/data.js'), 'window.MAP_SOURCE = ' + jsonForScript(source) + ';\n', read('js/editor.js')].join('\n');
-  // their addresses carry a hash of their content: a new version is a new address, never a stale cached file
   const hash = t => require('crypto').createHash('sha1').update(t).digest('hex').slice(0, 10);
+  const editorSrc = [read('js/geometry.js'), read('js/data.js'), 'window.MAP_SOURCE = ' + jsonForScript(source) + ';\n', read('js/editor.js')].join('\n');
   const editorCss = read('css/editor.css');
-  const editorInfo = { css: 'editor.css?v=' + hash(editorCss), js: ['editor.js?v=' + hash(editorJs)] };
+  // The build's id, in the page and in the editor: the editor starts only with the page it was built with. The files'
+  // names carry a hash of their content, so a page left in a browser's cache after an update cannot load a newer editor
+  // (it gets a 404, and the newer page knows what to say about that)
+  const buildId = hash([dataJs, css, core, shell, editorSrc, editorCss].join('\n'));
+  const editorJs = 'window.MAP_EDITOR_BUILD = ' + JSON.stringify(buildId) + ';\n' + editorSrc;
+  const editorFiles = { js: `editor.${hash(editorJs)}.js`, css: `editor.${hash(editorCss)}.css` };
+  const editorInfo = { css: editorFiles.css, js: [editorFiles.js], build: buildId };
 
   // index.html: the stylesheet and the scripts of the page in the repository, inlined
   let page = read('index.html');
@@ -76,15 +82,15 @@ function main(outArg) {
   fs.mkdirSync(path.join(out, 'game'), { recursive: true });
   const put = (f, text) => fs.writeFileSync(path.join(out, f), text);
   put('index.html', page);
-  put('editor.js', editorJs);
-  put('editor.css', editorCss);
+  put(editorFiles.js, editorJs);
+  put(editorFiles.css, editorCss);
   for (const f of ['favicon.svg', 'gl.html']) fs.copyFileSync(path.join(ROOT, f), path.join(out, f));
   put('game/starmap_core.js', core);
   put('game/starmap_data.js', dataJs);
   put('game/starmap.css', css);
 
   const kb = f => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB';
-  console.log(`built into ${path.relative(process.cwd(), out) || '.'}: index.html ${kb('index.html')}, editor.js ${kb('editor.js')}, ` +
+  console.log(`built into ${path.relative(process.cwd(), out) || '.'}: index.html ${kb('index.html')}, ${editorFiles.js} ${kb(editorFiles.js)}, ` +
     `${data.nodes.length} systems, ${data.gateways.length} gateways, ${data.territories.length} territories` +
     (info ? `, build ${info.n} (${info.sha})` : ''));
   return 0;

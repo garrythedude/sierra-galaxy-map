@@ -37,7 +37,10 @@
   const NEAR_SYSTEM = 3; // a gateway passing closer than this (map units) to a third system: a warning hint
   const GW_HIT = 5; // CSS px: a click this close to a gateway's line selects it
   const KIND_RU = { working: 'рабочий', closed: 'закрытый', unstable: 'нестабильный' };
-  const GW_COLOR = { working: '#8f6bff', closed: '#ff2f3a', unstable: '#ffa502' };
+  // gateways' status colours, as the map draws them but at full strength (the map dims the unstable ones), and their
+  // dashes scaled up for a line drawn thicker over the map's own (a selected or hovered gateway)
+  const GW_COLOR = { working: '#9a7cff', closed: '#ff4650', unstable: '#ffb020' };
+  const GW_DASH = { working: [4, 4], closed: [4, 4], unstable: [4, 7] };
   const TYPE_RU = {
     populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая', blackhole: 'чёрная дыра',
     gestalt: 'гештальт', unknown: 'местоположение неизвестно',
@@ -47,11 +50,32 @@
   const COLL_RU = { systems: 'Система', gateways: 'Гейтвей', stubs: 'Обрывающийся гейтвей', factions: 'Фракция', territories: 'Территория' };
 
   let started = false;
+  // A page and an editor from different versions of the site must not work together (a browser can keep an old page
+  // in its cache while the server has the new editor): start() refuses with an error marked `stale`, and the shell
+  // asks to reload the page
+  const stale = msg => Object.assign(new Error('the page and the editor are from different versions: ' + msg), { stale: true });
+  // what this editor needs from the page; a page without it is older
+  const NEEDS = {
+    MapData: ['load', 'fromFiles', 'toFiles', 'validate', 'assemble', 'diff', 'keyOf', 'upgrade', 'markerKind', 'wikiPages', 'normalizeWiki'],
+    MapShell: ['setData', 'setEditing', 'renderCard', 'source', 'data'],
+    map: ['setData', 'moveSystem', 'setPress', 'toMap', 'screenOf', 'hitAt'],
+  };
+  function checkVersion(shell) {
+    // the built page and the editor carry the build's id (tools/build.js); the page in the repository carries none
+    const want = window.MAP_EDITOR && window.MAP_EDITOR.build, have = window.MAP_EDITOR_BUILD;
+    if ((want || have) && want !== have) throw stale(`page build ${want || '(none)'}, editor build ${have || '(none)'}`);
+    const objs = { MapData: window.MapData, MapShell: shell, map: shell && shell.map };
+    for (const [name, fns] of Object.entries(NEEDS)) {
+      const missing = fns.filter(f => !objs[name] || typeof objs[name][f] !== 'function');
+      if (missing.length) throw stale(`${name} has no ${missing.join(', ')}`);
+    }
+  }
+
   async function start(shell) {
     if (started) return;
+    checkVersion(shell);
     started = true;
     const MD = window.MapData, GEO = window.MapGeometry, map = shell.map;
-    document.body.classList.add('ed-on');
     // the data as published: from the shell (the page in the repository), the built page's bundle, or data/
     let src = shell.source();
     if (!src && window.MAP_SOURCE) src = { schema: window.MAP_SOURCE.schema, col: MD.fromFiles(window.MAP_SOURCE.files, window.MAP_SOURCE.schema) };
@@ -63,6 +87,10 @@
     const filesOf = col => Object.fromEntries(Object.entries(MD.toFiles(col, schema)).map(([f, t]) => [f, JSON.parse(t)]));
     const canon = col => MD.fromFiles(filesOf(col), schema);
     const site = canon(clone(src.col));
+    // the published data always passes the checks: errors in it mean pieces of two versions of the site
+    const v0 = MD.validate(site, schema);
+    if (v0.errors.length) { started = false; throw stale(`the site's own data fails ${v0.errors.length} checks, e.g. ${MD.format(v0.errors[0])}`); }
+    document.body.classList.add('ed-on');
     const siteKey = JSON.stringify(filesOf(site));
 
     // ---------- state ----------
@@ -150,7 +178,8 @@
       S.changelog = {
         author: typeof cl.author === 'string' ? cl.author : '',
         title: typeof cl.title === 'string' ? cl.title : '',
-        lines: Array.isArray(cl.lines) ? cl.lines.filter(l => l && typeof l === 'object').map(l => ({ tag: String(l.tag || ''), text: String(l.text || '') })) : [],
+        // auto: written by «Подсказать по изменениям» and not touched since; lines of older drafts count as the author's
+        lines: Array.isArray(cl.lines) ? cl.lines.filter(l => l && typeof l === 'object').map(l => Object.assign({ tag: String(l.tag || ''), text: String(l.text || '') }, l.auto === true ? { auto: true } : {}, typeof l.src === 'string' ? { src: l.src } : {})) : [],
       };
       S.sel = null;
       hist.undo = []; hist.redo = []; hist.merge = null;
@@ -811,7 +840,7 @@
     let drawRaf = 0;
     // the flash of a change shown from «Изменения» (showChange()): { at, marks }; 1.6 s, a removed object's ghost 3 s
     let FL = null;
-    const FL_MS = 1600, GHOST_MS = 3000;
+    const FL_MS = 1000, GHOST_MS = 2500;
     function drawSoon() { if (!drawRaf) drawRaf = requestAnimationFrame(draw); }
     function sizeOverlay() {
       const r = devicePixelRatio || 1;
@@ -844,6 +873,13 @@
         line({ x: a.x + nx, y: a.y + ny }, { x: b.x + nx, y: b.y + ny }, color, w);
         line({ x: a.x - nx, y: a.y - ny }, { x: b.x - nx, y: b.y - ny }, color, w);
       };
+      // a gateway drawn over the map's line: a dark halo under it, then its own colour and dashes, thicker
+      const gwLine = (a, b, kind, w, haloW, haloA) => {
+        line(a, b, `rgba(5,6,10,${haloA})`, haloW);
+        c.lineCap = 'round';
+        line(a, b, GW_COLOR[kind] || '#fff', w, GW_DASH[kind]);
+        c.lineCap = 'butt';
+      };
       const ring = (p, rad, color, w, dash) => {
         c.beginPath(); c.arc(p.x, p.y, rad, 0, 2 * Math.PI);
         c.strokeStyle = color; c.lineWidth = w; c.setLineDash(dash || []); c.stroke(); c.setLineDash([]);
@@ -873,14 +909,15 @@
       const o = selObj();
       if (o && S.sel.kind === 'gateway') {
         const a = I.sys.get(o.a), b = I.sys.get(o.b);
-        if (a && b) outline(sysPt(a), sysPt(b), 'rgba(255,216,0,.9)', 1.5, 4.5);
+        // the selection is the gateway itself, bold in its status colour; a faint outline further off marks it
+        if (a && b) { outline(sysPt(a), sysPt(b), 'rgba(255,255,255,.25)', 1, 7); gwLine(sysPt(a), sysPt(b), o.kind, 2.6, 7, 0.75); }
       }
       if (o && S.sel.kind === 'stub') {
         const a = I.sys.get(o.a), to = SD ? SD.to : o.to;
         if (a) {
           // while its end is dragged the line itself is not redrawn by the map yet: drawn here in its colour
-          if (SD) line(sysPt(a), sp(to[0], to[1]), GW_COLOR[o.kind] || '#fff', 1.4, [2, 3]);
-          outline(sysPt(a), sp(to[0], to[1]), 'rgba(255,216,0,.9)', 1.5, 4.5);
+          outline(sysPt(a), sp(to[0], to[1]), 'rgba(255,255,255,.25)', 1, 7);
+          gwLine(sysPt(a), sp(to[0], to[1]), o.kind, 2.6, 7, 0.75);
           const q = sp(to[0], to[1]);
           c.beginPath(); c.arc(q.x, q.y, 5, 0, 2 * Math.PI); c.fillStyle = '#ffd800'; c.fill();
           c.strokeStyle = '#05060a'; c.lineWidth = 1.5; c.stroke();
@@ -888,7 +925,7 @@
       }
       if (S.tool === 'select' && hoverGw && !(o && hoverGw.obj === o)) {
         const g = hoverGw.obj, a = I.sys.get(g.a), b = hoverGw.stub ? null : I.sys.get(g.b);
-        if (a) outline(sysPt(a), b ? sysPt(b) : sp(g.to[0], g.to[1]), 'rgba(255,255,255,.5)', 1, 3.5);
+        if (a) gwLine(sysPt(a), b ? sysPt(b) : sp(g.to[0], g.to[1]), g.kind, 2, 6, 0.5);
       }
       // a system being dragged: its neighbours' keep-out circles, the one it rests against in red
       if (DR && DR.moved) {
@@ -923,31 +960,32 @@
         c.strokeStyle = AT.ok ? '#54ff65' : '#ff3b3b'; c.lineWidth = 1.7;
         c.beginPath(); c.moveTo(q.x - 3, q.y); c.lineTo(q.x + 3, q.y); c.moveTo(q.x, q.y - 3); c.lineTo(q.x, q.y + 3); c.stroke();
       }
-      // a change shown from «Изменения»: pulses of yellow (three beats, fading); a removed object as a ghost
+      // A change shown from «Изменения»: two soft pulses of a pale warm light close to the object, fading out over a
+      // second (ease out); a removed object as a calm ghost that fades over 2.5 s
       if (flashing) {
-        const t = (performance.now() - FL.at) / FL_MS, M = FL.marks;
-        const a = Math.max(0, 1 - t) * (0.55 + 0.45 * Math.cos(t * Math.PI * 6));
-        const col = `rgba(255,216,0,${a.toFixed(3)})`;
-        if (a > 0) {
-          for (const id of M.systems) { const s = I.sys.get(id); if (s) { ring(sysPt(s), 14 + 6 * t, col, 2.5); } }
-          for (const [p0, p1, gone] of M.segs) if (!gone) outline(sp(p0[0], p0[1]), sp(p1[0], p1[1]), col, 2, 5);
+        const t = Math.min(1, (performance.now() - FL.at) / FL_MS), M = FL.marks;
+        const a = 0.5 * (1 - t) * (1 - t) * (0.6 + 0.4 * Math.cos(t * Math.PI * 4));
+        const col = `rgba(255,236,170,${a.toFixed(3)})`;
+        if (a > 0.005) {
+          for (const id of M.systems) { const s = I.sys.get(id); if (s) ring(sysPt(s), 10 + 2 * t, col, 1.2); }
+          for (const [p0, p1, gone] of M.segs) if (!gone) outline(sp(p0[0], p0[1]), sp(p1[0], p1[1]), col, 1, 3.5);
           for (const r of M.rings) {
             c.beginPath();
             r.forEach((p, i) => { const q = sp(p[0] + 0.5, p[1] + 0.5); if (i) c.lineTo(q.x, q.y); else c.moveTo(q.x, q.y); });
-            c.closePath(); c.strokeStyle = col; c.lineWidth = 3; c.stroke();
+            c.closePath(); c.strokeStyle = col; c.lineWidth = 1.5; c.stroke();
           }
         }
         if (M.ghost) {
-          const g = Math.max(0, 1 - (performance.now() - FL.at) / GHOST_MS), gc = `rgba(255,120,130,${(0.9 * g).toFixed(3)})`;
-          for (const [p0, p1, gone] of M.segs) if (gone) line(sp(p0[0], p0[1]), sp(p1[0], p1[1]), gc, 2, [5, 4]);
+          const g = Math.max(0, 1 - (performance.now() - FL.at) / GHOST_MS), gc = `rgba(255,175,180,${(0.6 * g).toFixed(3)})`;
+          for (const [p0, p1, gone] of M.segs) if (gone) line(sp(p0[0], p0[1]), sp(p1[0], p1[1]), gc, 1.2, [4, 4]);
           const q = sp(M.ghost.x, M.ghost.y);
           if (!M.ghost.noRing) {
-            ring(q, 9, gc, 1.5, [3, 3]);
-            c.beginPath(); c.moveTo(q.x - 4, q.y - 4); c.lineTo(q.x + 4, q.y + 4); c.moveTo(q.x + 4, q.y - 4); c.lineTo(q.x - 4, q.y + 4);
-            c.strokeStyle = gc; c.lineWidth = 1.5; c.stroke();
+            ring(q, 7, gc, 1, [2, 2]);
+            c.beginPath(); c.moveTo(q.x - 3, q.y - 3); c.lineTo(q.x + 3, q.y + 3); c.moveTo(q.x + 3, q.y - 3); c.lineTo(q.x - 3, q.y + 3);
+            c.strokeStyle = gc; c.lineWidth = 1; c.stroke();
           }
-          c.font = '11px ' + FONT; c.textAlign = 'center'; c.fillStyle = gc;
-          c.fillText(M.ghost.text, q.x, q.y - 14);
+          c.font = '10px ' + FONT; c.textAlign = 'center'; c.fillStyle = gc;
+          c.fillText(M.ghost.text, q.x, q.y - 12);
         }
         drawSoon(); // the next frame of the flash
       }
@@ -1449,9 +1487,25 @@
       if (keep) { const f = panel.querySelector(`[data-key="${CSS.escape(keep)}"]`); if (f) f.focus({ preventScroll: true }); }
       updateFieldErrors();
       updateWikiUI();
+      updateDescHint();
     }
     // what changes in place, without rebuilding the panel (it would take the caret away): the preview, counters
+    // A description that lists the worlds the line «Заселённые миры» shows anyway: two or more of their names in it
+    // (a name's first letters, so declensions count too). A hint by the field, not a check
+    const stemOf = n => { const t = n.toLowerCase().replace(/ё/g, 'е'); return t.length > 5 ? t.slice(0, t.length - 2) : t; };
+    function descRepeats(o) {
+      if (!o || !o.desc || !Array.isArray(o.worlds)) return [];
+      const d = o.desc.toLowerCase().replace(/ё/g, 'е');
+      return o.worlds.filter(w => w && w.name && d.includes(stemOf(w.name)));
+    }
+    function updateDescHint() {
+      const el = panel.querySelector('[data-desc-hint]');
+      if (!el) return;
+      const o = selObj();
+      el.textContent = S.sel && S.sel.kind === 'system' && descRepeats(o).length >= 2 ? '⚠ Миры уже перечислены в строке «Заселённые миры» — в описании их можно не повторять' : '';
+    }
     function refreshLive() {
+      updateDescHint();
       const pv = panel.querySelector('.ed-preview');
       if (pv) fillPreview(pv);
       const o = selObj(), t = panel.querySelector('.ed-title');
@@ -1663,7 +1717,7 @@
       const ru = textInput('ru', { max: maxOf('systems', 'ru'), get: get('ru'), set: set('ru') });
       card.append(row(labelOf('systems', 'ru'), ru.el, { count: ru.count, err: err('ru') }));
       const desc = textInput('desc', { max: maxOf('systems', 'desc'), multiline: true, get: get('desc'), set: set('desc', true), placeholder: 'Пусто: «Система: <полное имя фракции>.»' });
-      card.append(row(labelOf('systems', 'desc'), desc.el, { count: desc.count, err: err('desc'), wide: true }));
+      card.append(row(labelOf('systems', 'desc'), desc.el, { count: desc.count, err: err('desc'), wide: true, extra: h('span', { class: 'ed-err warn', 'data-desc-hint': '' }) }));
       const wk = wikiInput('wiki', { get: get('wiki'), set: set('wiki') });
       card.append(row(labelOf('systems', 'wiki'), wk.el, { count: wk.count, err: err('wiki'), extra: wk.st }));
       card.append(worldsEditor(o));
@@ -2093,10 +2147,16 @@
         tag.title = TAG_RU[l.tag] ? `${l.tag}: ${TAG_RU[l.tag]}` : 'Тег SierraBay12';
         tag.value = l.tag;
         tag.classList.toggle('bad', !known);
-        tag.addEventListener('change', () => { l.tag = tag.value; clChanged(true); });
+        tag.addEventListener('change', () => { l.tag = tag.value; delete l.auto; clChanged(true); });
         const text = h('input', { type: 'text', value: l.text, placeholder: 'что изменилось' });
-        text.addEventListener('input', () => { l.text = text.value.replace(/[\r\n]+/g, ' '); clChanged(); });
-        list.append(h('div', { class: 'ed-line' }, tag, text, h('button', { type: 'button', class: 'ed-icon', title: 'Убрать строку', text: '✕', onclick: () => { c.lines.splice(i, 1); clChanged(true); } })));
+        text.addEventListener('input', () => {
+          l.text = text.value.replace(/[\r\n]+/g, ' ');
+          if (l.auto) { delete l.auto; const b = text.parentNode.querySelector('.ed-auto'); if (b) b.remove(); }
+          clChanged();
+        });
+        list.append(h('div', { class: 'ed-line' }, tag, text,
+          l.auto ? h('span', { class: 'ed-auto', text: 'авто', title: 'Подсказано по изменениям; уйдёт само, если изменения не станет. Правка делает строку вашей' }) : null,
+          h('button', { type: 'button', class: 'ed-icon', title: 'Убрать строку', text: '✕', onclick: () => { c.lines.splice(i, 1); clChanged(true); } })));
       });
       cl$.append(h('div', { class: 'ed-field wide' }, h('span', { class: 'ed-label', text: 'Строки «тег — текст»' }), list,
         h('div', { class: 'ed-line' },
@@ -2111,11 +2171,12 @@
     // draft lines from the changes, in Russian as SierraBay12's changelog is; ones already there are skipped
     function suggest() {
       const d = diffNow();
-      if (!d.length) { toast('Изменений пока нет'); return; }
       const LOOK = ['type', 'mult', 'capital', 'label', 'aff', 'affAbove', 'nolabel', 'dyson'];
       const out = [];
       for (const e of d) {
         const name = entryTitle(e), fs = e.fields.map(f => f.field);
+        const src = `${e.name}|${e.key}|${e.op}`; // the change a line comes from
+        const out0 = out.length;
         if (e.name === 'systems') {
           if (e.op === 'add') out.push(['rscadd', `Добавлена система ${name}.`]);
           else if (e.op === 'remove') out.push(['rscdel', `Удалена система ${name}.`]);
@@ -2155,12 +2216,25 @@
         } else if (e.name === 'territories') {
           out.push(['tweak', `Территория ${name}: обновлены ${fs.map(f => labelOf('territories', f).toLowerCase()).join(', ')}.`]);
         }
+        for (let k = out0; k < out.length; k++) out[k][2] = src;
       }
-      const have = new Set(S.changelog.lines.map(l => l.text.trim()));
+      // Reconcile with what is there: suggested lines nobody touched that no change matches any more go, the author's
+      // own and edited lines stay, new changes get a line unless one with that text is there already
+      // (a line keeps `src`, the change it was suggested for, also once edited: that change then has its line)
+      const want = new Set(out.map(([tag, text, src]) => src + '|' + tag + '|' + text));
+      const before = S.changelog.lines.length;
+      S.changelog.lines = S.changelog.lines.filter(l => !l.auto || want.has(l.src + '|' + l.tag + '|' + l.text));
+      const dropped = before - S.changelog.lines.length;
+      const have = new Set(S.changelog.lines.map(l => l.text.trim())), covered = new Set(S.changelog.lines.map(l => l.src).filter(Boolean));
       let n = 0;
-      for (const [tag, text] of out) if (!have.has(text)) { S.changelog.lines.push({ tag, text }); n++; }
+      for (const [tag, text, src] of out) {
+        if (have.has(text) || covered.has(src)) continue;
+        S.changelog.lines.push({ tag, text, auto: true, src });
+        have.add(text); covered.add(src); n++;
+      }
       clChanged(true);
-      toast(n ? `Добавлено строк: ${n}. Поправьте их своими словами.` : 'Такие строки уже есть');
+      const msg = [n ? `добавлено строк: ${n}` : '', dropped ? `убрано устаревших: ${dropped}` : ''].filter(Boolean).join(', ');
+      toast(msg ? msg[0].toUpperCase() + msg.slice(1) + (n ? '. Поправьте их своими словами.' : '.') : d.length ? 'Строки уже соответствуют изменениям' : 'Изменений пока нет');
     }
 
     // ---------- files ----------
@@ -2191,6 +2265,10 @@
       if (!dirty()) { toast('Изменений нет'); return; }
       if (!confirm('Отменить все изменения черновика? Это можно вернуть кнопкой «↷»/Ctrl+Y, пока страница открыта.')) return;
       commit(S.base, { sel: null, rerender: true });
+      // suggested lines nobody edited go with the changes; the author's own stay
+      const n = S.changelog.lines.length;
+      S.changelog.lines = S.changelog.lines.filter(l => !l.auto);
+      if (n !== S.changelog.lines.length) { clChanged(clOpen); toast(`Изменения сброшены; подсказанные строки чейнджлога убраны (${n - S.changelog.lines.length}), ваши остались`); }
     }
     function exit() {
       saveNow();

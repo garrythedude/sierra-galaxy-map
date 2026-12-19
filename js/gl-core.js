@@ -39,6 +39,12 @@
      moveSystem(id, x, y)                  the cheap path for a drag: moves one system's marker, label and gateways
                                            (map units, as in the data) without rebuilding the rest. It moves the node
                                            in the data given to create() / setData() too
+     setTerritoryRings({ id: rings })      the cheap path for a border drag: new rings for some territories (outline
+                                           first, then holes; plain [x, y], frontiers expanded, as `points` and
+                                           `holes` of the data). Rebuilds the tints and double borders only (about a
+                                           millisecond); the flags keep the shapes they were baked with until the
+                                           next setData(). It changes the territories in the data given too
+     limits                                { territories }: the most territories the map can draw
      setPress(fn)                          fn(e) is asked on every primary press (left button, a finger, a pen) on the
                                            map, e: { kind, id, clientX, clientY, pointerId, pointerType, shiftKey,
                                            altKey, ctrlKey, metaKey }; when it returns true the press is the caller's
@@ -792,7 +798,9 @@ void main() {
   const NO_FADE = [0, 0, 0, 0];
 
   // ----- territory tints
-  const MAX_T = 16; // territories the per-territory opacity array holds
+  // territories the per-territory opacity array holds: a uniform vector each in the tints' vertex shader, well inside
+  // WebGL2's 256 (the editor refuses a territory past it: limits.territories)
+  const MAX_T = 64;
   const FILL_FLOATS = 14; // pos 2, colour 3, fade mask 4, cut 4, territory index 1
   const FILL_VS = CAMERA_GLSL + `
 in vec2 a_pos;
@@ -1324,7 +1332,7 @@ void main() {
     const lineStyle = ([color, width, opacity]) => ({ rgb: rgb(color), width, opacity, dash: null, round: false, fade: null });
 
     // the plate's outline, the distance rings with the scale line and its 1-parsec tick, the territories
-    let plate = null, rings = null, fillData = null, terrs = [];
+    let plate = null, rings = null, fillData = null, terrs = [], lineBase = 0;
     function buildShapes() {
       lineData = [];
       plate = { range: addLine([[0, 0], [W, 0], [W, H], [0, H]], true, 'miter'), s: lineStyle(MARKUP.plate) };
@@ -1332,6 +1340,7 @@ void main() {
       rings.push({ range: addLine([[600, 600], [1100, 600]], false, 'miter'), s: lineStyle(MARKUP.ring) });
       rings.push({ range: addLine([[630, 596.5], [630, 603.5]], false, 'miter'), s: lineStyle(MARKUP.scaleTick) });
       rings.forEach(r => { r.base = r.s.opacity; });
+      lineBase = lineData.length; // the territories' lines come after: setTerritoryRings() makes them again
       buildTerritories();
     }
 
@@ -1339,6 +1348,7 @@ void main() {
     // (by id) through setData()
     function buildTerritories() {
       fillData = [];
+      lineData.length = lineBase;
       const before = new Map(terrs.map(it => [it.t.id, it]));
       terrs = D.territories.map((t, index) => {
         const color = facColor(t.faction), c = rgb(color), fade = edgeFadeOf(t);
@@ -1916,7 +1926,8 @@ void main() {
           y0 = Math.max(y0, Math.min(...ys)); y1 = Math.min(y1, Math.max(...ys) + 1);
         }
         x0 = Math.floor(x0 * flagS) / flagS; y0 = Math.floor(y0 * flagS) / flagS;
-        const cw = Math.ceil((x1 - x0) * flagS), ch = Math.ceil((y1 - y0) * flagS);
+        // none of the faction's territories reaches the flag (a new one drawn elsewhere): nothing of it shows
+        const cw = Math.max(0, Math.ceil((x1 - x0) * flagS)), ch = Math.max(0, Math.ceil((y1 - y0) * flagS));
         // T: the faction's step back under a legend focus (refreshFocus())
         return { art: F, ts, T: flagT[F.f] || tr(1), x0, y0, cw, ch,
           box: new Float32Array([x0, y0, x0 + cw / flagS, y0 + ch / flagS]), canvas: null, tex: null };
@@ -2084,6 +2095,7 @@ void main() {
         lvao: vertexArray(line, lbuf, STROKE_FLOATS, LINE_ATTRS),
         fvao: vertexArray(fill, fbuf, FILL_FLOATS, { a_pos: [2, 0], a_col: [3, 2], a_fade: [4, 5], a_cut: [4, 9], a_t: [1, 13] }),
       });
+      G.lbuf = lbuf; G.fbuf = fbuf;
       G.scene = { buffers: [lbuf, fbuf, gwbuf, tbuf], vaos: [...Object.values(G.tvao), G.gwvao, G.lvao, G.fvao], textures: [sdf, glyphs] };
       stateUpload = true;
       lUpload = true;
@@ -2166,6 +2178,7 @@ void main() {
       await new Promise(r => setTimeout(r));
       for (const fl of list) {
         if (gen !== flagGen) return;
+        if (!fl.cw || !fl.ch) continue;
         try {
           const F = fl.art;
           const clip = fl.ts.length ? svgTag('clipPath', { id: 'clip' },
@@ -2927,6 +2940,27 @@ void main() {
       return true;
     }
 
+    function setTerritoryRings(byId) {
+      let n = 0;
+      for (const t of D.territories) {
+        const r = byId[t.id];
+        if (!r) continue;
+        t.points = r[0];
+        if (r.length > 1) t.holes = r.slice(1); else delete t.holes;
+        n++;
+      }
+      if (!n) return false;
+      buildTerritories();
+      if (!lost && !gl.isContextLost()) { // the lines and tints in place; their vertex arrays keep the buffers
+        gl.bindBuffer(gl.ARRAY_BUFFER, G.lbuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lineData), gl.STATIC_DRAW);
+        gl.bindBuffer(gl.ARRAY_BUFFER, G.fbuf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(fillData), gl.STATIC_DRAW);
+      }
+      invalidate(); // a territory keeps its fade state by id (buildTerritories())
+      return true;
+    }
+
     // ---------- the interface (see the top of the file) ----------
     return {
       zoomIn() { flyTo(view.x, view.y, view.k * 1.6, 300); },
@@ -2977,6 +3011,8 @@ void main() {
       toMap(cx, cy) { const p = screenToMap(cx, cy); return { x: p.x, y: p.y }; },
       setData(d) { setData(d); },
       moveSystem(id, x, y) { return moveSystem(id, x, y); },
+      setTerritoryRings(byId) { return setTerritoryRings(byId || {}); },
+      limits: { territories: MAX_T },
       setPress(fn) { pressFn = typeof fn === 'function' ? fn : null; },
       on(name, fn) { (handlers[name] || (handlers[name] = new Set())).add(fn); return this; },
       off(name, fn) { if (handlers[name]) handlers[name].delete(fn); return this; },

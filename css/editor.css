@@ -12,8 +12,15 @@ body.ed-on #view.dragging { cursor: grabbing; }
 body.ed-on[data-ed-tool="select"] #view[data-hit="system"] { cursor: move; }
 body.ed-on[data-ed-tool="select"] #view.ed-over-gw:not([data-hit]) { cursor: pointer; }
 body.ed-on[data-ed-tool="select"] #view[data-hit="territory"]:not(.ed-over-gw) { cursor: pointer; }
-body.ed-on[data-ed-tool="gateway"] #view, body.ed-on[data-ed-tool="system"] #view { cursor: crosshair; }
+body.ed-on[data-ed-tool="gateway"] #view, body.ed-on[data-ed-tool="system"] #view, body.ed-on[data-ed-tool="territory"] #view { cursor: crosshair; }
 body.ed-on #view.ed-dragging { cursor: move; }
+/* a selected territory's handles (js/editor.js, handlesOf): a vertex, an edge's middle, a frontier's corner */
+body.ed-on[data-ed-tool="select"] #view.ed-h[data-ed-handle="vertex"] { cursor: move; }
+body.ed-on[data-ed-tool="select"] #view.ed-h[data-ed-handle="mid"] { cursor: copy; }
+body.ed-on[data-ed-tool="select"] #view.ed-h[data-ed-handle="fixed"] { cursor: not-allowed; }
+/* «Сделать двойной линией»: the ends of the side are picked on the outline's vertices */
+body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="vertex"] { cursor: pointer; }
+body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor: not-allowed; }
 
 .ed-overlay { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
@@ -173,8 +180,8 @@ body.ed-on #view.ed-dragging { cursor: move; }
 
 /* ---------- on the map ---------- */
 .ed-hint {
-  position: fixed; left: 0; top: 0; z-index: 8; max-width: 340px; padding: 4px 8px; border-radius: 6px; pointer-events: none;
-  background: rgba(8,10,16,.94); border: 1px solid rgba(255,255,255,.16); color: #fff; font-size: 12px; white-space: pre-line;
+  position: fixed; left: 0; top: 0; z-index: 8; max-width: 270px; padding: 2px 7px 3px; border-radius: 5px; pointer-events: none;
+  background: rgba(8,10,16,.9); border: 1px solid rgba(255,255,255,.14); color: #fff; font-size: 11.5px; line-height: 1.35; white-space: pre-line;
 }
 .ed-hint.muted { color: #c7d0e0; }
 .ed-hint.warn { border-color: rgba(255,176,32,.7); }
@@ -188,6 +195,10 @@ body.ed-on #view.ed-dragging { cursor: move; }
 .ed-ask-b { display: flex; gap: 6px; flex-wrap: wrap; }
 .ed-ask button { font: inherit; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.06); color: var(--text); }
 .ed-ask button.primary { background: var(--accent); color: #05060a; border-color: var(--accent); font-weight: 700; }
+/* a deletion's confirmation: «Удалить» first and focused (Enter), «Отмена» (Esc) */
+.ed-ask.del { border-color: rgba(255,75,85,.65); max-width: 320px; }
+.ed-ask button.danger { background: #d8323c; color: #fff; border-color: #d8323c; font-weight: 700; }
+.ed-ask button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 .ed-toasts { position: fixed; left: 50%; bottom: 18px; translate: -50% 0; z-index: 20; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
 .ed-toast {
   max-width: min(560px, 80vw); padding: 7px 12px; border-radius: 8px; background: rgba(8,10,16,.96); border: 1px solid rgba(255,216,0,.4);
@@ -253,9 +264,10 @@ body.ed-on #view.ed-dragging { cursor: move; }
 
 /* system traits, faction chips and pickers */
 .ed-look-row.traits .ed-opt { flex: 1; }
-.ed-look-row.facs { display: grid; grid-template-columns: repeat(3, 1fr); }
-.ed-facchip { justify-content: flex-start; padding: 3px 6px; }
+.ed-look-row.facs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ed-facchip { justify-content: flex-start; padding: 3px 6px; min-width: 0; }
 .ed-facchip .chip { width: 10px; height: 10px; }
+.ed-facnew { grid-column: 1 / -1; justify-content: center; border-style: dashed; color: var(--accent, #ffd34d); }
 .ed-facbtn {
   font: inherit; font-size: 12.5px; color: var(--text); cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%;
   padding: 5px 8px; background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.14); border-radius: 6px; text-align: left;
@@ -266,7 +278,7 @@ body.ed-on #view.ed-dragging { cursor: move; }
 .tip.ed-preview .t-fac.ed-pickable:hover, .tip.ed-preview .t-fac.ed-pickable:focus-visible { outline-style: solid; }
 .tip.ed-preview .t-fac.ed-pickable::after { content: " ▾"; opacity: .7; }
 .ed-facpick {
-  position: fixed; left: 0; top: 0; z-index: 12; width: 330px; padding: 8px 10px 10px; border-radius: 9px;
+  position: fixed; left: 0; top: 0; z-index: 12; width: 400px; max-width: calc(100vw - 16px); padding: 8px 10px 10px; border-radius: 9px;
   background: rgba(8,10,16,.98); border: 1px solid rgba(255,216,0,.45); box-shadow: 0 8px 26px rgba(0,0,0,.6); font-size: 12px;
 }
 .ed-facpick[hidden] { display: none; }
@@ -274,3 +286,7 @@ body.ed-on #view.ed-dragging { cursor: move; }
 .ed-change[role="button"]:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.2); }
 .ed-change[role="button"]:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .ed-auto { flex: none; font-size: 10px; padding: 0 5px; border-radius: 4px; color: var(--muted); border: 1px solid rgba(255,255,255,.14); }
+/* a territory's holes in the «Граница» group */
+.ed-holes, .ed-frontiers { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; }
+.ed-hole-name { flex: 1; }
+.ed-frontiers .ed-hole-name { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }

@@ -431,6 +431,10 @@
       if (!ids.factions.has(id)) err({ file: schema.files.factions.file, id }, 'id', M(`the standard faction "${id}" is missing; it cannot be removed`, `нет стандартной фракции «${id}»: её нельзя удалять`));
     }
     if (!ids.factions.has('independent')) err({ file: schema.files.factions.file, id: '' }, 'id', M('the faction "independent" is required: the map draws systems without a faction with it', 'нужна фракция «independent»: ею карта рисует системы без фракции'));
+    // a territory is a faction's claim: the independents claim none
+    col.territories.forEach((t, i) => {
+      if (t && t.faction === 'independent') err(where('territories', t, i), 'faction', M('a territory cannot belong to the independents: pick a faction or make a new one', 'территория не может принадлежать независимым: выберите фракцию или создайте новую'));
+    });
 
     // gateways: two different ends, each pair once
     const pairs = new Set();
@@ -472,6 +476,11 @@
           const x = G.selfCrossings(r);
           if (x.length) err(where('territories', t), k ? 'holes' : 'points', M(`${k ? 'hole ' + k : 'the outline'} crosses itself (edges ${x[0][0] + 1} and ${x[0][1] + 1})`, `${k ? 'вырез ' + k : 'контур'} пересекает сам себя (рёбра ${x[0][0] + 1} и ${x[0][1] + 1})`));
           if (k && !G.pointInRing(r[0], rings[t.id][0])) err(where('territories', t), 'holes', M(`hole ${k} lies outside the outline`, `вырез ${k} лежит вне контура`));
+          else if (k && G.ringsMeet(r, rings[t.id][0])) err(where('territories', t), 'holes', M(`hole ${k} crosses the outline`, `вырез ${k} пересекает контур`));
+          for (let j = 1; j < k; j++) {
+            const q = rings[t.id][j];
+            if (G.ringsMeet(r, q) || G.pointInRing(r[0], q) || G.pointInRing(q[0], r)) err(where('territories', t), 'holes', M(`holes ${j} and ${k} overlap`, `вырезы ${j} и ${k} накладываются`));
+          }
         });
       }
       for (let i = 0; i < T.length; i++) {
@@ -483,6 +492,17 @@
           const inside = ra[0].some(p => G.pointInShape(p, rb)) || rb[0].some(p => G.pointInShape(p, ra));
           if (inside) err(where('territories', A), 'points', M(`overlaps territory "${B.id}"`, `перекрывается с территорией «${B.id}»`));
           else if (d < geo.gap - geo.gapTolerance) err(where('territories', A), 'points', M(`border closer than ${geo.gap} to territory "${B.id}" (${d})`, `граница ближе ${geo.gap} к территории «${B.id}» (${d})`));
+          else if (d < 2 * geo.gap) {
+            // borders that run side by side keep exactly gap between them (a double line): wider, up to 2 gap, is a
+            // double line drawn by hand that came out uneven; stretches shorter than gap are corners, not sides
+            const lo = geo.gap + geo.gapTolerance, hi = 2 * geo.gap;
+            const runs = G.runsAlong(ra, rb, lo, hi, geo.gap).concat(G.runsAlong(rb, ra, lo, hi, geo.gap));
+            if (runs.length) {
+              const r = runs.reduce((a, b) => (b.len > a.len ? b : a)), dd = r.d.toFixed(1), at = `${Math.round(r.at[0])}, ${Math.round(r.at[1])}`;
+              err(where('territories', A), 'points', M(`the border runs along territory "${B.id}" ${dd} away, not ${geo.gap} (near ${at}): make it a double line`,
+                `граница «${A.id}» идёт вдоль «${B.id}» на расстоянии ${dd}, а не ${geo.gap} (у ${at}): сделайте двойной линией`));
+            }
+          }
         }
       }
       for (const s of systems) {
@@ -558,6 +578,53 @@
     return out;
   }
 
+  // What happened to the vertices of one ring (a territory's `points` or a hole) between two versions, for a change
+  // list that reads as words rather than as two lists of numbers: { moved, added, removed, frontiers (follow elements
+  // changed), followed, parted (the masters of follow elements added, removed: ids), labelsAdded, labelsRemoved }.
+  // Elements equal in both are matched in order (the longest common subsequence); between two matched ones, an element
+  // gone and one come in its place count as a vertex moved, unless only its label changed. The vertices a new follow
+  // element took the place of are not counted as removed, nor those a removed one became as added
+  function ringChanges(from, to) {
+    const a = (Array.isArray(from) ? from : []).map(p => JSON.stringify(p));
+    const b = (Array.isArray(to) ? to : []).map(p => JSON.stringify(p));
+    const n = a.length, m = b.length;
+    const L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = { moved: 0, added: 0, removed: 0, frontiers: 0, followed: [], parted: [], labelsAdded: [], labelsRemoved: [] };
+    let gone = [], come = [];
+    const settle = () => { // one gap between matched elements
+      const left = come.filter(G.isFollow).map(p => p.follow), parted = [];
+      for (const id of gone.filter(G.isFollow).map(p => p.follow)) {
+        const k = left.indexOf(id);
+        if (k >= 0) { left.splice(k, 1); out.frontiers++; } else parted.push(id);
+      }
+      out.followed.push(...left); out.parted.push(...parted);
+      const vg = gone.filter(p => !G.isFollow(p));
+      const vc = come.filter(p => !G.isFollow(p)).filter(q => { // a vertex that only got or lost a label stays
+        const k = vg.findIndex(p => Array.isArray(p) && Array.isArray(q) && p[0] === q[0] && p[1] === q[1]);
+        if (k < 0) return true;
+        vg.splice(k, 1);
+        return false;
+      });
+      out.moved += Math.min(vg.length, vc.length);
+      if (!left.length) out.removed += Math.max(0, vg.length - vc.length);
+      if (!parted.length) out.added += Math.max(0, vc.length - vg.length);
+      gone = []; come = [];
+    };
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && a[i] === b[j]) { settle(); i++; j++; }
+      else if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) gone.push(from[i++]);
+      else come.push(to[j++]);
+    }
+    settle();
+    const labels = r => (Array.isArray(r) ? r : []).map(G.labelOf).filter(Boolean);
+    const la = labels(from), lb = labels(to);
+    out.labelsAdded = lb.filter(l => !la.includes(l));
+    out.labelsRemoved = la.filter(l => !lb.includes(l));
+    return out;
+  }
+
   // ---------- loading ----------
   // base: the folder of the data files, with a trailing slash (data/ on the site, a raw.githubusercontent.com
   // address for another version). Resolves to { schema, col }.
@@ -574,5 +641,6 @@
   return {
     COLLECTIONS, FILES, cleanText, normalizeWiki, wikiUrl, fromFiles, canonical, toFiles, territoryRings, assemble,
     validate, format, load, markerKind, upgrade, wikiLinks, wikiPage, wikiPages, wikiRedirected, checkWiki, keyOf, diff, len,
+    ringChanges,
   };
 });

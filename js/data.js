@@ -492,17 +492,6 @@
           const inside = ra[0].some(p => G.pointInShape(p, rb)) || rb[0].some(p => G.pointInShape(p, ra));
           if (inside) err(where('territories', A), 'points', M(`overlaps territory "${B.id}"`, `перекрывается с территорией «${B.id}»`));
           else if (d < geo.gap - geo.gapTolerance) err(where('territories', A), 'points', M(`border closer than ${geo.gap} to territory "${B.id}" (${d})`, `граница ближе ${geo.gap} к территории «${B.id}» (${d})`));
-          else if (d < 2 * geo.gap) {
-            // borders that run side by side keep exactly gap between them (a double line): wider, up to 2 gap, is a
-            // double line drawn by hand that came out uneven; stretches shorter than gap are corners, not sides
-            const lo = geo.gap + geo.gapTolerance, hi = 2 * geo.gap;
-            const runs = G.runsAlong(ra, rb, lo, hi, geo.gap).concat(G.runsAlong(rb, ra, lo, hi, geo.gap));
-            if (runs.length) {
-              const r = runs.reduce((a, b) => (b.len > a.len ? b : a)), dd = r.d.toFixed(1), at = `${Math.round(r.at[0])}, ${Math.round(r.at[1])}`;
-              err(where('territories', A), 'points', M(`the border runs along territory "${B.id}" ${dd} away, not ${geo.gap} (near ${at}): make it a double line`,
-                `граница «${A.id}» идёт вдоль «${B.id}» на расстоянии ${dd}, а не ${geo.gap} (у ${at}): сделайте двойной линией`));
-            }
-          }
         }
       }
       for (const s of systems) {

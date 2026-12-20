@@ -117,46 +117,6 @@
     for (const r of rings) for (let i = 0; i < r.length; i++) d = Math.min(d, pointSegDist(p, r[i], r[(i + 1) % r.length]));
     return d;
   }
-  // Where the edges of rings A run along an edge of rings B, parallel (within 8°) and between lo and hi away: the
-  // stretches at least minLen long, [{ len, d (the median distance), at (a point of it) }]. Each edge of A is sampled
-  // every 0.5; a sample counts when its nearest point on B lies inside an edge (not at a corner) parallel to its own.
-  // A frontier keeps exactly gap, so lo = gap + tolerance finds a double line drawn by hand too wide
-  function runsAlong(A, B, lo, hi, minLen) {
-    const SIN = Math.sin(8 * Math.PI / 180), STEP = 0.5, out = [];
-    const edges = [];
-    for (const r of B) for (let i = 0; i < r.length; i++) edges.push([r[i], r[(i + 1) % r.length]]);
-    let bx = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const [a] of edges) bx = [Math.min(bx[0], a[0]), Math.min(bx[1], a[1]), Math.max(bx[2], a[0]), Math.max(bx[3], a[1])];
-    for (const r of A) {
-      const runs = [];
-      let cur = null, first = true;
-      const close = () => { if (cur) runs.push(cur); cur = null; first = false; };
-      for (let i = 0; i < r.length; i++) {
-        const a = r[i], b = r[(i + 1) % r.length], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
-        if (!L || Math.max(a[0], b[0]) < bx[0] - hi || Math.min(a[0], b[0]) > bx[2] + hi || Math.max(a[1], b[1]) < bx[1] - hi || Math.min(a[1], b[1]) > bx[3] + hi) { close(); continue; }
-        const N = Math.max(1, Math.ceil(L / STEP));
-        for (let s = 0; s < N; s++) {
-          const p = [a[0] + dx * (s + 0.5) / N, a[1] + dy * (s + 0.5) / N];
-          let best = Infinity, bt = 0, be = null;
-          for (const e of edges) {
-            const ex = e[1][0] - e[0][0], ey = e[1][1] - e[0][1], L2 = ex * ex + ey * ey;
-            const t = L2 ? Math.max(0, Math.min(1, ((p[0] - e[0][0]) * ex + (p[1] - e[0][1]) * ey) / L2)) : 0;
-            const d = Math.hypot(p[0] - e[0][0] - t * ex, p[1] - e[0][1] - t * ey);
-            if (d < best) { best = d; bt = t; be = [ex, ey, Math.sqrt(L2)]; }
-          }
-          const along = best > lo && best < hi && bt > 1e-6 && bt < 1 - 1e-6 && Math.abs(dx * be[1] - dy * be[0]) / L / be[2] < SIN;
-          if (!along) { close(); continue; }
-          if (!cur) cur = { len: 0, ds: [], at: [roundTo(p[0], 2), roundTo(p[1], 2)], head: first };
-          cur.len += L / N; cur.ds.push(best);
-        }
-      }
-      // a stretch over the ring's first vertex: its two halves are one
-      if (cur && runs.length && runs[0].head) { const h = runs.shift(); cur.len += h.len; cur.ds.push(...h.ds); }
-      close();
-      for (const c of runs) if (c.len >= minLen - 1e-9) { c.ds.sort((x, y) => x - y); out.push({ len: c.len, d: c.ds[c.ds.length >> 1], at: c.at }); }
-    }
-    return out;
-  }
 
   // ---------- frontiers ----------
   // a broken frontier reference: message in English (tools, CI), .ru in Russian (the editor)
@@ -336,7 +296,7 @@
     for (const [s0, e0] of [[i, j], [j, i]]) {
       const inner0 = [];
       for (let k = (s0 + 1) % n; k !== e0; k = (k + 1) % n) inner0.push(k);
-      if (inner0.some(k => isFollow(raw0[k]))) { better(no(1, 'this side already follows a neighbour', 'на этом участке уже есть двойная линия')); continue; }
+      if (inner0.some(k => isFollow(raw0[k]))) { better(no(1, 'this side already follows a neighbour', 'этот участок уже привязан к соседу')); continue; }
       const outside = n - inner0.length - 2;
       if (outside < 1 || !isVertex(raw0[(s0 - 1 + n) % n]) || !isVertex(raw0[(e0 + 1) % n])) {
         better(no(1, 'the follower needs two plain vertices on each side of a frontier', `у «${fname}» по обе стороны участка нужно хотя бы по две обычные вершины`));
@@ -364,8 +324,8 @@
           if (got) better(no(2 + got / J.length, `the side runs along "${M.id}" only in part`, `участок идёт вдоль «${nm(M)}» не целиком: часть его дальше ${maxD} от соседа или не параллельна ему`));
           continue;
         }
-        if (M.points.some(isFollow)) { better(no(3, `"${M.id}" follows a neighbour itself and cannot lead a frontier`, `«${nm(M)}» сама повторяет соседа: вести двойную линию может только граница, которая ни за кем не следует`)); continue; }
-        if (rev && hasFollow) { better(no(3, `"${F.id}" goes round the other way than "${M.id}"`, `вершины «${fname}» идут в другую сторону, чем у «${nm(M)}», а развернуть их нельзя: у «${fname}» уже есть двойная линия`)); continue; }
+        if (M.points.some(isFollow)) { better(no(3, `"${M.id}" follows a neighbour itself and cannot lead a frontier`, `«${nm(M)}» сама повторяет соседа: привязывать можно только к границе, которая сама ни к кому не привязана`)); continue; }
+        if (rev && hasFollow) { better(no(3, `"${F.id}" goes round the other way than "${M.id}"`, `вершины «${fname}» идут в другую сторону, чем у «${nm(M)}», а развернуть их нельзя: у «${fname}» уже есть привязка`)); continue; }
         // the master's side: edges J[last] .. J[0] forward, each step back along the follower one edge or more
         const m = P.length;
         let span = 0, okOrder = true;
@@ -407,7 +367,7 @@
           };
           if (flat(raw[(s - 1 + n) % n], raw[s], lines[lines.length - 1]) || flat(raw[(e + 1) % n], raw[e], lines[0])) {
             better(no(4, 'an end of the side lies on the line of the double line: pick the vertex where the border turns away from the neighbour',
-              'конец участка лежит на одной прямой с двойной линией: выберите вершину, где граница отходит от соседа'));
+              'конец участка лежит на одной прямой с привязанным участком: выберите вершину, где граница отходит от соседа'));
             continue;
           }
           L = ringLayout(pts, by2, gap, F.id);
@@ -434,7 +394,7 @@
     const byId = {};
     for (const t of territories) byId[t.id] = t;
     const F = byId[followerId], raw = F && F.points, f = raw && raw[k];
-    if (!isFollow(f)) throw new FrontierError(`"${followerId}" has no frontier at ${k}`, `у «${followerId}» нет двойной линии в элементе ${k + 1}`);
+    if (!isFollow(f)) throw new FrontierError(`"${followerId}" has no frontier at ${k}`, `у «${followerId}» нет привязки в элементе ${k + 1}`);
     const L = ringLayout(raw, byId, gap, F.id), n = raw.length, run0 = L.runs.find(x => x.k === k);
     const r2 = v => roundTo(v, 2);
     const keep = (p, q) => (labelOf(p) ? [r2(q[0]), r2(q[1]), p[2]] : [r2(q[0]), r2(q[1])]);
@@ -456,7 +416,7 @@
 
   return {
     roundTo, isVertex, isFollow, labelOf, signedArea2, lineX, pointSegDist, segmentsMeet, segSegDist,
-    pointInRing, pointInShape, selfCrossings, ringDistance, ringsMeet, distToRings, runsAlong, frontierLines, expandRing, FrontierError,
+    pointInRing, pointInShape, selfCrossings, ringDistance, ringsMeet, distToRings, frontierLines, expandRing, FrontierError,
     ringLayout, ringShift, frontierLabel, frontierMake, frontierSplit,
   };
 });

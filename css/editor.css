@@ -18,7 +18,7 @@ body.ed-on #view.ed-dragging { cursor: move; }
 body.ed-on[data-ed-tool="select"] #view.ed-h[data-ed-handle="vertex"] { cursor: move; }
 body.ed-on[data-ed-tool="select"] #view.ed-h[data-ed-handle="mid"] { cursor: copy; }
 body.ed-on[data-ed-tool="select"] #view.ed-h[data-ed-handle="fixed"] { cursor: not-allowed; }
-/* «Сделать двойной линией»: the ends of the side are picked on the outline's vertices */
+/* «Привязать к соседу»: the ends of the side are picked on the outline's vertices */
 body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="vertex"] { cursor: pointer; }
 body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor: not-allowed; }
 
@@ -290,3 +290,19 @@ body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor:
 .ed-holes, .ed-frontiers { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; }
 .ed-hole-name { flex: 1; }
 .ed-frontiers .ed-hole-name { font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+/* ⓘ: a short help on hover, pinned by a click (js/editor.js, infoTip) */
+.ed-info {
+  display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: 0 0 0 6px; padding: 0;
+  border-radius: 50%; border: 1px solid rgba(255,255,255,.3); background: transparent; color: var(--muted);
+  font: italic 700 10.5px/1 Georgia, serif; cursor: help; vertical-align: middle; flex: none;
+}
+.ed-info:hover, .ed-info:focus-visible, .ed-info.on { color: #ffd800; border-color: rgba(255,216,0,.7); outline: none; }
+.ed-info.on { background: rgba(255,216,0,.12); }
+.ed-tipbox {
+  position: fixed; left: 0; top: 0; z-index: 13; width: max-content; max-width: min(320px, calc(100vw - 16px)); padding: 7px 10px;
+  border-radius: 7px; background: rgba(8,10,16,.97); border: 1px solid rgba(255,255,255,.18); box-shadow: 0 6px 20px rgba(0,0,0,.55);
+  color: #d6dce8; font-size: 11.5px; line-height: 1.45; white-space: pre-line; pointer-events: none;
+}
+.ed-tipbox.pinned { border-color: rgba(255,216,0,.55); pointer-events: auto; }
+.ed-tipbox[hidden] { display: none; }
+.ed-keys li { margin: 2px 0; }

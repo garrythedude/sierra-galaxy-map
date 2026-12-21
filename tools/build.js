@@ -25,7 +25,7 @@ function buildInfo() {
     const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     const n = +git('rev-list', '--count', 'HEAD');
     const [sha, date] = git('log', '-1', '--format=%H %cI').split(' ');
-    return { n, sha: sha.slice(0, 7), date };
+    return { n, sha: sha.slice(0, 7), fullSha: sha, date };
   } catch (e) {
     return null;
   }
@@ -53,9 +53,10 @@ function main(outArg) {
   const info = buildInfo();
   const css = read('css/map.css'), core = read('js/gl-core.js'), shell = read('js/site-shell.js');
   // the editor's bundle: the shared code, the data files as they are (the editor edits those, not MAP_DATA), the editor
-  const source = { schema, files: Object.fromEntries(MapData.FILES.map(f => [f, JSON.parse(texts[f])])) };
+  const source = { sha: info?.fullSha || null, schema, files: Object.fromEntries(MapData.FILES.map(f => [f, JSON.parse(texts[f])])) };
   const hash = t => require('crypto').createHash('sha1').update(t).digest('hex').slice(0, 10);
-  const editorSrc = [read('js/geometry.js'), read('js/data.js'), 'window.MAP_SOURCE = ' + jsonForScript(source) + ';\n', read('js/editor.js')].join('\n');
+  const editorSrc = [read('js/geometry.js'), read('js/data.js'), read('js/submission.js'), read('js/editor-issues.js'),
+    'window.MAP_SOURCE = ' + jsonForScript(source) + ';\n', read('js/editor.js')].join('\n');
   const editorCss = read('css/editor.css');
   // The build's id, in the page and in the editor: the editor starts only with the page it was built with. The files'
   // names carry a hash of their content, so a page left in a browser's cache after an update cannot load a newer editor

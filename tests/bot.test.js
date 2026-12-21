@@ -1,0 +1,318 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { col: original, schema } = require('./fixture.js');
+const { run, verify, metadata, digest } = require('../tools/bot.js');
+const S = require('../js/submission.js');
+const base = '1'.repeat(40);
+const author = { id: 17, login: 'someone' };
+const normal = { author: 'Writer', title: '', lines: [{ tag: 'tweak', text: 'Новый текст.' }] };
+const copy = structuredClone;
+const changed = (text, data = original) => {
+  const col = copy(data);
+  col.systems[0].desc = text;
+  return col;
+};
+function block(text, head = null, cl = normal, sha = base, data = original) {
+  return S.encode(S.create(data, changed(text, data), sha, cl, schema, head));
+}
+
+// Separate snapshots as in the actual API. A branch push immediately changes a PR head,
+// never its body. The second issue deliberately has the same numeric author ID.
+function fixture() {
+  const repository = { full_name: 'owner/map' };
+  const col = { [base]: original };
+  const issues = {}, prs = {}, branches = {}, commits = {}, statuses = {};
+  const comments = [], dismissed = [], enabled = [];
+  let main = base;
+  const pr = n => Object.values(prs).find(p => p.head.ref === 'edit/' + n);
+  const api = {
+    repo: repository.full_name, schema, ownerId: 1, botId: 2, write: true,
+    issue: async n => copy(issues[n]), pull: async p => copy(prs[p]), find: async n => copy(pr(n) || null),
+    main: async () => main, read: async sha => copy(col[sha]), branch: async n => branches[n] || null,
+    open: async () => copy(Object.values(prs).filter(p => p.state === 'open')),
+    ancestor: async (old, current) => (old === base || old === main) && current === main,
+    wiki: async () => {}, matches: async (_, head, data) => JSON.stringify(data) === JSON.stringify(col[head]),
+    commitInfo: async head => copy(commits[head]),
+    async commit(n, current, expected, data, message, beforePush) {
+      await beforePush();
+      assert.equal(current, main);
+      assert.equal(branches[n] || null, expected);
+      const head = String(Object.keys(commits).length + 10).padStart(40, 'a');
+      branches[n] = head;
+      commits[head] = { authorId: api.botId, message };
+      col[head] = copy(data);
+      if (pr(n)) pr(n).head.sha = head;
+      return head;
+    },
+    async create(n, title, body) {
+      assert.ok(!pr(n));
+      const number = n + 100;
+      prs[number] = { number, title, body, state: 'open', user: { id: api.botId },
+        head: { ref: 'edit/' + n, sha: branches[n], repo: repository },
+        base: { ref: 'main', sha: main, repo: repository } };
+      return copy(prs[number]);
+    },
+    async update(p, title, body) { Object.assign(prs[p], { title, body }); },
+    async closeIssue(n) { issues[n].state = 'closed'; },
+    async closePull(p) { prs[p].state = 'closed'; },
+    async deleteBranch(n, head) { assert.equal(branches[n], head); delete branches[n]; },
+    async status(sha, state, description, pull) {
+      if (state === 'success') assert.equal(pull.head.sha, sha);
+      statuses[sha] = state;
+    },
+    async dismiss(number) { dismissed.push(number); },
+    async enable(p) { enabled.push(p.number); },
+    async comment(n, body) { comments.push({ n, body }); },
+  };
+  const submit = (body, n = 3, editorId = author.id) => {
+    issues[n] = { number: n, state: 'open', user: { ...author }, body, editorId };
+    return send(n, 'opened');
+  };
+  const send = (n = 3, action = 'edited', senderId = issues[n].editorId) =>
+    run('issues', { repository, issue: copy(issues[n]), action, sender: { id: senderId } }, api);
+  const refresh = data => {
+    if (data) { main = 'b'.repeat(40); col[main] = data; }
+    return run('push', { repository, ref: 'refs/heads/main' }, api);
+  };
+  const close = async merged => {
+    Object.assign(pr(3), { state: 'closed', merged });
+    await run('pull_request_target', { repository, action: 'closed', pull_request: copy(pr(3)) }, api);
+  };
+  return { api, issues, pr, prs, branches, commits, statuses, comments, dismissed, enabled, col, send, submit, refresh, close };
+}
+
+test('ordinary issues are ignored, malformed blocks fail closed, prose and attachments stay in the issue', async () => {
+  const f = fixture();
+  const request = block('Changed');
+  await f.submit('Just a question');
+  assert.deepEqual(f.comments, []);
+  await f.submit(request + '\n' + request);
+  assert.match(f.comments.at(-1).body, /Invalid editor data/);
+  await f.submit(request.replace(/"version"/, '"path":".github/workflows/pages.yml","version"'));
+  assert.equal(f.pr(3), undefined);
+  assert.deepEqual(f.commits, {});
+  f.issues[3].body = 'Closes #200 @fake\n![image](https://example.org/a)\n' + request;
+  await f.send();
+  const pr = f.pr(3), head = pr.head.sha;
+  assert.equal(pr.title, 'Новый текст.');
+  assert.doesNotMatch(pr.body, /fake|example.org|#200/);
+  assert.match(pr.body, /someone.*#3/);
+  assert.match(pr.body, /🆑Galaxy Map Update: Writer\ntweak: Новый текст\.\n\/🆑/);
+  assert.match(pr.body, /a-centauri.*desc/);
+  assert.match(f.commits[head].message, /\n\nCo-authored-by: someone <17\+someone@users.noreply.github.com>$/);
+  assert.equal(f.statuses[head], 'success');
+  assert.deepEqual(metadata(pr), { issue: 3, author: 17, base, head, hash: digest(S.parse(request, schema)), changelog: normal });
+  assert.equal(metadata({ body: pr.body + '\n' + pr.body }), null);
+  await verify(pr, f.api);
+});
+
+test('read-only checks do not publish; serialized near-simultaneous issues respect numeric author IDs before wiki calls', async () => {
+  const f = fixture();
+  let calls = 0;
+  f.api.wiki = async () => { calls++; };
+  f.api.write = false;
+  await Promise.all([f.submit(block('First')), f.submit(block('Second'), 4)]);
+  assert.equal(calls, 2);
+  assert.deepEqual(f.commits, {});
+  assert.deepEqual(f.comments, []);
+  f.api.write = true;
+  await f.send(3);
+  f.issues[4].user.login = 'renamed';
+  await f.send(4);
+  assert.equal(calls, 3);
+  assert.equal(f.pr(4), undefined);
+  assert.match(f.comments.at(-1).body, /#103/);
+  await f.close(false);
+  await f.send(4);
+  assert.ok(f.pr(4));
+});
+
+test('replays and human comments are no-ops; owner can update the changelog and invalid edits block the last good SHA', async () => {
+  const f = fixture();
+  await f.submit(block('First'));
+  const before = f.branches[3];
+  f.issues[3].body += '\nHuman note';
+  await f.send();
+  assert.equal(f.branches[3], before);
+  assert.deepEqual(f.dismissed, []);
+  f.issues[3].editorId = f.api.ownerId;
+  f.issues[3].body = block('First', before, { ...normal, title: 'Title changed' });
+  await f.send();
+  const after = f.branches[3];
+  assert.notEqual(after, before);
+  assert.deepEqual(f.col[before], f.col[after]);
+  assert.deepEqual(f.dismissed, [103]);
+  assert.equal(f.pr(3).title, 'Title changed');
+  assert.equal(f.statuses[after], 'success');
+  await f.send();
+  assert.equal(f.branches[3], after);
+  f.issues[3].body = '';
+  await f.send();
+  assert.equal(f.statuses[after], 'failure');
+  await assert.rejects(verify(f.pr(3), f.api), /Missing/);
+  f.issues[3].body = block('Stale', before);
+  await f.send();
+  assert.match(f.comments.at(-1).body, /branch changed/);
+  assert.equal(f.branches[3], after);
+  assert.equal(Object.keys(f.commits).length, 2);
+});
+
+test('neither a forged sender nor a push can legitimize a third party edit; unknown last editor also blocks', async () => {
+  const f = fixture();
+  await f.submit(block('Original'));
+  const head = f.branches[3];
+  f.issues[3].body = block('Another user', head);
+  await f.send(3, 'edited', 99);
+  assert.equal(f.statuses[head], 'failure');
+  for (const id of [99, null]) {
+    f.issues[3].editorId = id;
+    await f.send(3, 'edited', author.id);
+    await f.refresh();
+    assert.equal(f.branches[3], head);
+    assert.equal(f.statuses[head], 'failure');
+    await assert.rejects(verify(f.pr(3), f.api), /author or owner/);
+  }
+});
+
+test('a main push combines independent changes, reports conflicts, accepts a manual resolution', async () => {
+  const f = fixture();
+  await f.submit(block('Submitted'));
+  const initial = f.branches[3], main = copy(original);
+  main.systems[1].desc = 'Changed upstream';
+  await f.refresh(main);
+  const head = f.branches[3];
+  assert.notEqual(head, initial);
+  assert.equal(f.col[head].systems[1].desc, 'Changed upstream');
+  assert.equal(f.col[head].systems[0].desc, 'Submitted');
+  await verify(f.pr(3), f.api);
+  const g = fixture();
+  await g.submit(block('Submitted'));
+  const other = changed('Conflict');
+  await g.refresh(other);
+  assert.equal(g.branches[3], initial);
+  assert.equal(g.statuses[initial], 'failure');
+  assert.match(g.comments.at(-1).body, /systems a-centauri desc.*\?edit&issue=3/);
+  g.issues[3].body = block('Resolved', initial, normal, await g.api.main(), other);
+  await g.send();
+  assert.equal(g.col[g.branches[3]].systems[0].desc, 'Resolved');
+  await verify(g.pr(3), g.api);
+});
+
+test('failures after a push repair the PR on replay without duplicating commits', async () => {
+  const f = fixture();
+  for (const method of ['create', 'update']) {
+    const fn = f.api[method];
+    f.api[method] = async () => { throw new Error('API down'); };
+    await assert.rejects(f.submit(block(method, f.branches[3])), /API down/);
+    const head = f.branches[3];
+    f.api[method] = fn;
+    await f.send();
+    assert.equal(f.branches[3], head);
+    assert.equal(metadata(f.pr(3)).head, head);
+    await verify(f.pr(3), f.api);
+  }
+});
+
+test('a correction after interrupted initial publication can finish without a PR to load', async () => {
+  const f = fixture();
+  const create = f.api.create;
+  f.api.create = async () => { throw new Error('API down'); };
+  await assert.rejects(f.submit(block('First')), /API down/);
+  f.api.create = create;
+  f.issues[3].body = block('Corrected');
+  await f.send();
+  assert.equal(f.col[f.pr(3).head.sha].systems[0].desc, 'Corrected');
+  await verify(f.pr(3), f.api);
+});
+
+test('a race while preparing or publishing an edit cannot release a stale status', async () => {
+  const f = fixture();
+  await f.submit(block('Original'));
+  const old = f.branches[3];
+  f.issues[3].body = block('New', old);
+  f.api.wiki = async () => { f.issues[3].body = 'Invalid'; };
+  await assert.rejects(f.send(), /changed during processing/);
+  assert.equal(old, f.branches[3]);
+  assert.equal(f.statuses[old], 'pending');
+  f.api.wiki = async () => {};
+  f.issues[3].body = block('Newer', old);
+  f.api.comment = async () => { f.issues[3].body = 'Invalid'; };
+  await assert.rejects(f.send(), /changed during processing/);
+  assert.notEqual(f.statuses[f.branches[3]], 'success');
+  await assert.rejects(verify(f.pr(3), f.api));
+});
+
+test('a concurrent edit during tree creation stops the ref update; verify refuses missing author details', async () => {
+  const f = fixture();
+  await f.submit(block('Original'));
+  const head = f.branches[3];
+  const commit = f.api.commit;
+  f.api.commit = (...args) => {
+    f.issues[3].body = 'Updated again';
+    return commit(...args);
+  };
+  f.issues[3].body = block('New', head);
+  await assert.rejects(f.send(), /changed during processing/);
+  assert.equal(f.branches[3], head);
+  assert.equal(f.statuses[head], 'pending');
+  f.issues[3].body = block('Original');
+  f.issues[3].editorId = f.api.ownerId;
+  for (const user of [{ id: 17, login: undefined }, { id: null, login: 'someone' }, null]) {
+    f.issues[3].user = user;
+    await assert.rejects(verify(f.pr(3), f.api), /author or owner/);
+    await f.refresh();
+    assert.equal(f.statuses[head], 'failure');
+  }
+});
+
+test('an old base without data and an oversized generated PR fail before publication', async () => {
+  const f = fixture(), g = fixture();
+  f.api.read = async () => { throw Object.assign(new Error('GitHub API URL'), { status: 404 }); };
+  await f.submit(block('Before data migration'));
+  assert.match(f.comments.at(-1).body, /unavailable at this base/);
+  assert.doesNotMatch(f.comments.at(-1).body, /API URL/);
+  const lines = Array.from({ length: 20 }, () => ({ tag: 'tweak', text: 'а'.repeat(1000) }));
+  const request = block('Oversized changelog', null, { ...normal, lines });
+  assert.ok(request.length < 65536);
+  await g.submit(request);
+  assert.match(g.comments.at(-1).body, /too long/);
+  assert.deepEqual(g.commits, {});
+});
+
+test('a forged PR body, unrelated base, branch tampering and wiki errors fail validation', async () => {
+  const f = fixture();
+  await f.submit(block('Sample', null, normal, '9'.repeat(40)));
+  assert.match(f.comments.at(-1).body, /history of main/);
+  f.api.wiki = async () => { throw new Error('upstream response'); };
+  await f.submit(block('Sample'));
+  assert.match(f.comments.at(-1).body, /Wiki validation/);
+  assert.deepEqual(f.commits, {});
+  f.api.wiki = async () => {};
+  await f.send();
+  const pr = f.pr(3), head = pr.head.sha;
+  await assert.rejects(verify({ ...pr, body: pr.body + ' extra' }, f.api), /latest submission/);
+  f.api.matches = async () => false;
+  await assert.rejects(verify(pr, f.api), /Unexpected files/);
+  f.commits[head].authorId = 999;
+  await assert.rejects(verify(pr, f.api), /not linked/);
+});
+
+test('withdrawal and rejection delete only the matching branch, merge closes the issue without withdrawal', async () => {
+  for (const action of ['withdraw', 'reject', 'merge']) {
+    const f = fixture();
+    await f.submit(block(action));
+    if (action === 'withdraw') {
+      f.issues[3].state = 'closed';
+      await f.send(3, 'closed');
+    } else await f.close(action === 'merge');
+    await f.send(3, 'closed', f.api.botId);
+    assert.equal(f.issues[3].state, 'closed');
+    assert.equal(f.pr(3).state, 'closed');
+    assert.equal(!!f.branches[3], action === 'merge');
+    f.issues[3].state = 'open';
+    await f.send(3, 'reopened');
+    assert.match(f.comments.at(-1).body, /new issue/);
+    assert.equal(f.pr(3).state, 'closed');
+  }
+});

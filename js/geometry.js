@@ -81,12 +81,15 @@
   const pointInShape = (p, rings) => rings.reduce((c, r) => (pointInRing(p, r) ? !c : c), false);
 
   // pairs of edges of one ring that cross (neighbouring edges share a vertex and are skipped); [[i, j], ...]
-  function selfCrossings(ring) {
+  function selfCrossings(ring, limit = Infinity) {
     const n = ring.length, out = [];
     for (let i = 0; i < n; i++) {
       for (let j = i + 2; j < n; j++) {
         if (i === 0 && j === n - 1) continue;
-        if (segmentsMeet(ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n])) out.push([i, j]);
+        if (segmentsMeet(ring[i], ring[(i + 1) % n], ring[j], ring[(j + 1) % n])) {
+          out.push([i, j]);
+          if (out.length >= limit) return out;
+        }
       }
     }
     return out;

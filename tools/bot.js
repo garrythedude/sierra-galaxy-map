@@ -130,14 +130,22 @@ async function checkLimit(api, issue) {
 
 // Reject a stale result even when GitHub has delivered an old event again. A new event will
 // handle the changed state. An infrastructure error or stale result must never post success.
-async function guard(api, issue, pr, head, main) {
+async function guard(api, issue, pr, head, main, retry = 0) {
   const n = issue.number;
   const [fresh, linkedPR, tip, current] = await Promise.all([api.issue(n), api.find(n), api.branch(n), api.main()]);
   if (fresh.state !== 'open' || fresh.user?.id !== issue.user.id || fresh.user.login !== issue.user.login || fresh.editorId !== issue.editorId ||
-      body(fresh) !== body(issue) || tip !== head || current !== main ||
+      body(fresh) !== body(issue) || current !== main ||
       (pr ? !linkedPR || linkedPR.state !== 'open' || linked(linkedPR, api) !== n ||
-        linkedPR.number !== pr.number || linkedPR.head.sha !== head || !sameDescription(linkedPR, { title: pr.title, body: body(pr) })
+        linkedPR.number !== pr.number || !sameDescription(linkedPR, { title: pr.title, body: body(pr) })
         : linkedPR)) throw new Error('Submission changed during processing. Retry the latest revision.');
+  if (tip === head && (!pr || linkedPR.head.sha === head)) return linkedPR;
+  // GitHub can serve the previous revision briefly on either endpoint after a push.
+  // Only wait for that exact SHA. Recheck all mutable state on every attempt.
+  const expected = new Set([head, pr?.head.sha]);
+  if (!pr || head === pr.head.sha || !expected.has(tip) || !expected.has(linkedPR.head.sha) || retry >= 5)
+    throw new Error('Submission changed during processing. Unexpected branch or PR revision.');
+  await new Promise(resolve => setTimeout(resolve, 500 * 2 ** retry));
+  return guard(api, issue, pr, head, main, retry + 1);
 }
 
 async function verify(pr, api) {
@@ -172,11 +180,10 @@ async function publish(api, issue, pr, head, main, submission) {
     }
     head = await api.commit(n, main, head, plan.col, message(issue, main, plan.hash),
       () => guard(api, issue, pr, head, main));
-    if (pr) pr = await api.pull(pr.number);
   }
   requireValid(await api.matches(main, head, plan.col), 'Unexpected files or data on the edit branch.');
   const description = describe(issue, plan, head);
-  await guard(api, issue, pr, head, main);
+  pr = await guard(api, issue, pr, head, main);
   if (!pr) pr = await api.create(n, description.title, description.body);
   else if (!sameDescription(pr, description)) {
     await api.update(pr.number, description.title, description.body);
@@ -254,11 +261,17 @@ async function run(eventName, event, api) {
   if (eventName === 'issues' && ['opened', 'edited', 'closed', 'reopened'].includes(event.action)) {
     return reconcile(api, event.issue.number, event);
   }
-  if (eventName === 'pull_request_target' && event.action === 'closed') {
-    const n = linked(event.pull_request, api);
-    if (!n) return;
+  if (eventName === 'workflow_run' && event.action === 'completed') {
+    // Closed PRs often have an empty workflow_run.pull_requests array. Resolve the
+    // reserved branch against the live API, then verify author, commit and state.
+    const source = event.workflow_run;
+    if (source?.event !== 'pull_request' || source.path !== '.github/workflows/map-closed.yml' ||
+        source.head_repository?.full_name !== api.repo || !sha(source.head_sha)) return;
+    const n = Number(/^edit\/([1-9]\d*)$/.exec(source.head_branch)?.[1]);
+    if (!id(n)) return;
     const pr = await api.find(n);
-    if (pr?.number === event.pull_request.number && pr.state === 'closed') await finish(api, await api.issue(n), pr, false);
+    if (pr?.state === 'closed' && linked(pr, api) === n && pr.head.sha === source.head_sha)
+      await finish(api, await api.issue(n), pr, false);
   }
   if (eventName === 'push' && event.ref === 'refs/heads/main') {
     const errors = [];

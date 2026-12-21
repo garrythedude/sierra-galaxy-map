@@ -152,6 +152,7 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
       return { message: entry.commit.message, authorId: entry.author?.id };
     },
     pull: n => get('/pulls/' + number(n)),
+    pullsForCommit: id => list('/commits/' + sha(id) + '/pulls'),
     async find(n) {
       const results = await get('/pulls?state=all&base=main&head=garrythedude:' + edit(n));
       if (results.length > 1) throw new Error('Ambiguous pull request for ' + edit(n));

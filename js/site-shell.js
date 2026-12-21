@@ -919,7 +919,10 @@
   // update asks for files the server no longer has, never for newer ones; and the editor checks the build's id it
   // shares with the page. The page as it is in the repository is the developer's and asks for them afresh each time
   const fresh = '?v=' + Date.now().toString(36);
-  const EDITOR = window.MAP_EDITOR || { css: 'css/editor.css' + fresh, js: ['js/editor.js' + fresh] };
+  const EDITOR = window.MAP_EDITOR || {
+    css: 'css/editor.css' + fresh,
+    js: ['js/submission.js', 'js/editor-issues.js', 'js/editor.js'].map(src => src + fresh),
+  };
   let editorLoad = null;
   function loadEditor() {
     if (editorLoad) return editorLoad;

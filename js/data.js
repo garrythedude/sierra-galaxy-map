@@ -260,7 +260,8 @@
   // ---------- what the map core draws ----------
   // territory id -> its rings (outline first, then holes) with every frontier expanded; throws G.FrontierError
   function territoryRings(col, schema) {
-    const byId = Object.fromEntries((col.territories || []).map(t => [t.id, t]));
+    const byId = Object.create(null);
+    for (const t of col.territories || []) byId[t.id] = t;
     const gap = schema.geometry.gap, out = {};
     for (const t of col.territories || []) {
       out[t.id] = [G.expandRing(t.points, byId, gap, t.id), ...(t.holes || []).map(h => G.expandRing(h, byId, gap, t.id))];
@@ -296,18 +297,10 @@
   const fieldName = (k, f) => M(f.label || k, f.labelRu || f.label || k);
   const sub = (ctx, name) => (ctx ? M(`${ctx.en}, ${name.en}`, `${ctx.ru}, ${name.ru}`) : name);
 
-  // { errors: [...], warnings: [...] }; each { file, id, field, msg, ru }. format() makes a line of one.
-  function validate(col, schema) {
-    const errors = [], warnings = [];
+  // Reuse the same schema checks on incoming patches, before we have a base map. Resolve references on
+  // the complete map only, since a patch can refer to an object it adds in a later operation.
+  function fieldChecker(schema, ids, err) {
     const geo = schema.geometry, [W, H] = schema.map.size;
-    const where = (name, obj, i) => ({ file: schema.files[name].file, id: obj && typeof obj === 'object' && obj.id ? obj.id : (name === 'gateways' || name === 'stubs') && obj ? [obj.a, obj.b || (obj.to && obj.to.join(','))].filter(Boolean).join(' — ') : '#' + (i + 1) });
-    const err = (w, field, m, extra) => errors.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }, extra));
-    const warn = (w, field, m) => warnings.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }));
-    const ids = {};
-    for (const name of COLLECTIONS) {
-      if (!Array.isArray(col[name])) { err({ file: schema.files[name].file, id: '' }, name, M('must be a list', 'должен быть список')); col = Object.assign({}, col, { [name]: [] }); }
-      if (schema.files[name].fields.id) ids[name] = new Set(col[name].filter(o => o && typeof o.id === 'string').map(o => o.id));
-    }
     const onGrid = x => Math.abs(x / geo.precision - Math.round(x / geo.precision)) < 1e-6;
     const coordOk = (v, max) => typeof v === 'number' && isFinite(v) && v >= 0 && v <= max && onGrid(v);
     const tooLong = (n, v, max) => M(`${n.en}: ${len(v)} characters, at most ${max}`, `${n.ru}: ${len(v)} символов, можно не больше ${max}`);
@@ -341,7 +334,8 @@
           break;
         }
         case 'ref':
-          if (typeof v !== 'string' || !ids[f.to].has(v)) err(w, k, M(`${n.en}: no object "${v}" in ${schema.files[f.to].file}`, `${n.ru}: нет такого объекта «${v}» в ${schema.files[f.to].file}`));
+          if (!ids) checkField(w, k, { type: 'id' }, v, n);
+          else if (typeof v !== 'string' || !ids[f.to].has(v)) err(w, k, M(`${n.en}: no object "${v}" in ${schema.files[f.to].file}`, `${n.ru}: нет такого объекта «${v}» в ${schema.files[f.to].file}`));
           break;
         case 'enum':
           if (!f.values.includes(v)) err(w, k, M(`${n.en}: "${v}"; allowed: ${f.values.join(', ')}`, `${n.ru}: «${v}» — допустимо ${f.values.join(', ')}`));
@@ -386,7 +380,8 @@
       r.forEach((p, i) => {
         if (G.isFollow(p)) {
           const extra = Object.keys(p).filter(x => !['follow', 'from', 'to'].includes(x));
-          if (extra.length || typeof p.from !== 'string' || typeof p.to !== 'string') err(w, k, M(`${n.en}, element ${i + 1}: a frontier is written as {"follow": id, "from": label, "to": label}`, `${n.ru}, элемент ${i + 1}: фронтир пишется как {"follow": id, "from": метка, "to": метка}`));
+          if (extra.length || p.follow.length > 40 || !ID_RE.test(p.follow) ||
+              ![p.from, p.to].every(s => typeof s === 'string' && LABEL_RE.test(s))) err(w, k, M(`${n.en}, element ${i + 1}: a frontier is written as {"follow": id, "from": label, "to": label}`, `${n.ru}, элемент ${i + 1}: фронтир пишется как {"follow": id, "from": метка, "to": метка}`));
           return;
         }
         if (!Array.isArray(p) || (p.length !== 2 && p.length !== 3) || !coordOk(p[0], W) || !coordOk(p[1], H)) {
@@ -400,18 +395,41 @@
         }
       });
     }
-    function checkObject(w, obj, fields, ctx, parentKey) {
+    function checkObject(w, obj, fields, ctx, parentKey, partial = false) {
       const pre = ctx ? M(`${ctx.en}: `, `${ctx.ru}: `) : M('', '');
       for (const [k, f] of Object.entries(fields)) {
         if (!(k in obj) || obj[k] === undefined) {
-          if (f.required) err(w, parentKey || k, M(`${pre.en}missing required field "${k}"`, `${pre.ru}нет обязательного поля «${k}»`));
+          if (f.required && !partial) err(w, parentKey || k, M(`${pre.en}missing required field "${k}"`, `${pre.ru}нет обязательного поля «${k}»`));
           continue;
         }
         if (obj[k] === null) { err(w, parentKey || k, M(`${pre.en}${k}: null is not written; remove the field`, `${pre.ru}${k}: null не пишут — уберите поле`)); continue; }
         checkField(w, parentKey || k, f, obj[k], ctx ? sub(ctx, fieldName(k, f)) : undefined);
       }
-      for (const k of Object.keys(obj)) if (!(k in fields)) err(w, parentKey || k, M(`${pre.en}unknown field "${k}"`, `${pre.ru}неизвестное поле «${k}»`));
+      for (const k of Object.keys(obj)) if (!Object.hasOwn(fields, k)) err(w, parentKey || k, M(`${pre.en}unknown field "${k}"`, `${pre.ru}неизвестное поле «${k}»`));
     }
+    return checkObject;
+  }
+
+  function validateFields(name, obj, schema, partial = false) {
+    const errors = [];
+    const check = fieldChecker(schema, null, (w, field, m) => errors.push({ ...w, field, msg: m.en, ru: m.ru }));
+    check({ file: schema.files[name].file }, obj, schema.files[name].fields, null, null, partial);
+    return errors;
+  }
+
+  // { errors: [...], warnings: [...] }; each { file, id, field, msg, ru }. format() makes a line of one.
+  function validate(col, schema) {
+    const errors = [], warnings = [];
+    const geo = schema.geometry;
+    const where = (name, obj, i) => ({ file: schema.files[name].file, id: obj && typeof obj === 'object' && obj.id ? obj.id : (name === 'gateways' || name === 'stubs') && obj ? [obj.a, obj.b || (Array.isArray(obj.to) && obj.to.join(','))].filter(Boolean).join(' — ') : '#' + (i + 1) });
+    const err = (w, field, m, extra) => errors.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }, extra));
+    const warn = (w, field, m) => warnings.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }));
+    const ids = {};
+    for (const name of COLLECTIONS) {
+      if (!Array.isArray(col[name])) { err({ file: schema.files[name].file, id: '' }, name, M('must be a list', 'должен быть список')); col = Object.assign({}, col, { [name]: [] }); }
+      if (schema.files[name].fields.id) ids[name] = new Set(col[name].filter(o => o && typeof o.id === 'string').map(o => o.id));
+    }
+    const checkObject = fieldChecker(schema, ids, err);
 
     // fields of every object, ids unique
     for (const name of COLLECTIONS) {
@@ -446,6 +464,13 @@
       if (pairs.has(key)) err(w, 'a', M('this gateway already exists', 'такой гейтвей уже есть'));
       pairs.add(key);
     });
+    const ends = new Set();
+    col.stubs.forEach((s, i) => {
+      if (!s || typeof s.a !== 'string' || !Array.isArray(s.to)) return;
+      const key = keyOf('stubs', s);
+      if (ends.has(key)) err(where('stubs', s, i), 'to', M('this dead-end gateway already exists', 'такой обрыв гейтвея уже есть'));
+      ends.add(key);
+    });
 
     // geometry; skipped where the fields are already broken
     const systems = col.systems.filter(s => s && typeof s.x === 'number' && typeof s.y === 'number' && typeof s.id === 'string');
@@ -455,9 +480,20 @@
         if (d < geo.minSystemDistance - 1e-9) err(where('systems', a), 'x', M(`closer than ${geo.minSystemDistance} to system "${b.id}" (${d})`, `ближе ${geo.minSystemDistance} к системе «${b.id}» (${d})`));
       }
     }
+    // The renderer has 64 territory slots. Bound work before the quadratic intersection tests: each
+    // frontier can stand for a long run of vertices, even in a very small submission.
+    const tw = { file: schema.files.territories.file, id: '' };
+    if (col.territories.length > 64) err(tw, '', M('at most 64 territories', 'не больше 64 территорий'));
     let rings = null;
     try {
-      if (!errors.some(e => e.file === schema.files.territories.file)) rings = territoryRings(col, schema);
+      if (!errors.some(e => e.file === tw.file)) {
+        rings = territoryRings(col, schema);
+        const total = Object.values(rings).reduce((n, list) => list.reduce((sum, r) => sum + r.length, n), 0);
+        if (total > 4096) {
+          err(tw, 'points', M('at most 4096 expanded vertices across the map', 'не больше 4096 вершин на всей карте после разворота фронтиров'));
+          rings = null;
+        }
+      }
     } catch (e) {
       if (!(e instanceof G.FrontierError)) throw e;
       err({ file: schema.files.territories.file, id: '' }, 'points', M(e.message, e.ru || e.message));
@@ -473,7 +509,7 @@
       }
       for (const t of T) {
         rings[t.id].forEach((r, k) => {
-          const x = G.selfCrossings(r);
+          const x = G.selfCrossings(r, 1);
           if (x.length) err(where('territories', t), k ? 'holes' : 'points', M(`${k ? 'hole ' + k : 'the outline'} crosses itself (edges ${x[0][0] + 1} and ${x[0][1] + 1})`, `${k ? 'вырез ' + k : 'контур'} пересекает сам себя (рёбра ${x[0][0] + 1} и ${x[0][1] + 1})`));
           if (k && !G.pointInRing(r[0], rings[t.id][0])) err(where('territories', t), 'holes', M(`hole ${k} lies outside the outline`, `вырез ${k} лежит вне контура`));
           else if (k && G.ringsMeet(r, rings[t.id][0])) err(where('territories', t), 'holes', M(`hole ${k} crosses the outline`, `вырез ${k} пересекает контур`));
@@ -629,7 +665,7 @@
 
   return {
     COLLECTIONS, FILES, cleanText, normalizeWiki, wikiUrl, fromFiles, canonical, toFiles, territoryRings, assemble,
-    validate, format, load, markerKind, upgrade, wikiLinks, wikiPage, wikiPages, wikiRedirected, checkWiki, keyOf, diff, len,
+    validate, validateFields, format, load, markerKind, upgrade, wikiLinks, wikiPage, wikiPages, wikiRedirected, checkWiki, keyOf, diff, len,
     ringChanges,
   };
 });

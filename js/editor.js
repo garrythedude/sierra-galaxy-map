@@ -1,11 +1,11 @@
-/* Galactic map of SierraBay12 — the map editor (stage 2): systems, gateways, factions and the cards' texts, on the
+/* Galactic map of SierraBay12 — the map editor: systems, gateways, boundaries, factions and the cards' texts, on the
    site's own WebGL map. Loaded by js/site-shell.js only when the «Редактор» button is used or the address has
    ?edit; needs js/geometry.js and js/data.js (MapGeometry, MapData) and the shell (window.MapShell).
 
    What it keeps: the version the draft started from (`base`) and the edited one (`col`), both as the collections of
    data/*.json (MapData.fromFiles). Every edit makes a new `col` with only the changed objects replaced, so undo and
    redo keep whole versions cheaply, and MapData.diff(base, col) gives the changes per object and field: the panel
-   «что изменено» now, the change set of a submission later (stage 4). The draft (both versions and the changelog)
+   «что изменено» and the change set of a submission. The draft (both versions and the changelog)
    is saved in localStorage and exported as a file; its data is always written as MapData.toFiles() writes it.
 
    The map: every change goes to the map through MapShell.setData(MapData.assemble(col)); a dragged system moves
@@ -172,12 +172,15 @@
     MapShell: ['setData', 'setEditing', 'renderCard', 'source', 'data'],
     map: ['setData', 'moveSystem', 'setTerritoryRings', 'setPress', 'toMap', 'screenOf', 'hitAt'],
     MapGeometry: ['ringsMeet', 'segmentsMeet', 'pointInShape', 'ringLayout', 'frontierMake', 'frontierSplit'],
+    MapSubmission: ['merge', 'create', 'encode', 'parse', 'validateChangelog'],
+    MapEditorIssues: ['load', 'latest', 'resolve', 'form'],
   };
   function checkVersion(shell) {
     // the built page and the editor carry the build's id (tools/build.js); the page in the repository carries none
     const want = window.MAP_EDITOR && window.MAP_EDITOR.build, have = window.MAP_EDITOR_BUILD;
     if ((want || have) && want !== have) throw stale(`page build ${want || '(none)'}, editor build ${have || '(none)'}`);
-    const objs = { MapData: window.MapData, MapShell: shell, map: shell && shell.map, MapGeometry: window.MapGeometry };
+    const objs = { MapData: window.MapData, MapShell: shell, map: shell && shell.map, MapGeometry: window.MapGeometry,
+      MapSubmission: window.MapSubmission, MapEditorIssues: window.MapEditorIssues };
     for (const [name, fns] of Object.entries(NEEDS)) {
       const missing = fns.filter(f => !objs[name] || typeof objs[name][f] !== 'function');
       if (missing.length) throw stale(`${name} has no ${missing.join(', ')}`);
@@ -189,6 +192,7 @@
     checkVersion(shell);
     started = true;
     const MD = window.MapData, GEO = window.MapGeometry, map = shell.map;
+    const GH = window.MapEditorIssues, SUB = window.MapSubmission;
     // the data as published: from the shell (the page in the repository), the built page's bundle, or data/
     let src = shell.source();
     if (!src && window.MAP_SOURCE) src = { schema: window.MAP_SOURCE.schema, col: MD.fromFiles(window.MAP_SOURCE.files, window.MAP_SOURCE.schema) };
@@ -205,10 +209,12 @@
     if (v0.errors.length) { started = false; throw stale(`the site's own data fails ${v0.errors.length} checks, e.g. ${MD.format(v0.errors[0])}`); }
     document.body.classList.add('ed-on');
     const siteKey = JSON.stringify(filesOf(site));
+    const siteSha = GH.sha(window.MAP_SOURCE?.sha) ? window.MAP_SOURCE.sha : null;
 
     // ---------- state ----------
     const S = {
       base: site, col: site, sel: null, tool: 'select', gwKind: 'working', tab: 'object',
+      baseSha: siteSha, pair: null, // pair = { issue, pr, head }, the loaded PR commit (not its moving branch)
       changelog: { author: '', title: '', lines: [] },
       baseStale: false, // the draft started from another version of the data than the site has now
     };
@@ -419,13 +425,19 @@
     }
 
     // ---------- the draft ----------
+    const draftKey = pair => pair ? DRAFT_KEY + '-issue-' + pair.issue + '-pr-' + pair.pr : DRAFT_KEY;
     function loadDraft(d) {
       const base = d.base ? MD.upgrade(MD.fromFiles(d.base, schema)) : site;
       const col = MD.upgrade(MD.fromFiles(d.data, schema));
       for (const n of MD.COLLECTIONS) if (!Array.isArray(col[n]) || !Array.isArray(base[n])) throw new Error('в черновике нет ' + n);
-      S.base = canon(base);
-      S.col = canon(col);
-      S.baseStale = JSON.stringify(filesOf(S.base)) !== siteKey;
+      if (d.pair && !GH.validPair(d.pair)) throw new Error('некорректная ссылка на ПР');
+      const baseData = canon(base), data = canon(col);
+      S.base = baseData;
+      S.col = data;
+      S.baseStale = JSON.stringify(filesOf(baseData)) !== siteKey;
+      // Old drafts have the actual base files but no SHA. Keep them for the same three-way merge.
+      S.baseSha = GH.sha(d.baseSha) ? d.baseSha : S.baseStale ? null : siteSha;
+      S.pair = d.pair ? { issue: d.pair.issue, pr: d.pair.pr, head: d.pair.head } : null;
       const cl = d.changelog || {};
       S.changelog = {
         author: typeof cl.author === 'string' ? cl.author : '',
@@ -438,7 +450,8 @@
     }
     function draftObject() {
       return {
-        format: 'sierra-galaxy-map-draft', version: 1, savedAt: new Date().toISOString(),
+        format: 'sierra-galaxy-map-draft', version: 2, savedAt: new Date().toISOString(),
+        baseSha: S.baseSha, pair: S.pair,
         base: filesOf(S.base), data: filesOf(S.col), changelog: clone(S.changelog),
       };
     }
@@ -448,11 +461,14 @@
       clearTimeout(saveTimer);
       saveTimer = 0;
       try {
-        if (!dirty() && !S.changelog.lines.length && !S.changelog.title) localStorage.removeItem(DRAFT_KEY);
-        else localStorage.setItem(DRAFT_KEY, JSON.stringify(draftObject()));
+        const key = draftKey(S.pair);
+        if (!S.pair && !dirty() && !S.changelog.lines.length && !S.changelog.title) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify(draftObject()));
         setSaved(true);
+        return true;
       } catch (e) {
         setSaved(false, e.message);
+        return false;
       }
     }
     addEventListener('beforeunload', () => { if (saveTimer) saveNow(); });
@@ -585,8 +601,11 @@
       }
       if (WK.queue.size && !WK.down) { clearTimeout(WK.timer); WK.timer = setTimeout(wikiFlush, 700); }
     }
-    async function wikiFlush() {
-      if (WK.busy) { WK.timer = setTimeout(wikiFlush, 300); return; }
+    function wikiFlush() {
+      if (WK.busy) { WK.timer = setTimeout(wikiFlush, 300); return WK.pending; }
+      return WK.pending = wikiBatch();
+    }
+    async function wikiBatch() {
       const pages = [...WK.queue];
       if (!pages.length) return;
       WK.queue.clear();
@@ -2996,7 +3015,7 @@
 
     // keys: tools, undo, delete, Esc
     addEventListener('keydown', e => {
-      if (e.defaultPrevented || typeof e.key !== 'string') return;
+      if (e.defaultPrevented || typeof e.key !== 'string' || issueDialog.open) return;
       // a deletion's confirmation: Enter deletes (a focused button of the box answers by itself)
       if (askOk && e.key === 'Enter' && !e.repeat && !(e.target.closest && e.target.closest('.ed-ask button'))) { e.preventDefault(); const f = askOk; closeAsk(false); f(); return; }
       const typing = e.target.closest && e.target.closest('input, textarea, select, [contenteditable]');
@@ -3103,10 +3122,11 @@
           savedEl),
         h('div', { class: 'ed-st-line' },
           h('button', { type: 'button', class: 'ed-link' + (cl.length ? ' bad' : ' ok'), text: cl.length ? `Чейнджлог: ${cl[0]}` : 'Чейнджлог заполнен', onclick: () => setChangelog(true) }),
-          h('button', { type: 'button', class: 'ed-btn primary', text: 'Отправить', disabled: true, title: 'Отправка правок заявкой появится на следующем этапе' })),
-        // why it is off, in plain sight: until submission exists (stage 4) the draft goes to the map's owner as a file
-        h('div', { class: 'ed-st-note' }, 'Отправка заявкой будет позже. Пока: ',
-          h('button', { type: 'button', class: 'ed-link', text: 'Экспорт', onclick: exportFile }), ' — и файл владельцу карты.'));
+          S.pair && h('button', { type: 'button', class: 'ed-link', text: 'Issue #' + S.pair.issue + ' · ПР #' + S.pair.pr, title: 'Вернуться к основному черновику', onclick: mainDraft })),
+        h('div', { class: 'ed-st-line' },
+          h('button', { type: 'button', class: 'ed-link', text: 'Продолжить правки', onclick: () => continueDraft() }),
+          S.pair && h('button', { type: 'button', class: 'ed-link', text: 'Отдельная заявка', onclick: () => submitDraft(null) }),
+          h('button', { type: 'button', class: 'ed-btn primary', text: S.pair ? 'Обновить заявку' : 'Отправить', onclick: () => submitDraft(S.pair) })));
     }
     function setSaved(ok, msg) {
       savedEl.textContent = ok ? (dirty() ? 'черновик сохранён' : '') : 'черновик не сохранён!';
@@ -3308,7 +3328,7 @@
             h('li', {}, 'Гейтвей (G)', infoTip('Клик по системе, затем по следующей — гейтвей, дальше цепочкой. Shift+клик в пустоте — обрывающийся гейтвей. Esc или правая кнопка — закончить.')),
             h('li', {}, 'Система (N)', infoTip('Клик на карте — новая система.')),
             h('li', {}, 'Территория (T)', infoTip('Клики — вершины, клик по первой или Enter — замкнуть. Backspace или правая кнопка — убрать последнюю, Esc — отменить контур.')),
-            h('li', {}, 'Delete, Ctrl+Z / Ctrl+Y, Esc', infoTip('Delete — удалить выбранное (с подтверждением), Ctrl+Z / Ctrl+Y — отмена и повтор, Esc — снять выбор. Черновик сохраняется в браузере сам; передать правки — «Экспорт».'))),
+            h('li', {}, 'Delete, Ctrl+Z / Ctrl+Y, Esc', infoTip('Delete — удалить выбранное (с подтверждением), Ctrl+Z / Ctrl+Y — отмена и повтор, Esc — снять выбор. Черновик сохраняется в браузере. «Отправить» готовит заявку на GitHub, «Экспорт» сохраняет копию в файл.'))),
           S.baseStale ? h('p', { class: 'ed-note warn', text: 'Данные на сайте изменились после начала черновика: изменения считаются от версии, с которой он начат.' }) : null));
         return;
       }
@@ -3918,6 +3938,12 @@
       if (empty.length) out.push('пустая или слишком короткая строка');
       const real = c.lines.filter(l => known.has(l.tag) && /^\S.+/.test(l.text.trim()) && !defaults.has(l.text.trim()));
       if (!real.length) out.push('нет ни одной строки');
+      if (!out.length) {
+        try {
+          SUB.validateChangelog({ author: MD.cleanText(c.author), title: MD.cleanText(c.title),
+            lines: c.lines.map(l => ({ tag: l.tag, text: MD.cleanText(l.text) })) }, TAGS);
+        } catch (e) { out.push(e.ru || e.message); }
+      }
       return out;
     }
     function clChanged(re) {
@@ -3943,7 +3969,7 @@
       const nick = h('input', { type: 'text', value: c.author, spellcheck: false, placeholder: 'как вас подписать', 'data-cl': 'author' });
       nick.addEventListener('input', () => { c.author = nick.value; try { localStorage.setItem(AUTHOR_KEY, nick.value.trim()); } catch (e) { /* no storage */ } clChanged(); });
       cl$.append(row('Ник в чейнджлоге (в ПР: «Galaxy Map Update: ник»)', nick));
-      // written by the lore editor, in any language; nothing checks it
+      // Written by the lore editor, in any language
       const title = h('input', { type: 'text', value: c.title, placeholder: 'коротко: что изменено (на любом языке)', 'data-cl': 'title' });
       title.addEventListener('input', () => { c.title = title.value; clChanged(); });
       cl$.append(row('Заголовок ПР (если пусто — первая строка чейнджлога)', title));
@@ -4070,6 +4096,200 @@
       toast(msg ? msg[0].toUpperCase() + msg.slice(1) + (n ? '. Поправьте их своими словами.' : '.') : d.length ? 'Строки уже соответствуют изменениям' : 'Изменений пока нет');
     }
 
+    // ---------- GitHub Issues ----------
+    // Closing a dialog cancels the corresponding action, including a pending network request's result.
+    const issueDialog = h('dialog', { class: 'ed-submission', 'aria-labelledby': 'ed-issue-title' });
+    document.body.append(issueDialog);
+    const issueButton = (text, onclick, primary = false) => h('button', { type: 'button', text, onclick, class: 'ed-btn' + (primary ? ' primary' : '') });
+    const note = (text, warn = false) => h('p', { class: 'ed-note' + (warn ? ' warn' : ''), text });
+    function showIssue(title, ...content) {
+      const box = h('div', {}, h('div', { class: 'ed-head' },
+        h('div', { class: 'ed-title', id: 'ed-issue-title', text: title }),
+        h('button', { type: 'button', class: 'ed-icon', 'aria-label': 'Закрыть', text: '✕', onclick: () => issueDialog.close() })), ...content);
+      issueDialog.replaceChildren(box);
+      if (!issueDialog.open) issueDialog.showModal();
+      issueDialog.scrollTop = 0;
+      return () => issueDialog.open && issueDialog.firstChild === box;
+    }
+    function failure(e) {
+      showIssue('Заявка не готова', note(e.ru || e.message, true),
+        h('div', { class: 'ed-row' }, issueButton('Экспорт', exportFile),
+          issueButton('Вернуться в редактор', () => issueDialog.close(), true)));
+    }
+    function switchDraft(d) {
+      loadDraft(d);
+      const url = new URL(location.href);
+      if (S.pair) url.searchParams.set('issue', S.pair.issue);
+      else url.searchParams.delete('issue');
+      try { history.replaceState(null, '', url.href); } catch { /* file:// */ }
+      issueDialog.close();
+      setTool('select');
+      S.tab = 'changes';
+      changed({ rerender: true });
+      runChecks();
+      saveNow();
+      if (clOpen) renderChangelog();
+    }
+    function restoreDraft(key = DRAFT_KEY) {
+      try {
+        if (!saveNow()) throw new Error('Сначала экспортируйте текущий черновик. Браузер не смог его сохранить.');
+        const raw = localStorage.getItem(key);
+        const draft = raw ? JSON.parse(raw) : { data: filesOf(site), changelog: { author: localStorage.getItem(AUTHOR_KEY) || '' } };
+        if (draftKey(draft.pair) !== key) throw new Error('Черновик этой заявки не найден.');
+        switchDraft(draft);
+      } catch (e) { failure(e); }
+    }
+    const mainDraft = () => restoreDraft();
+    function continueDraft(input) {
+      if (input) return openPair(input);
+      const field = h('input', { type: 'text', 'aria-label': 'Номер или ссылка на Issue или ПР', placeholder: 'Например, 42 или https://github.com/…', required: true });
+      // Local copies remain accessible offline or after a PR is closed. An update always checks the live pair.
+      const local = [];
+      try {
+        for (const key of Object.keys(localStorage)) {
+          if (!key.startsWith(DRAFT_KEY) || key === draftKey(S.pair)) continue;
+          const m = /^-issue-(\d+)-pr-(\d+)$/.exec(key.slice(DRAFT_KEY.length));
+          if (m) local.push(issueButton('Issue #' + m[1] + ' · ПР #' + m[2], () => restoreDraft(key)));
+        }
+      } catch { /* storage disabled */ }
+      showIssue('Продолжить правки', note('Введите номер или ссылку на Issue или ПР карты. У каждой заявки свой черновик.'),
+        h('form', { class: 'ed-row', onsubmit: e => { e.preventDefault(); openPair(field.value); } },
+          field, h('button', { class: 'ed-btn primary', type: 'submit', text: 'Загрузить' })),
+        local.length > 0 && note('Сохранённые в браузере черновики без загрузки с GitHub'),
+        h('div', { class: 'ed-row' }, ...local, S.pair && issueButton('Вернуться к основному черновику', mainDraft)));
+      field.focus();
+    }
+    async function openPair(input) {
+      const active = showIssue('Продолжить правки', note('Загружаем версию ПР и его исходную карту…'));
+      try {
+        const info = await GH.load(input, schema);
+        if (!active()) return;
+        if (!saveNow() && (S.pair || dirty() || S.changelog.lines.length || S.changelog.title)) {
+          throw new Error('Не удалось сохранить текущий черновик. Сначала экспортируйте его.');
+        }
+        const { pair, base, col, changelog, baseSha, login } = info;
+        const remote = { pair, base: filesOf(base), data: filesOf(col), baseSha, changelog };
+        let raw;
+        try { raw = localStorage.getItem(draftKey(pair)); } catch { /* no saved draft */ }
+        const local = raw && JSON.parse(raw);
+        if (local && draftKey(local.pair) !== draftKey(pair)) throw new Error('Неверная связь черновика и ПР.');
+        const open = d => {
+          try { switchDraft(d); toast('Заявка #' + pair.issue + ' · ' + login + ' · ПР #' + pair.pr); } catch (e) { failure(e); }
+        };
+        if (!local || (local.pair.head === pair.head && JSON.stringify(local.data) === JSON.stringify(remote.data) &&
+            JSON.stringify(local.changelog) === JSON.stringify(changelog))) return open(remote);
+        showIssue('Заявка #' + pair.issue + ' · ПР #' + pair.pr,
+          note('Есть сохранённый черновик этой заявки. Загрузка версии из GitHub заменит его.'),
+          local.pair.head !== pair.head && note('Ветка ПР обновилась. Старый черновик можно экспортировать или отправить отдельно.', true),
+          h('div', { class: 'ed-row' }, issueButton('Открыть черновик', () => open(local), true),
+            issueButton('Заменить версией ПР', () => open(remote))));
+      } catch (e) { if (active()) failure(e); }
+    }
+    function checkDraft() {
+      runChecks();
+      const cl = clIssues();
+      if (cl.length) setChangelog(true);
+      if (issues.errors.length) { S.tab = 'checks'; renderTabs(); renderTab(true); }
+      if (!issues.errors.length && !cl.length) return true;
+      issueDialog.close();
+      toast('Перед отправкой исправьте ошибки ' + [issues.errors.length && 'в проверках', cl.length && 'в чейнджлоге'].filter(Boolean).join(' и '));
+      return false;
+    }
+    async function submitDraft(pair) {
+      if (!checkDraft()) return;
+      if (!dirty()) return toast('В черновике нет изменений карты');
+      saveNow();
+      const active = showIssue('Проверка заявки', note('Сверяем правки с актуальной картой и проверяем ссылки…'));
+      try {
+        const current = await GH.latest(schema);
+        if (!active()) return;
+        if (pair) {
+          const remote = await GH.resolve(pair.issue);
+          if (!active()) return;
+          if (remote.pair.head !== pair.head || remote.pair.pr !== pair.pr) {
+            return showIssue('ПР обновился', note('Сохраните правки файлом и откройте последнюю версию заявки. Старый черновик можно отправить отдельно.', true),
+              h('div', { class: 'ed-row' }, issueButton('Экспорт', exportFile), issueButton('Продолжить правки', () => openPair(pair.issue), true)));
+          }
+        }
+        // The checks may already be fetching links. Wait for those before consuming the current state.
+        if (WK.busy) await WK.pending;
+        if (!active()) return;
+        if (WK.queue.size && !WK.down) await wikiFlush();
+        if (!active() || !checkDraft()) return;
+        const merged = SUB.merge(S.base, S.col, current.col, schema);
+        if (merged.conflicts.length) resolveConflicts(current, pair, merged.conflicts);
+        else prepareIssue(current, pair, merged.col);
+      } catch (e) { if (active()) failure(e); }
+    }
+    function resolveConflicts(current, pair, conflicts) {
+      const choices = {};
+      const apply = issueButton('Применить выбор', () => {
+        try {
+          const merged = SUB.merge(S.base, S.col, current.col, schema, choices);
+          prepareIssue(current, pair, merged.col);
+        } catch (e) { failure(e); }
+      }, true);
+      apply.disabled = true;
+      const labels = { order: 'Порядок фракций', object: 'Объект', position: 'Положение' };
+      const list = conflicts.map(({ name, key, field, ours, theirs, base }, i) => {
+        const label = labels[field] || fieldRu(name, field);
+        const value = v => {
+          if (v === undefined) return 'удалено';
+          if (['object', 'points', 'holes'].includes(field)) return JSON.stringify(v);
+          // A difference near the end of a long description must remain visible when choosing a side.
+          if (typeof v === 'string' && v.length > 120) return v;
+          return valueRu(name, field, v);
+        };
+        const option = (side, text, v) => h('label', {}, h('input', { type: 'radio', name: 'conflict-' + i, onchange: () => {
+          choices[i] = side;
+          apply.disabled = Object.keys(choices).length !== conflicts.length;
+        } }), h('span', { text: text + ' · ' + value(v) }));
+        return h('fieldset', {}, h('legend', { text: [COLL_RU[name], key, label].filter(Boolean).join(' · ') }),
+          note('Было · ' + value(base)), option('ours', 'Черновик', ours), option('theirs', 'Карта', theirs));
+      });
+      showIssue('Конфликты с картой · ' + conflicts.length, note('Выберите версию каждого поля. Можно закрыть окно, изменить черновик и повторить отправку.'),
+        ...list, apply);
+    }
+    function prepareIssue(current, pair, col) {
+      const errors = MD.validate(col, schema).errors;
+      if (errors.length) {
+        // Cross-object constraints can fail even without shared fields. Keep the original draft editable.
+        showIssue('Правки несовместимы с актуальной картой', note('Измените черновик и повторите отправку.'),
+          ...errors.map(e => note(MD.format(e, 'ru'), true)));
+        return;
+      }
+      const form = GH.form(current.col, col, current.sha, S.changelog, schema, pair, TAGS);
+      const rebased = MD.diff(S.base, current.col, schema).length > 0;
+      if (rebased) {
+        switchDraft({ base: filesOf(current.col), data: filesOf(col), baseSha: current.sha, pair: S.pair, changelog: S.changelog });
+        if (!checkDraft()) return;
+      } else {
+        S.baseSha = current.sha;
+        saveNow();
+      }
+      const body = h('textarea', { readOnly: true, spellcheck: false, 'aria-label': 'Текст заявки', text: form.body });
+      const feedback = h('div', { class: 'ed-note', role: 'status' });
+      const copy = issueButton('Скопировать', async () => {
+        try {
+          await navigator.clipboard.writeText(form.body);
+          feedback.textContent = 'Текст скопирован.';
+        } catch {
+          body.focus();
+          body.select();
+          feedback.textContent = 'Скопируйте выделенный текст вручную (Ctrl+C или ⌘C).';
+        }
+      });
+      const link = h('a', { class: 'ed-btn primary', href: form.url, target: '_blank', rel: 'noopener noreferrer',
+        text: pair ? 'Открыть Issue #' + pair.issue : 'Создать Issue на GitHub' });
+      const instructions = pair ? 'Скопируйте текст и откройте исходную Issue. Нажмите Edit, замените текст заявки и сохраните. Обновить её может автор или владелец репозитория.'
+        : form.copy ? 'Текст слишком длинный для ссылки. Скопируйте его, откройте GitHub и замените шаблон в описании Issue.'
+        : 'Откройте заполненную форму GitHub и подтвердите создание Issue. Если текст не подставился, скопируйте его отсюда.';
+      showIssue(pair ? 'Обновить заявку #' + pair.issue : 'Новая заявка',
+        rebased && note('Черновик объединён с актуальной картой. Проверьте результат перед отправкой.', true),
+        note(instructions), h('div', { text: form.title }), body, feedback,
+        h('div', { class: 'ed-row' }, copy, link), note('Черновик останется в редакторе.'));
+    }
+
     // ---------- files ----------
     function exportFile() {
       saveNow();
@@ -4086,12 +4306,12 @@
       let d;
       try { d = JSON.parse(await file.text()); } catch (e) { toast('Это не JSON: ' + e.message); return; }
       if (!d || d.format !== 'sierra-galaxy-map-draft' || !d.data) { toast('Это не черновик редактора карты'); return; }
-      if (dirty() && !confirm('Заменить текущий черновик загруженным? Текущие изменения пропадут (можно сначала сделать «Экспорт»).')) return;
-      try { loadDraft(d); } catch (e) { toast('Черновик не прочитан: ' + e.message); return; }
-      saveNow();
-      changed({ rerender: true });
-      select(null, { tab: false });
-      if (clOpen) renderChangelog();
+      if (d.pair && !GH.validPair(d.pair)) return toast('В файле неверная ссылка на ПР');
+      const switching = draftKey(d.pair) !== draftKey(S.pair);
+      if (switching && !saveNow()) return toast('Не удалось сохранить текущий черновик');
+      if ((switching || dirty() || S.changelog.lines.length || S.changelog.title) &&
+          !confirm('Заменить черновик ' + (d.pair ? 'заявки #' + d.pair.issue : 'основной карты') + ' загруженным файлом? Можно сначала сделать «Экспорт».')) return;
+      try { switchDraft(d); } catch (e) { toast('Черновик не прочитан: ' + e.message); return; }
       toast(`Черновик загружен: изменений ${diffNow().length}${S.baseStale ? '. Он начат с другой версии данных, чем на сайте сейчас' : ''}`);
     }
     function resetAll() {
@@ -4105,7 +4325,7 @@
     }
     function exit() {
       saveNow();
-      const q = location.search.slice(1).split('&').filter(s => s && s.split('=')[0] !== 'edit');
+      const q = location.search.slice(1).split('&').filter(s => s && !['edit', 'issue'].includes(s.split('=')[0]));
       location.href = location.pathname + (q.length ? '?' + q.join('&') : '') + location.hash;
     }
 
@@ -4127,6 +4347,8 @@
     updateBar();
     setSaved(true);
     if (dirty()) toast(`Загружен черновик из браузера: изменений ${diffNow().length}`);
+    const linked = new URLSearchParams(location.search).get('issue');
+    if (linked) continueDraft(linked);
     window.MapEditor.debug = { S, hist, select, vs: () => VS, flash: () => FL, drawing: () => DT, showChange, issues: () => issues, commit, undo, redo, diff: diffNow, draft: draftObject, WK };
   }
 

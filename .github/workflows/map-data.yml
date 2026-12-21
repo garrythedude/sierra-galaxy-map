@@ -1,0 +1,29 @@
+name: Check map data
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  data:
+    name: Map data
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate data and wiki links
+        run: node tools/check.js --wiki
+      - name: Test editor and submission processing
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: node --test tests/*.test.js
+      - name: Build site
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        run: node tools/build.js

@@ -44,7 +44,22 @@ async function invalidate(event, api) {
 }
 
 async function review(event, api) {
-  const pr = await api.pull(event.pull_request.number);
+  if (event.pull_request) return reviewPull(await api.pull(event.pull_request.number), api);
+  const source = event.workflow_run;
+  if (event.action !== 'completed' || source?.event !== 'pull_request' ||
+      source.path !== '.github/workflows/map-data.yml' || !source.head_repository?.full_name ||
+      !/^[0-9a-f]{40}$/.test(source.head_sha)) return;
+  // Fork runs may omit the PR list. Resolve against GitHub and ignore an obsolete run
+  // if the head moved, even if the previous checks passed. Do not consume PR artifacts.
+  const candidates = source.pull_requests?.length ? source.pull_requests : await api.pullsForCommit(source.head_sha);
+  for (const { number } of candidates) {
+    const pr = await api.pull(number);
+    if (pr.head.sha === source.head_sha && pr.head.ref === source.head_branch &&
+        pr.head.repo?.full_name === source.head_repository.full_name) await reviewPull(pr, api);
+  }
+}
+
+async function reviewPull(pr, api) {
   if (pr.state !== 'open' || pr.base.ref !== 'main' || pr.base.repo?.full_name !== REPO) return;
   const head = pr.head.sha;
   if (pr.user.id !== BOT_ID) {

@@ -150,6 +150,29 @@ test('editor → validation → publisher → owner review → invalid Issue on 
   assert.equal(branch, head);
 });
 
+test('a completed map check resolves a live PR by repository, branch and SHA, including fork runs without PR metadata', async () => {
+  const fork = { full_name: 'contributor/map' };
+  const pr = { number: 7, state: 'open', base: { ref: 'main', repo: { full_name: REPO } },
+    head: { ref: 'change', repo: fork, sha: head }, user: { id: 33 } };
+  const source = { event: 'pull_request', path: '.github/workflows/map-data.yml', head_repository: fork,
+    head_branch: 'change', head_sha: head, pull_requests: [{ number: pr.number }] };
+  const results = [];
+  const api = {
+    pull: async n => { assert.equal(n, pr.number); return pr; },
+    pullsForCommit: async sha => { assert.equal(sha, head); return [pr]; },
+    commitInfo: async () => ({ authorId: 33, message: 'Data change' }),
+    status: async (id, state) => results.push([id, state]),
+  };
+  const dispatch = overrides => review({ action: 'completed', workflow_run: { ...source, ...overrides } }, api);
+  await dispatch({});
+  await dispatch({ pull_requests: [] });
+  for (const bad of [{ head_repository: { full_name: REPO } }, { head_sha: main }, { head_branch: 'other' },
+    { path: '.github/workflows/other.yml' }, { event: 'push' }]) await dispatch(bad);
+  pr.state = 'closed';
+  await dispatch({});
+  assert.deepEqual(results, [[head, 'success'], [head, 'success']]);
+});
+
 test('Sierra tag list supplies tag keys and default text', async () => {
   const tags = await loadTags(async () => new Response('tags:\n  example: example\ndefaults:\n  example: "placeholder"\n'));
   assert.deepEqual([...tags], ['example']);

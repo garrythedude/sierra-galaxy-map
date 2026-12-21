@@ -1,0 +1,17 @@
+name: Map PR closed
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+# Notify the trusted workflow without sharing code, credentials or artifacts.
+permissions: {}
+
+jobs:
+  signal:
+    if: github.event.pull_request.user.id == 230455233 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Map pull request closed"

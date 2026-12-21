@@ -1,9 +1,9 @@
 name: Verify map submission
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_run:
+    workflows: [Check map data]
+    types: [completed]
   pull_request_review:
     types: [submitted, dismissed]
 
@@ -13,8 +13,11 @@ jobs:
   status:
     name: Check issue and owner review
     if: >-
-      github.event_name == 'pull_request_target' ||
-      (github.event.pull_request.base.ref == 'main' &&
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.path == '.github/workflows/map-data.yml') ||
+      (github.event_name == 'pull_request_review' &&
+       github.event.pull_request.base.ref == 'main' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.id == 230455233)
     runs-on: ubuntu-latest

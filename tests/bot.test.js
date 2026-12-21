@@ -77,7 +77,10 @@ function fixture() {
   };
   const close = async merged => {
     Object.assign(pr(3), { state: 'closed', merged });
-    await run('pull_request_target', { repository, action: 'closed', pull_request: copy(pr(3)) }, api);
+    await run('workflow_run', { repository, action: 'completed', workflow_run: {
+      event: 'pull_request', path: '.github/workflows/map-closed.yml', head_repository: repository,
+      head_branch: 'edit/3', head_sha: pr(3).head.sha, pull_requests: [],
+    } }, api);
   };
   return { api, issues, pr, prs, branches, commits, statuses, comments, dismissed, enabled, col, send, submit, refresh, close };
 }
@@ -199,6 +202,42 @@ test('a main push combines independent changes, reports conflicts, accepts a man
   await verify(g.pr(3), g.api);
 });
 
+test('wait for a delayed PR head on a changelog-only commit without pushing twice', async () => {
+  const f = fixture();
+  await f.submit(block('Original'));
+  const previous = copy(f.pr(3));
+  f.issues[3].body = block('Original', previous.head.sha, { ...normal, title: 'Revised title' });
+  const find = f.api.find;
+  let delayed = false;
+  f.api.find = async n => {
+    if (!delayed && f.branches[3] !== previous.head.sha) {
+      delayed = true;
+      return previous;
+    }
+    return find(n);
+  };
+  await f.send();
+  assert(delayed);
+  assert.equal(f.pr(3).title, 'Revised title');
+  assert.equal(Object.keys(f.commits).length, 2);
+  await verify(f.pr(3), f.api);
+});
+
+test('a concurrent change to the PR description during a push is never overwritten', async () => {
+  const f = fixture();
+  await f.submit(block('Original'));
+  const commit = f.api.commit;
+  f.api.commit = async (...args) => {
+    const id = await commit(...args);
+    f.pr(3).body = 'Updated during push';
+    return id;
+  };
+  f.issues[3].body = block('Different', f.branches[3]);
+  await assert.rejects(f.send(), /changed during processing/);
+  assert.equal(f.pr(3).body, 'Updated during push');
+  assert.notEqual(f.statuses[f.branches[3]], 'success');
+});
+
 test('failures after a push repair the PR on replay without duplicating commits', async () => {
   const f = fixture();
   for (const method of ['create', 'update']) {
@@ -296,6 +335,21 @@ test('a forged PR body, unrelated base, branch tampering and wiki errors fail va
   await assert.rejects(verify(pr, f.api), /Unexpected files/);
   f.commits[head].authorId = 999;
   await assert.rejects(verify(pr, f.api), /not linked/);
+});
+
+test('a fork, unrelated workflow, obsolete commit or open PR cannot trigger branch cleanup', async () => {
+  const f = fixture();
+  await f.submit(block('Original'));
+  const repository = { full_name: f.api.repo };
+  const source = { event: 'pull_request', path: '.github/workflows/map-closed.yml', head_repository: repository,
+    head_branch: 'edit/3', head_sha: f.branches[3] };
+  const dispatch = overrides => run('workflow_run', { repository, action: 'completed', workflow_run: { ...source, ...overrides } }, f.api);
+  await dispatch({});
+  f.pr(3).state = 'closed';
+  for (const bad of [{ head_repository: { full_name: 'fork/map' } }, { path: '.github/workflows/other.yml' },
+    { event: 'push' }, { head_sha: base }, { head_branch: 'main' }]) await dispatch(bad);
+  assert.equal(f.issues[3].state, 'open');
+  assert.equal(f.branches[3], source.head_sha);
 });
 
 test('withdrawal and rejection delete only the matching branch, merge closes the issue without withdrawal', async () => {

@@ -5,9 +5,9 @@ on:
     types: [opened, edited, reopened, closed]
   push:
     branches: [main]
-  pull_request_target:
-    branches: [main]
-    types: [closed]
+  workflow_run:
+    workflows: [Map PR closed]
+    types: [completed]
 
 permissions: {}
 
@@ -35,8 +35,11 @@ jobs:
     name: Validate incoming submission
     if: >-
       vars.MAP_BOT_ENABLED == 'true' &&
-      (github.event_name != 'pull_request_target' ||
-       (github.event.pull_request.user.id == 230455233 && github.event.pull_request.head.repo.full_name == github.repository))
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.path == '.github/workflows/map-closed.yml' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'edit/')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

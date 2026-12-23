@@ -80,6 +80,8 @@ async function reviewPull(pr, api) {
 
 async function main(mode, env) {
   const event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+  // GitHub documents no payload for schedule. The runner still names the repository.
+  if (env.GITHUB_EVENT_NAME === 'schedule') event.repository ??= { full_name: env.GITHUB_REPOSITORY };
   if (env.GITHUB_REPOSITORY !== REPO || event.repository?.full_name !== REPO) throw new Error('Unexpected repository');
   const publish = mode === 'publish';
   const api = github({
@@ -93,9 +95,15 @@ async function main(mode, env) {
   else if (mode !== 'validate') throw new Error('Invalid workflow mode');
   await bot.run(env.GITHUB_EVENT_NAME, event, api);
 }
+// JSON syntax errors quote the response. Never print them.
+function report(e) {
+  const text = e => (e.issue ? `Issue #${e.issue}. ` : '') +
+    (e instanceof SyntaxError || e.cause instanceof SyntaxError ? 'Malformed JSON' : e.message).replace(/[\r\n]/g, ' ');
+  return ['Map workflow failed. ' + text(e), ...(e instanceof AggregateError ? e.errors.map(v => '- ' + text(v)) : [])];
+}
 if (require.main === module) main(process.argv[2], process.env).catch(e => {
-  console.error('Map workflow failed. ' + e.message.replace(/[\r\n]/g, ' '));
+  for (const line of report(e)) console.error(line);
   process.exitCode = 1;
 });
 
-module.exports = { loadTags, invalidate, review };
+module.exports = { loadTags, invalidate, review, main, report };

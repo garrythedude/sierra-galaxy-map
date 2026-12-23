@@ -1,0 +1,32 @@
+name: Finish rejected submissions
+
+# Closing a pull request with merge conflicts does not start Map PR closed. Keep the schedule
+# in its own file. GitHub disables the whole file after 60 days without repository activity.
+on:
+  schedule:
+    - cron: '37 * * * *'
+
+permissions: {}
+
+jobs:
+  sweep:
+    name: Close issues and remove branches
+    if: vars.MAP_BOT_ENABLED == 'true'
+    concurrency:
+      group: map-submission-writes
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - run: node tools/map-workflow.js publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAP_BOT_TOKEN: ${{ secrets.MAP_BOT_TOKEN }}

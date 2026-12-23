@@ -256,6 +256,34 @@ async function reconcile(api, n, event) {
   }
 }
 
+// Closing a PR with merge conflicts starts no pull_request workflow. Finish rejected PRs that
+// left an open Issue or their own branch tip. A branch that moved afterwards is kept, so once
+// its Issue is closed no work remains. finish() rechecks the live state.
+async function sweep(api, errors) {
+  if (!api.write) return;
+  const rejected = new Map();
+  for (const pr of await api.closed()) {
+    const n = linked(pr, api);
+    if (n && !pr.merged_at) rejected.set(n, pr.head.sha);
+  }
+  if (!rejected.size) return;
+  const tips = await api.tips(), open = await api.openIssues();
+  for (const [n, head] of rejected) {
+    if (tips.get(n) !== head && !open.has(n)) continue;
+    try {
+      const pr = await api.find(n);
+      if (pr?.state === 'closed' && !pr.merged && !pr.merged_at) await finish(api, await api.issue(n), pr, false);
+    } catch (e) {
+      // Retrying cannot repair an invalid entry. Leave it to the owner without failing every run.
+      if (e instanceof Invalid) console.warn(`Skipped edit/${n}. ${e.message}`);
+      else errors.push(failure(e, n));
+    }
+  }
+}
+
+// Failed reads are cached, so several submissions can share one error. Wrap it for each Issue.
+const failure = (e, issue) => Object.assign(new Error(e.message, { cause: e }), { issue });
+
 async function run(eventName, event, api) {
   if (event.repository.full_name !== api.repo) return;
   if (eventName === 'issues' && ['opened', 'edited', 'closed', 'reopened'].includes(event.action)) {
@@ -273,12 +301,16 @@ async function run(eventName, event, api) {
     if (pr?.state === 'closed' && linked(pr, api) === n && pr.head.sha === source.head_sha)
       await finish(api, await api.issue(n), pr, false);
   }
-  if (eventName === 'push' && event.ref === 'refs/heads/main') {
+  const push = eventName === 'push' && event.ref === 'refs/heads/main';
+  if (push || eventName === 'schedule') {
     const errors = [];
-    for (const pr of await api.open()) {
-      try { await reconcile(api, linked(pr, api)); }
-      catch (e) { errors.push(e); }
+    if (push) for (const pr of await api.open()) {
+      const n = linked(pr, api);
+      try { await reconcile(api, n); }
+      catch (e) { errors.push(failure(e, n)); }
     }
+    try { await sweep(api, errors); }
+    catch (e) { errors.push(failure(e)); }
     if (errors.length) throw new AggregateError(errors, 'Failed to refresh one or more submissions.');
   }
 }

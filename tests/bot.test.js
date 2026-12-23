@@ -3,6 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { col: original, schema } = require('./fixture.js');
 const { run, verify, metadata, digest } = require('../tools/bot.js');
+const { github, OWNER_ID } = require('../tools/github.js');
+const { report } = require('../tools/map-workflow.js');
 const S = require('../js/submission.js');
 const base = '1'.repeat(40);
 const author = { id: 17, login: 'someone' };
@@ -31,6 +33,10 @@ function fixture() {
     issue: async n => copy(issues[n]), pull: async p => copy(prs[p]), find: async n => copy(pr(n) || null),
     main: async () => main, read: async sha => copy(col[sha]), branch: async n => branches[n] || null,
     open: async () => copy(Object.values(prs).filter(p => p.state === 'open')),
+    // The list endpoint has merged_at but not merged.
+    closed: async () => copy(Object.values(prs).filter(p => p.state === 'closed').map(({ merged, ...p }) => p)),
+    openIssues: async () => new Set(Object.values(issues).filter(i => i.state === 'open').map(i => i.number)),
+    tips: async () => new Map(Object.entries(branches).map(([n, head]) => [Number(n), head])),
     ancestor: async (old, current) => (old === base || old === main) && current === main,
     wiki: async () => {}, matches: async (_, head, data) => JSON.stringify(data) === JSON.stringify(col[head]),
     commitInfo: async head => copy(commits[head]),
@@ -75,14 +81,18 @@ function fixture() {
     if (data) { main = 'b'.repeat(40); col[main] = data; }
     return run('push', { repository, ref: 'refs/heads/main' }, api);
   };
+  // A closed PR with merge conflicts sends no event.
+  const closeSilently = (n, merged = false) =>
+    Object.assign(pr(n), { state: 'closed', merged, merged_at: merged ? '2026-12-01T10:30:00Z' : null });
+  const sweep = () => run('schedule', { repository, schedule: '37 * * * *' }, api);
   const close = async merged => {
-    Object.assign(pr(3), { state: 'closed', merged });
+    closeSilently(3, merged);
     await run('workflow_run', { repository, action: 'completed', workflow_run: {
       event: 'pull_request', path: '.github/workflows/map-closed.yml', head_repository: repository,
       head_branch: 'edit/3', head_sha: pr(3).head.sha, pull_requests: [],
     } }, api);
   };
-  return { api, issues, pr, prs, branches, commits, statuses, comments, dismissed, enabled, col, send, submit, refresh, close };
+  return { api, issues, pr, prs, branches, commits, statuses, comments, dismissed, enabled, col, send, submit, refresh, close, closeSilently, sweep };
 }
 
 test('ordinary issues are ignored, malformed blocks fail closed, prose and attachments stay in the issue', async () => {
@@ -369,4 +379,171 @@ test('withdrawal and rejection delete only the matching branch, merge closes the
     assert.match(f.comments.at(-1).body, /new issue/);
     assert.equal(f.pr(3).state, 'closed');
   }
+});
+
+test('a forbidden dismissal does not stop an update, and the old approval never covers the new revision', async t => {
+  const f = fixture(), warnings = [];
+  t.mock.method(console, 'warn', text => warnings.push(text));
+  await f.submit(block('Original'));
+  const old = f.branches[3], reviews = [{ id: 8, user: { id: OWNER_ID }, state: 'APPROVED', commit_id: old }];
+  const posted = {};
+  let code = 500;
+  const real = github({ token: 'job', botToken: 'machine', statuses: true, request: async (url, { method, body }) => {
+    if (method === 'PUT') return new Response('{"message":"remote text"}', { status: code });
+    if (method === 'GET') return new Response(JSON.stringify(reviews));
+    posted[url.split('/').pop()] = JSON.parse(body).state;
+    return new Response('{}');
+  } });
+  Object.assign(f.api, { dismiss: real.dismiss, botId: real.botId,
+    status: (id, state, text, pr) => real.status(id, state, text, pr) });
+  f.pr(3).user.id = real.botId;
+  f.commits[old].authorId = real.botId;
+  f.issues[3].body = block('Revised', old);
+  for (code of [500, 404, 422]) await assert.rejects(f.send(), { status: code });
+  assert.equal(f.branches[3], old);
+  assert.deepEqual(warnings, []);
+  code = 403;
+  await f.send();
+  const head = f.branches[3];
+  assert.notEqual(head, old);
+  assert.equal(metadata(f.pr(3)).head, head);
+  assert.equal(warnings.length, 1);
+  assert.doesNotMatch(warnings[0], /remote text/);
+  assert.equal(posted[head], 'pending');
+  reviews.push({ id: 9, user: { id: OWNER_ID }, state: 'APPROVED', commit_id: head });
+  await f.send();
+  assert.equal(posted[head], 'success');
+});
+
+test('a schedule or main push finishes a PR closed without an event', async () => {
+  for (const event of ['sweep', 'refresh']) {
+    const f = fixture();
+    await f.submit(block('Conflicted'));
+    f.closeSilently(3);
+    f.api.write = false;
+    await f[event]();
+    assert.equal(f.issues[3].state, 'open');
+    assert.ok(f.branches[3]);
+    f.api.write = true;
+    await f[event]();
+    assert.equal(f.issues[3].state, 'closed');
+    assert.equal(f.branches[3], undefined);
+    await f[event]();
+  }
+});
+
+test('the sweep leaves open, merged, forged and unpublished branches alone, and stops if a PR changes', async () => {
+  const cases = {
+    open: () => {},
+    merged: f => f.closeSilently(3, true),
+    unpublished: f => { delete f.prs[103]; },
+    forged: f => { f.closeSilently(3).user.id = 99; },
+    changed: f => {
+      f.closeSilently(3);
+      const pull = f.api.pull;
+      f.api.pull = async p => { f.prs[p].head.sha = 'c'.repeat(40); return pull(p); };
+    },
+    reopened: f => {
+      f.closeSilently(3);
+      const pull = f.api.pull;
+      f.api.pull = async p => { f.prs[p].state = 'open'; return pull(p); };
+    },
+  };
+  for (const [name, change] of Object.entries(cases)) {
+    const f = fixture();
+    await f.submit(block(name));
+    change(f);
+    const branch = f.branches[3], comments = f.comments.length;
+    let lookups = 0;
+    const find = f.api.find;
+    f.api.find = n => { lookups++; return find(n); };
+    await f.sweep();
+    assert.equal(f.issues[3].state, 'open', name);
+    assert.equal(f.branches[3], branch, name);
+    assert.equal(f.comments.length, comments, name);
+    assert.equal(lookups, ['changed', 'reopened'].includes(name) ? 1 : 0, name);
+  }
+});
+
+test('the sweep closes the issue when the branch was deleted by hand or has moved, then has nothing left to do', async () => {
+  for (const tip of [undefined, 'c'.repeat(40)]) {
+    const f = fixture();
+    await f.submit(block('Rejected'));
+    f.closeSilently(3);
+    if (tip) f.branches[3] = tip;
+    else delete f.branches[3];
+    await f.sweep();
+    assert.equal(f.issues[3].state, 'closed');
+    assert.equal(f.branches[3], tip);
+    for (const name of ['find', 'issue', 'closeIssue', 'deleteBranch', 'comment', 'status'])
+      f.api[name] = async () => assert.fail('Unexpected ' + name);
+    await f.sweep();
+  }
+});
+
+test('the sweep removes a branch left behind after its issue was closed', async () => {
+  const f = fixture();
+  await f.submit(block('Rejected'));
+  f.closeSilently(3);
+  f.issues[3].state = 'closed';
+  await f.sweep();
+  assert.equal(f.branches[3], undefined);
+});
+
+// Two rejected submissions. The first one cannot be finished.
+async function rejectedPair() {
+  const f = fixture();
+  for (const n of [3, 4]) {
+    await f.submit(block('Request ' + n), n);
+    f.closeSilently(n);
+  }
+  f.checkFirstSkipped = () => {
+    assert.ok(f.branches[3]);
+    assert.equal(f.issues[3].state, 'open');
+    assert.equal(f.branches[4], undefined);
+    assert.equal(f.issues[4].state, 'closed');
+  };
+  return f;
+}
+
+test('an invalid entry is reported as a warning while the sweep finishes the others', async t => {
+  const f = await rejectedPair(), warnings = [];
+  t.mock.method(console, 'warn', text => warnings.push(text));
+  f.commits[f.branches[3]].authorId = f.api.ownerId; // the "Update branch" button
+  await f.sweep();
+  f.checkFirstSkipped();
+  assert.deepEqual(warnings, ['Skipped edit/3. The edit branch is not linked to this submission. Please contact the repository owner.']);
+});
+
+test('an infrastructure error fails the sweep and names the issue without blocking the others', async () => {
+  const f = await rejectedPair();
+  const find = f.api.find;
+  f.api.find = async n => { if (n === 3) throw new Error('API\ndown'); return find(n); };
+  await assert.rejects(f.sweep(), e => {
+    assert.deepEqual(report(e), ['Map workflow failed. Failed to refresh one or more submissions.', '- Issue #3. API down']);
+    return e instanceof AggregateError;
+  });
+  f.checkFirstSkipped();
+  f.api.closed = async () => { throw new Error('Listing down'); };
+  await assert.rejects(f.sweep(), e => report(e)[1] === '- Listing down');
+});
+
+test('push failures name each issue even when they share an error, and never quote a response', async () => {
+  const f = fixture();
+  await f.submit(block('First'));
+  await f.submit(block('Second'), 4);
+  f.issues[4].user.id = f.issues[4].editorId = 18;
+  await f.send(4);
+  let error = new Error('API down');
+  f.api.issue = async () => { throw error; };
+  await assert.rejects(f.refresh(), e => {
+    assert.deepEqual(report(e).slice(1), ['- Issue #3. API down', '- Issue #4. API down']);
+    return true;
+  });
+  error = new SyntaxError('Unexpected token, "remote text" is not valid JSON');
+  await assert.rejects(f.refresh(), e => {
+    assert.deepEqual(report(e).slice(1), ['- Issue #3. Malformed JSON', '- Issue #4. Malformed JSON']);
+    return true;
+  });
+  assert.deepEqual(report(error), ['Map workflow failed. Malformed JSON']);
 });

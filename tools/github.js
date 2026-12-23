@@ -162,6 +162,18 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
       const items = await list('/pulls?state=open&base=main');
       return items.filter(pr => pr.user?.id === BOT_ID && pr.head.repo?.full_name === REPO && /^edit\/[1-9]\d*$/.test(pr.head.ref));
     },
+    closed: () => list('/pulls?state=closed&base=main'),
+    // GitHub lists pull requests as issues too.
+    openIssues: async () => new Set((await list('/issues?state=open')).filter(i => !i.pull_request).map(i => i.number)),
+    // Tips of the remaining edit branches. This endpoint returns every match and ignores page parameters.
+    async tips() {
+      const found = new Map();
+      for (const { ref, object } of await get('/git/matching-refs/heads/edit/')) {
+        const n = Number(/^refs\/heads\/edit\/([1-9]\d*)$/.exec(ref)?.[1]);
+        if (Number.isSafeInteger(n)) found.set(n, object.sha);
+      }
+      return found;
+    },
     async wiki(col) {
       const result = await checkWiki(col, schema);
       if (result.warnings.length) console.warn('Wiki unavailable. Link checks skipped.');
@@ -200,8 +212,15 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
       const path = '/pulls/' + number(n) + '/reviews';
       const reviews = await list(path);
       for (const review of reviews) {
-        if (review.state === 'APPROVED' && review.user?.id === OWNER_ID)
-          await post(path + '/' + number(review.id) + '/dismissals', { message: 'Map submission changed. Please review again.' }, 'PUT');
+        if (review.state !== 'APPROVED' || review.user?.id !== OWNER_ID) continue;
+        try { await post(path + '/' + number(review.id) + '/dismissals', { message: 'Map submission changed. Please review again.' }, 'PUT'); }
+        catch (e) {
+          // Branch protection can reserve dismissals for administrators. status() still
+          // ignores this approval because the next revision has another commit SHA.
+          if (e.status !== 403) throw e;
+          console.warn('Not allowed to dismiss the previous approval. It does not apply to the new revision.');
+          return;
+        }
       }
     },
     async enable(pr) {

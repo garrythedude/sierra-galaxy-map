@@ -2,8 +2,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { github, matchesTree, REPO, OWNER_ID, BOT_ID } = require('../tools/github.js');
-const { invalidate, review, loadTags } = require('../tools/map-workflow.js');
+const { invalidate, review, loadTags, main: entrypoint } = require('../tools/map-workflow.js');
 const { col, schema, texts, MapData } = require('./fixture.js');
 const bot = require('../tools/bot.js');
 const editor = require('../js/editor-issues.js');
@@ -177,4 +180,56 @@ test('Sierra tag list supplies tag keys and default text', async () => {
   const tags = await loadTags(async () => new Response('tags:\n  example: example\ndefaults:\n  example: "placeholder"\n'));
   assert.deepEqual([...tags], ['example']);
   assert.deepEqual(tags.defaults, ['placeholder']);
+});
+
+test('closed PRs and open issues are listed past the first page, without PRs among the issues', async () => {
+  const items = Array.from({ length: 101 }, (_, i) => ({ number: i + 1, ...(i % 2 ? { pull_request: {} } : {}) }));
+  const urls = [];
+  const api = github({ request: async url => {
+    urls.push(url.split(REPO)[1]);
+    const page = Number(new URL(url).searchParams.get('page'));
+    return ok(items.slice((page - 1) * 100, page * 100));
+  } });
+  assert.equal((await api.closed()).length, 101);
+  assert.deepEqual([...await api.openIssues()], items.filter(i => !i.pull_request).map(i => i.number));
+  assert.deepEqual(urls, [1, 2].map(p => '/pulls?state=closed&base=main&per_page=100&page=' + p)
+    .concat([1, 2].map(p => '/issues?state=open&per_page=100&page=' + p)));
+});
+
+test('a schedule event without a payload runs the sweep through the entrypoint', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'map-bot-'));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const file = path.join(dir, 'event.json');
+  fs.writeFileSync(file, '{}');
+  const repo = { full_name: REPO }, writes = [];
+  const pr = { number: 4, state: 'closed', merged_at: null, user: { id: BOT_ID },
+    head: { repo, ref: 'edit/3', sha: head }, base: { repo, ref: 'main', sha: main } };
+  const issue = { number: 3, state: 'OPEN', body: '', author: { login: 'writer', databaseId: 33 } };
+  const refs = ['edit/3', 'edit/03', 'edit/0', 'edit/3/x', 'edit/x', 'edit/99999999999999999999', 'edit/5']
+    .map(name => ({ ref: 'refs/heads/' + name, object: { sha: head } }));
+  t.mock.method(globalThis, 'fetch', async (url, { method = 'GET', body } = {}) => {
+    if (url.startsWith('https://raw.githubusercontent.com/'))
+      return new Response('tags:\n  example: example\ndefaults:\n  example: "placeholder"\n');
+    const route = url.replace('https://api.github.com/repos/' + REPO, '').replace('https://api.github.com', '');
+    if (route === '/graphql') return ok({ data: { repository: { issue } } });
+    if (method !== 'GET') { writes.push([method, route, body && JSON.parse(body)]); return new Response(null, { status: 204 }); }
+    if (route === '/user') return ok({ id: BOT_ID });
+    if (route === '/git/matching-refs/heads/edit/') return ok(refs);
+    if (route.startsWith('/pulls?state=closed&')) return ok([pr]);
+    if (route.startsWith('/issues?state=open&')) return ok([{ number: 3 }]);
+    if (route.endsWith(':edit/3')) return ok([pr]);
+    if (route === '/pulls/4') return ok({ ...pr, merged: false });
+    if (route === '/git/ref/heads/edit/3') return ok({ object: { sha: head } });
+    if (route === '/commits/' + head) return ok({ author: { id: BOT_ID }, commit: {
+      message: 'Update\n\nGalaxy-Map: 3 33 ' + main + ' ' + 'a'.repeat(64) } });
+    throw new Error('Unexpected request ' + method + ' ' + route);
+  });
+  const env = { GITHUB_EVENT_PATH: file, GITHUB_EVENT_NAME: 'schedule', GITHUB_REPOSITORY: REPO,
+    GITHUB_TOKEN: 'job', MAP_BOT_TOKEN: 'machine' };
+  await entrypoint('validate', env);
+  await assert.rejects(entrypoint('publish', { ...env, GITHUB_REPOSITORY: 'fork/map' }), /Unexpected repository/);
+  await assert.rejects(entrypoint('publish', { ...env, GITHUB_EVENT_NAME: 'issues' }), /Unexpected repository/);
+  assert.deepEqual(writes, []);
+  await entrypoint('publish', env);
+  assert.deepEqual(writes, [['PATCH', '/issues/3', { state: 'closed' }], ['DELETE', '/git/refs/heads/edit/3', undefined]]);
 });

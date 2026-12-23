@@ -1,0 +1,93 @@
+/* Galactic map of SierraBay12 — the review of another version (js/review.js); loaded with it, only with ?ref or ?diff */
+.rv-overlay { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+/* on the right under the header, above the zoom buttons */
+.rv-panel {
+  --rv-add: #54ff65; --rv-remove: #ff7a84; --rv-change: #ffd800;
+  top: var(--rv-top, 72px); right: 12px; width: clamp(320px, 27vw, 400px); max-height: calc(100% - var(--rv-top, 72px) - 184px);
+  display: flex; flex-direction: column; overflow: hidden; font-size: 12.5px;
+  background: rgba(8, 11, 18, .97); /* long texts to read: less of the map through it than the other panels */
+}
+body.rv-on #perf { right: calc(clamp(320px, 27vw, 400px) + 24px); }
+
+.rv-head { padding: 9px 12px; display: grid; gap: 4px; flex: none; }
+.rv-panel h2 { margin: 0; font-size: 13px; line-height: 1.4; }
+.rv-toggle { all: unset; box-sizing: border-box; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; width: 100%; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.rv-toggle::after { content: "▾"; color: var(--muted); }
+.rv-toggle[aria-expanded="false"]::after { content: "▸"; }
+.rv-toggle:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.rv-note { margin: 0; color: var(--accent); font-size: 12px; }
+.rv-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin-top: 3px; }
+
+/* the counts, also the legend of the highlights */
+.rv-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; }
+.rv-counts .add { color: var(--rv-add); }
+.rv-counts .remove { color: var(--rv-remove); }
+.rv-counts .change { color: var(--rv-change); }
+.rv-counts .none { opacity: .55; }
+
+.rv-switch { display: flex; border: 1px solid rgba(255,255,255,.16); border-radius: 6px; overflow: hidden; }
+.rv-switch label { position: relative; cursor: pointer; }
+.rv-switch label + label { border-left: 1px solid rgba(255,255,255,.16); }
+.rv-switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.rv-switch span { display: block; padding: 4px 12px; font-size: 12px; color: var(--muted); }
+.rv-switch label:hover span { color: var(--text); }
+.rv-switch input:checked + span { background: var(--accent); color: #05060a; font-weight: 700; }
+.rv-switch input:focus-visible + span { box-shadow: inset 0 0 0 2px #fff; }
+
+.rv-body { overflow: auto; min-height: 0; padding: 8px 12px 12px; border-top: 1px solid var(--panel-border); overscroll-behavior: contain; }
+.rv-body[hidden] { display: none; }
+.rv-body a { color: var(--accent); }
+.rv-versions { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 0 0 6px; }
+.rv-versions dt { color: var(--muted); }
+.rv-versions dd { margin: 0; overflow-wrap: anywhere; }
+.rv-check { display: flex; align-items: center; gap: 6px; margin-top: 8px; cursor: pointer; }
+.rv-check input { accent-color: var(--accent); margin: 0; }
+.rv-empty { margin: 10px 0 0; }
+
+.rv-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.rv-change { min-width: 0; border: 1px solid rgba(255,255,255,.08); border-left: 3px solid var(--rv-change); border-radius: 6px; padding: 6px 8px; }
+.rv-change.add { border-left-color: var(--rv-add); }
+.rv-change.remove { border-left-color: var(--rv-remove); }
+.rv-change.seen { cursor: pointer; }
+.rv-change.seen:hover { background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.2); }
+.rv-change.on { background: rgba(255,216,0,.09); border-color: rgba(255,216,0,.5); }
+.rv-change.add:is(.on, .seen:hover) { border-left-color: var(--rv-add); }
+.rv-change.remove:is(.on, .seen:hover) { border-left-color: var(--rv-remove); }
+.rv-change:is(.change, .order):is(.on, .seen:hover) { border-left-color: var(--rv-change); }
+.rv-title { all: unset; display: flex; gap: 6px; overflow-wrap: anywhere; }
+.rv-title > :last-child { min-width: 0; }
+.rv-title b, .rv-rows dd { unicode-bidi: isolate; } /* a right-to-left name leaves the words around it alone */
+button.rv-title { cursor: pointer; box-sizing: border-box; width: 100%; }
+button.rv-title:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+button.rv-title b { text-decoration: underline dotted rgba(255,255,255,.4); text-underline-offset: 3px; }
+.rv-sign { flex: none; width: 12px; text-align: center; font-weight: 700; color: var(--rv-change); }
+.add > .rv-title > .rv-sign { color: var(--rv-add); }
+.remove > .rv-title > .rv-sign { color: var(--rv-remove); }
+.rv-kind, .rv-verb { color: var(--muted); }
+.rv-rows { position: relative; margin: 5px 0 0; padding-left: 18px; display: grid; gap: 5px; font-size: 12px; }
+.rv-rows > div { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.rv-rows dt { color: var(--muted); font-size: 11.5px; }
+.rv-rows dd { margin: 0; }
+.rv-line :is(dt, dd) { display: inline; }
+.rv-line dt::after { content: ": "; }
+:is(.rv-from, .rv-to) { padding-left: 14px; }
+:is(.rv-from, .rv-to)::before { float: left; margin-left: -14px; font-weight: 700; }
+.rv-from { color: #ff9aa1; }
+.rv-from::before { content: "−" / ""; }
+.rv-to { color: #9be8a4; }
+.rv-to::before { content: "+" / ""; }
+.rv-shared { color: #aab4c6; } /* the same words in both */
+.rv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* a low window: beside the zoom buttons, down to the bottom */
+@media (max-height: 560px) {
+  .rv-panel { right: 62px; max-height: calc(100% - var(--rv-top, 72px) - 12px); }
+}
+/* a phone: a strip across the window, at first with only its head (js/review.js) */
+@media (max-width: 720px) {
+  .rv-panel { left: 8px; right: 8px; width: auto; max-height: 40vh; }
+  .rv-head { padding: 7px 10px; gap: 2px; }
+  .rv-counts span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body.rv-on #perf { right: 8px; margin-top: 96px; }
+}

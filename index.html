@@ -20,7 +20,9 @@
       font: 12px/1.45 "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
       transition: opacity .25s ease-out;
     }
-    #loading p { margin: 0; letter-spacing: .04em; }
+    #loading p { margin: 0; max-width: 560px; letter-spacing: .04em; white-space: pre-line; overflow-wrap: anywhere; }
+    #loading.failed p { color: #d9e2f2; font-size: 13px; }
+    #loading a { color: #ffd800; }
     #loading i {
       width: 26px; height: 26px; border-radius: 50%;
       border: 2px solid rgba(255, 216, 0, .16); border-top-color: #ffd800;
@@ -45,7 +47,7 @@
       const box = document.getElementById('loading');
       function fail(e) {
         if (e.target !== window && !(e.target instanceof HTMLScriptElement)) return; // an image, a stylesheet: not fatal
-        if (!box.isConnected || box.classList.contains('done')) return;
+        if (!box.isConnected || box.classList.contains('done') || box.classList.contains('failed')) return;
         box.classList.add('failed');
         box.lastChild.textContent = 'Не удалось запустить карту. Попробуйте обновить страницу.';
       }
@@ -54,6 +56,7 @@
     })();
   </script>
   <link rel="stylesheet" href="css/map.css">
+  <!-- data-site: not in the game mode (js/game.js) -->
   <div id="app">
     <div id="view">
       <canvas id="gl" role="img" aria-label="Галактическая карта"></canvas>
@@ -64,7 +67,7 @@
         <h1>Галактическая карта <span>SierraBay12</span></h1>
         <p class="sub">Известный космос · 2310-е<span id="build" hidden></span></p>
       </div>
-      <button type="button" class="editor-btn" id="editor-btn" title="Редактор карты: системы, гейтвеи, фракции, тексты карточек">Редактор</button>
+      <button type="button" class="editor-btn" id="editor-btn" data-site title="Редактор карты: системы, гейтвеи, фракции, тексты карточек">Редактор</button>
       <form class="search" id="search" autocomplete="off" role="search">
         <input id="q" type="search" list="sys-list" placeholder="Найти систему…" aria-label="Найти систему" spellcheck="false">
         <datalist id="sys-list"></datalist>
@@ -107,20 +110,22 @@
     <dialog id="about">
       <h2>О карте</h2>
       <p>Интерактивная версия галактической карты из лора <b>SierraBay12</b>. Наведите курсор на систему или территорию, чтобы увидеть краткую справку. Клик по системе закрепляет карточку, из неё можно открыть статью на <a href="https://sierra.celadon.pro/" target="_blank" rel="noopener">вики Sierra</a>. Закрыть карточку можно крестиком в её углу или кликом по пустому космосу.</p>
-      <p>Чтобы поделиться системой, нажмите кнопку копирования в правом верхнем углу её карточки: ссылка будет с якорем системы, например <code>#sirius</code>.</p>
+      <p data-site>Чтобы поделиться системой, нажмите кнопку копирования в правом верхнем углу её карточки: ссылка будет с якорем системы, например <code>#sirius</code>.</p>
       <p>Лор и исходная карта — авторов <a href="https://github.com/Baystation12/Baystation12" target="_blank" rel="noopener">Baystation12</a> и <a href="https://github.com/SierraBay/SierraBay12" target="_blank" rel="noopener">SierraBay12</a>. Данные и тексты карты распространяются по лицензии <a href="https://creativecommons.org/licenses/by-sa/3.0/deed.ru" target="_blank" rel="noopener">CC BY-SA 3.0</a>, код — по <a href="https://github.com/garrythedude/sierra-galaxy-map/blob/main/LICENSE" target="_blank" rel="noopener">AGPL-3.0</a>. <a href="https://github.com/garrythedude/sierra-galaxy-map" target="_blank" rel="noopener">Исходный код</a>.</p>
       <form method="dialog" class="dlg-actions">
-        <button type="button" id="fps-toggle" class="secondary" aria-pressed="false">Показать счётчик FPS</button>
+        <button type="button" id="fps-toggle" data-site class="secondary" aria-pressed="false">Показать счётчик FPS</button>
         <button>Закрыть</button>
       </form>
     </dialog>
   </div>
 
   <noscript><p class="noscript">Для работы карты нужен JavaScript.</p></noscript>
-  <!-- the page as it is in the repository: it loads data/*.json itself; tools/build.js inlines all of this into one file -->
+  <!-- the page as it is in the repository: it loads data/*.json itself; tools/build.js puts the scripts and the data inline here instead -->
   <script src="js/geometry.js"></script>
   <script src="js/data.js"></script>
+  <script src="js/dev-build-number.js"></script>
   <script src="js/gl-core.js"></script>
+  <script src="js/card.js"></script>
   <script src="js/site-shell.js"></script>
 </body>
 </html>

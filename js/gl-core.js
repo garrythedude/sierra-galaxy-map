@@ -11,7 +11,12 @@
                           the class `dragging` during a drag and data-hit="system" | "territory" under the pointer
                motion     decorative motion and eased camera moves (default: unless prefers-reduced-motion)
                font       CSS font-family of the map's text (default 'monospace'); must be loaded before create()
+               pulse      which systems pulse, as setPulse() takes it (default null: the capitals)
+               decorFps   at most so many frames a second while nothing but the markers' animation asks for them
+                          (default: no limit); input, camera moves and fades are drawn at the screen's full rate
    MapCore.drawMarker(ctx, node, font)     a marker's still look on a Canvas2D context, CSS px about its origin
+   MapCore.frameDue(now, last, fps)        decorFps's pacing: whether to draw the frame at `now` when the last one drawn
+                                           was at `last` (ms)
 
    commands
      zoomIn(), zoomOut(), reset()
@@ -23,6 +28,11 @@
                                            tint (null: none). A key left out stays
      focus({ faction, systems })           the legend filters: what is left out steps back; null: no filter
      select({ system, territory })         the one whose card is open: drawn lit, kept through a focus
+     setPulse(systems)                     which systems pulse: { id: true | '#rrggbb' }, true for the marker's own
+                                           colour; {}: none; null: the capitals (the default). A capital left out keeps
+                                           its emblem and its turning spokes. Unknown ids are ignored. Kept through
+                                           setData(). Idle, or without `motion`, the listed systems wear a still ring
+                                           instead, wider than the white one of a lit system; the default capitals none
      hitAt(clientX, clientY)               -> { kind: 'system' | 'territory' | null, id }
      inTerritory(id, x, y)                 whether a map point is inside a territory (evenodd)
      mapToScreen(x, y)                     -> { x, y } in client px
@@ -378,28 +388,37 @@
   //   key     the sprite it is drawn from: parts that look alike share one
   //   draw    paints it (Canvas2D, CSS px about the marker's centre)
   //   r       how far it reaches from the centre, strokes and caps included, CSS px
-  //   anim    'spin', 'spin-fast', 'pulse' or 'throb', or none; delay: the pulse's, s
+  //   anim    'spin', 'spin-fast', 'pulse', 'throb' or 'beacon' (a pulse with a still ring at rest), or none; delay:
+  //           the pulse's, s
   //   pivot   the point it turns and scales about, if not the centre
   //   ring    [radius, width]: drawn by the shader instead of from the atlas (the pulse, which grows to 3.2x: a
   //           sprite would blur or break up); `draw` then serves its glow
+  //   color   its colour, if not the marker's (the pulse)
   //   ls      scaled with the labels instead of keeping its size (the unlocated system)
-  // `font`: the font family of the map's text (create()'s option).
-  // The look is the type's, or a Dyson sphere's (n.dyson). A capital (n.capital, a trait) pulses: one of the four
-  // plus types becomes the capital's emblem in its colour (a disc and turning spokes, as Sol); the black hole, the
-  // gestalt and the sphere get the pulse under their own parts; the unlocated system keeps its turning dashed ring
+  // `font`: the font family of the map's text (create()'s option). `beat`: whether it pulses (setPulse()): true, a
+  // colour or false; undefined: by the default rule, a capital does, except the unlocated one.
+  // The look is the type's, or a Dyson sphere's (n.dyson). A capital (n.capital, a trait) of one of the four plus
+  // types becomes the capital's emblem in its colour (a disc and turning spokes, as Sol). The pulse goes under a
+  // marker's own parts, but over the emblem's disc
   const PLUS_TYPES = ['populated', 'empty', 'known', 'dead'];
-  function markerParts(n, font) {
+  function markerParts(n, font, beat) {
     const type = n.dyson ? 'dyson' : n.type; // a system with a Dyson sphere is drawn as the sphere (Procyon)
     const color = TYPE_COLOR[type] || '#fff';
-    // the pulse's delay is random-looking per capital, from its id, so it keeps its beat when the data is redrawn
+    const asked = beat !== undefined;
+    if (!asked) beat = !!n.capital && type !== 'unknown';
+    // the pulse's delay is random-looking per system, from its id, so it keeps its beat when the data is redrawn
     let h = 0;
     for (const ch of String(n.id)) h = (h * 31 + ch.charCodeAt(0)) % 301;
-    const pulse = { key: 'capital-pulse-' + color, draw: circleDraw(5, null, color, 1.2), r: 5.6, ring: [5, 1.2], anim: 'pulse', delay: h / 100 };
-    const withPulse = parts => ({ color, parts: n.capital ? [pulse, ...parts] : parts });
+    const pc = typeof beat === 'string' ? beat : color;
+    const pulse = !beat ? [] : [
+      { key: 'pulse-' + pc, color: pc, draw: circleDraw(5, null, pc, 1.2), r: 5.6, ring: [5, 1.2],
+        anim: asked ? 'beacon' : 'pulse', delay: h / 100 },
+    ];
+    const withPulse = parts => ({ color, parts: [...pulse, ...parts] });
     if (n.capital && PLUS_TYPES.includes(type)) {
       return { color, parts: [
         { key: 'capital-disc-' + color, draw: circleDraw(2.6, color), r: 2.6 },
-        pulse,
+        ...pulse,
         { key: 'capital-spokes-' + color, draw: strokeD(SPOKES, color, 1.8, 'round'), r: 8.1, anim: 'spin' },
       ] };
     }
@@ -425,17 +444,17 @@
     }
     if (type === 'unknown') {
       // its '?' is painted into the atlas like the ring, once per label scale; both reach as far (lsStep)
-      return { color, parts: [
+      return withPulse([
         { key: 'unknown-q', draw: textD('?', `700 7.5px ${font}`, 2.6, color), r: 5.5, ls: true },
         { key: 'unknown-ring', draw: circleDraw(5, null, color, 1, [1.6, 2]), r: 5.5, anim: 'spin', ls: true },
-      ] };
+      ]);
     }
     // ordinary systems: one, two or three still pluses
     const pos = n.mult === 3 ? [[-2.9, 1.8], [2.9, 1.8], [0, -2.6]] : n.mult === 2 ? [[-2.9, 0], [2.9, 0]] : [[0, 0]];
     const mult = pos.length;
-    return { color, parts: [
+    return withPulse([
       { key: `plus-${type}-${mult}`, draw: ctx => pos.forEach(([x, y]) => strokeD(plusD(x, y), color, 1.7, 'square')(ctx)), r: mult > 1 ? 6.35 : 3.45 },
-    ] };
+    ]);
   }
 
   // ----- text. Sizes and offsets of the system labels are label px (CSS px at label scale 1, the system at 0 0, y down)
@@ -985,7 +1004,7 @@ in vec2 a_row;      // a row member (ROWS): its place in the spread row (CSS px 
 in vec4 a_box;      // the sprite about the marker's centre (x0, y0, x1, y1), CSS px
 in vec4 a_uv;       // its texels in the atlas (x0, y0, x1, y1); a ring: its radius and width, CSS px
 in vec2 a_pivot;    // the point the part turns and scales about, CSS px from the centre
-in vec4 a_kind;     // the animation (0 none, 1 spin, 2 spin-fast, 3 pulse, 4 throb); the pulse's delay, s;
+in vec4 a_kind;     // the animation (0 none, 1 spin, 2 spin-fast, 3 pulse, 4 throb, 5 beacon); the pulse's delay, s;
                     // the role (0 the part, 1 its glow, 2 the white ring); the shape (0 a sprite, 1 a ring, 2 a
                     // sprite drawn per label scale, 3 a sprite scaled by the label scale)
 in float a_node;    // the system's texel in u_state
@@ -1006,6 +1025,7 @@ flat out vec3 v_col;
 flat out float v_a;
 flat out float v_shape;
 const vec4 EASE_OUT = vec4(0.0, 0.0, 0.58, 1.0), EASE_IN_OUT = vec4(0.42, 0.0, 0.58, 1.0);
+const float REST_AT = 0.6;
 // CSS cubic-bezier(c) at x (0..1), by bisection as ease() in the JS
 float bezier(float x, vec4 c) {
   float cx = 3.0 * c.x, bx = 3.0 * (c.z - c.x) - cx, ax = 1.0 - cx - bx;
@@ -1021,7 +1041,7 @@ void main() {
   vec4 st = texelFetch(u_state, ivec2(int(a_node + 0.5), 0), 0);
   int anim = int(a_kind.x + 0.5), role = int(a_kind.z + 0.5), shape = int(a_kind.w + 0.5);
   float a = st.r * u_alpha * a_col.a * (role == 1 ? st.g : role == 2 ? st.b : 1.0);
-  float s = 1.0, rot = 0.0;
+  float s = 1.0, rot = 0.0, thin = 1.0; // thin: a ring's width against its scale
   if (anim == 1) rot = u_spin.x;
   else if (anim == 2) rot = u_spin.y;
   else if (anim == 3) { // pulse: 3 s ease-out from scale .4 at opacity .9 to 3.2 at 0, from its delay on; at rest unseen
@@ -1033,6 +1053,13 @@ void main() {
     if (h >= 1.0) e = 1.0 - e;
     s = 1.0 + 0.25 * e;
     a *= 1.0 - 0.3 * e;
+  } else if (anim == 5) { // beacon: the pulse; at rest and until its delay is over, a still ring where the pulse is at
+    // REST_AT of its beat (scale 2.6), thinner and stronger. The first beat goes on from there, so nothing jumps
+    float p = REST_AT + max(u_beat - a_kind.y, 0.0) / 3.0, e = bezier(fract(p), EASE_OUT);
+    float still = p < 1.0 ? (1.0 - e) / (1.0 - bezier(REST_AT, EASE_OUT)) : 0.0; // 1 at rest, 0 once that beat is over
+    s = 0.4 + 2.8 * e;
+    thin = 1.0 - 0.5 * still;
+    a *= p < 1.0 ? 0.7 * still : 0.9 * (1.0 - e);
   }
   if (shape == 3) s *= u_ls;
   v_uv = vec2(0.0); v_q = vec2(0.0); v_ring = vec2(0.0);
@@ -1041,7 +1068,7 @@ void main() {
   vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1);
   vec2 dp; // device px from the marker's centre
   if (shape == 1) { // a ring about the centre: a box just around it
-    float R = a_uv.x * s, w = a_uv.y * s, e = (R + 0.5 * w) * u_dpr + 1.5;
+    float R = a_uv.x * s, w = a_uv.y * s * thin, e = (R + 0.5 * w) * u_dpr + 1.5;
     dp = (c * 2.0 - 1.0) * e;
     v_q = dp;
     v_ring = vec2(R, w) * u_dpr;
@@ -1078,7 +1105,7 @@ void main() {
 }`;
   const MARK_FLOATS = 23;
   const MARK_ATTRS = { a_pos: [2, 0], a_row: [2, 2], a_box: [4, 4], a_uv: [4, 8], a_pivot: [2, 12], a_kind: [4, 14], a_node: [1, 18], a_col: [4, 19] };
-  const ANIM = { spin: 1, 'spin-fast': 2, pulse: 3, throb: 4 };
+  const ANIM = { spin: 1, 'spin-fast': 2, pulse: 3, throb: 4, beacon: 5 };
   // the label scale at zoom k: the unknown capital's mark follows it. In steps of 1/50 from .78 to 1.2;
   // the atlas holds that mark once per step
   const LS_MIN = 39, LS_MAX = 60; // in 1/50
@@ -1411,14 +1438,21 @@ void main() {
     // system markers in drawing order: independent systems, the rest, special objects, capitals on top
     const ORDER = { independent: 0, special: 2, capital: 3 };
     let marks = [], markOf = new Map(), animMarks = [];
+    // which systems pulse (setPulse()): id -> true or a colour; null: the default rule
+    const beatsOf = o => o && new Map(Object.entries(o).filter(e => e[1])
+      .map(([id, v]) => [id, /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : true]));
+    let beats = beatsOf(options.pulse);
+    const partsOf = n => markerParts(n, FONT, beats ? beats.get(n.id) || false : undefined);
+    // for the frame loop (animatedInView())
+    const findAnimated = () => { animMarks = marks.filter(m => m.parts.some(p => p.anim)); };
     function buildMarks() {
       marks = (D.nodes || []).slice().sort((a, b) => (ORDER[a.kind] || 1) - (ORDER[b.kind] || 1)).map((n, i) => Object.assign({
         n, i, x: n.x + 0.5, y: n.y + 0.5, row: null,
         ringR: n.kind === 'system' || n.type === 'gestalt' ? RING_HOVER.small : RING_HOVER.big,
         hitR: n.kind === 'system' || n.type === 'gestalt' ? HIT_R.small : HIT_R.big,
-      }, markerParts(n, FONT)));
+      }, partsOf(n)));
       markOf = new Map(marks.map(m => [m.n.id, m]));
-      animMarks = marks.filter(m => m.parts.some(p => p.anim)); // for the frame loop (animatedInView())
+      findAnimated();
       placeRows();
     }
     // rows (ROWS): each member's place in the spread row from the fixed member (CSS px) and its distance from the fixed
@@ -1807,7 +1841,7 @@ void main() {
           want(p.key, 2 * half, 2 * half, half, (ctx, x, y) => { ctx.setTransform(r, 0, 0, r, x + half, y + half); p.draw(ctx); });
         }
         const gh = halfOf(p.r + GLOW_REACH);
-        want(p.key + ':glow', 2 * gh, 2 * gh, gh, (ctx, x, y) => paintGlow(ctx, x, y, gh, p, m.color, r));
+        want(p.key + ':glow', 2 * gh, 2 * gh, gh, (ctx, x, y) => paintGlow(ctx, x, y, gh, p, p.color || m.color, r));
       }
       // shelf packing, tallest first
       const list = [...sprites.values()].sort((a, b) => b.h - a.h);
@@ -1844,7 +1878,7 @@ void main() {
         const c = rgb(m.color);
         for (const p of m.parts) { const s = sprites.get(p.key + ':glow'); put(m, s, uvOf(s), p, 1, p.ls ? 3 : 0, c, 1); }
         for (const p of m.parts) {
-          if (p.ring) put(m, null, [p.ring[0], p.ring[1], 0, 0], p, 0, 1, c, 1);
+          if (p.ring) put(m, null, [p.ring[0], p.ring[1], 0, 0], p, 0, 1, rgb(p.color), 1);
           else { const s = sprites.get(p.key); put(m, s, uvOf(s), p, 0, p.ls ? 2 : 0, c, 1); }
         }
         put(m, null, [m.ringR, RING_HOVER.width, 0, 0], {}, 2, 1, [1, 1, 1], RING_HOVER.opacity);
@@ -2438,6 +2472,9 @@ void main() {
     // (a fly-to or an eased zoom, the intro fade, a system fading in or out, an animated marker in view). Without an
     // animated marker in view the stars twinkle at ~10 frames a second
     let raf = 0, inFrame = false, dirty = false, lost = false, twinkleTimer = 0;
+    // decorFps: while only the markers' animation wants frames, the loop runs on but draws just those that are due
+    const DECOR_FPS = options.decorFps > 0 ? +options.decorFps : 0;
+    let paced = false, drawnAt = -Infinity;
     let anim = null; // the step of a running fly-to or eased zoom, called with the frame time before drawing
     let dpr = 1, cw = 0, ch = 0;
     // the intro fade-in, per layer its `intro`; ended by the first zoom or
@@ -2472,6 +2509,7 @@ void main() {
       let drawn = false;
       try {
         if (anim) anim(now);
+        if (paced && frameDue(now, drawnAt, DECOR_FPS)) dirty = true;
         if (dirty && !lost && !gl.isContextLost()) { dirty = false; render(now); drawn = true; }
       } finally { inFrame = false; }
       // told once the frame is drawn, outside it: a handler may move the camera, which requests the next frame. A new
@@ -2483,7 +2521,7 @@ void main() {
       // what is under a pointer at rest may have changed with the frame: the map moved, a label came or went, a layer
       // was toggled (Chrome updates :hover the same way when content moves under the mouse)
       if (drawn) rehover();
-      if (anim || dirty) requestFrame();
+      if (anim || dirty || paced) requestFrame();
       if (listened('frame')) emit('frame', { t: now, dt: lastFrameAt ? now - lastFrameAt : 0, drawn });
       lastFrameAt = now;
     }
@@ -2524,10 +2562,13 @@ void main() {
       }
       gl.bindVertexArray(null);
       // the next frame: the intro fade goes on, a system or label fades, the notes fade, a marker in view moves
-      if ((introOn && introMs < INTRO_MS) || fading || (moving && animatedInView())) dirty = true;
+      const turning = moving && animatedInView();
+      if ((introOn && introMs < INTRO_MS) || fading || (turning && !DECOR_FPS)) dirty = true;
+      paced = turning && !dirty;
+      drawnAt = now;
       // otherwise the slow twinkle needs only ~10 frames a second, and none once the visitor has left the map alone
       clearTimeout(twinkleTimer);
-      if (moving && !dirty) twinkleTimer = setTimeout(invalidate, 100);
+      if (moving && !dirty && !paced) twinkleTimer = setTimeout(invalidate, 100);
     }
     canvas.addEventListener('webglcontextlost', e => {
       e.preventDefault(); // allows a restore
@@ -2961,6 +3002,14 @@ void main() {
       return true;
     }
 
+    function setPulse(o) {
+      beats = beatsOf(o);
+      for (const m of marks) Object.assign(m, partsOf(m.n));
+      findAnimated();
+      buildMarkers();
+      invalidate();
+    }
+
     // ---------- the interface (see the top of the file) ----------
     return {
       zoomIn() { flyTo(view.x, view.y, view.k * 1.6, 300); },
@@ -2997,6 +3046,7 @@ void main() {
         refreshSystems();
         refreshFocus();
       },
+      setPulse(o) { setPulse(o); },
       hitAt(cx, cy) { const r = hitAt(cx, cy, { kind: null, id: null }); return { kind: r.kind, id: r.id }; },
       inTerritory(id, x, y) { const it = terrs.find(t => t.t.id === id); return !!it && inFill(it, x, y); },
       mapToScreen(x, y) { return { x: rect.left + rect.width / 2 + (x - view.x) * view.k, y: rect.top + rect.height / 2 + (y - view.y) * view.k }; },
@@ -3024,5 +3074,9 @@ void main() {
     for (const p of markerParts(n, font).parts) if (p.anim !== 'pulse') p.draw(ctx);
   }
 
-  window.MapCore = { create, drawMarker };
+  // decorFps's pacing: a frame is due a whole interval after the last one drawn, less 1 ms for the clock's jitter. The
+  // screen's refreshes in between are skipped, so frames come evenly, every 2nd at 60 Hz and every 6th at 170 for 30 fps
+  function frameDue(now, last, fps) { return now - last >= 1000 / fps - 1; }
+
+  window.MapCore = { create, drawMarker, frameDue };
 })();

@@ -5,6 +5,8 @@ const { createHash } = require('node:crypto');
 const MD = require('../js/data.js');
 const S = require('../js/submission.js');
 
+const SITE = 'https://garrythedude.github.io/sierra-galaxy-map/';
+
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const id = n => Number.isSafeInteger(n) && n > 0;
 const sha = s => typeof s === 'string' && /^[a-f0-9]{40}$/.test(s);
@@ -90,9 +92,11 @@ function describe(issue, plan, head) {
     const fields = c.fields.map(f => f.field).join(', ');
     return `- ${c.op} ${c.name}` + (c.key ? ' `' + c.key + '`' : '') + (fields ? ` (${fields})` : '');
   });
+  // The head commit is main plus this submission, so comparing the two shows nothing else.
+  const diff = `${SITE}?diff=${main}&ref=${head}`;
   const text = [
     `Submitted by \`${issue.user.login}\` in #${issue.number}.`, '', `Closes #${issue.number}`, '',
-    '## Map changes', ...summary, '', '## Changelog', '```text',
+    '## Map changes', `[View the changes on the map](${diff})`, '', ...summary, '', '## Changelog', '```text',
     unlinked(`🆑Galaxy Map Update: ${changelog.author}`),
     ...changelog.lines.map(l => unlinked(`${l.tag}: ${l.text}`)),
     '/🆑', '```', '', `<!-- galaxy-map-pr:${marker} -->`,
@@ -269,7 +273,7 @@ async function reconcile(api, n, event) {
     const fresh = await api.issue(n);
     if (fresh.state !== 'open' || body(fresh) !== body(issue) || fresh.editorId !== issue.editorId) return;
     if (pr) await api.status(pr.head.sha, 'failure', 'Submission needs attention. See the linked issue.');
-    const link = pr ? ` [Continue editing](https://garrythedude.github.io/sierra-galaxy-map/?edit&issue=${n}).` : '';
+    const link = pr ? ` [Continue editing](${SITE}?edit&issue=${n}).` : '';
     await api.comment(n, `Could not apply this submission. ${e.message}${link}`);
   }
 }

@@ -1,4 +1,5 @@
-/* Shared by tools/build.js and tools/check.js: reading data/*.json from disk and asking the wiki about links. */
+/* Shared by tools/build.js and tools/check.js: reading data/*.json from disk, the game package's data file and asking the
+   wiki about links. */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -23,6 +24,15 @@ function readData(dir = DATA) {
   return { schema, col: MapData.fromFiles(values, schema), texts };
 }
 
+// The game package's starmap_data.js: the map data (MapData.assemble()) with an object a line, in the order of
+// data/*.json, so a change of one system reads as one changed line. Between `window.MAP_DATA = ` and the last `;` it is
+// plain JSON, for other tools to read. The same data always give the same file
+function gameData(data) {
+  const list = v => (v.length && typeof v[0] === 'object' ? `[\n${v.map(o => JSON.stringify(o)).join(',\n')}\n]` : JSON.stringify(v));
+  const parts = Object.entries(data).map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) ? list(v) : JSON.stringify(v)}`);
+  return `window.MAP_DATA = {\n${parts.join(',\n')}\n};\n`;
+}
+
 // Asks the wiki's API whether every linked article exists (js/data.js does the work, here with a user agent and a
 // timeout). Resolves to { errors, warnings, unreachable }, the messages in the format of MapData.validate. With `base`
 // (collections) a broken link it had already is a warning. An unreachable wiki is a warning too.
@@ -31,4 +41,4 @@ function checkWiki(col, schema, base) {
   return MapData.checkWiki(col, schema, get, base);
 }
 
-module.exports = { ROOT, DATA, readData, checkWiki, MapData };
+module.exports = { ROOT, DATA, readData, gameData, checkWiki, MapData };

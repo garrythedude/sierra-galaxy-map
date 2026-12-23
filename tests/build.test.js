@@ -33,3 +33,34 @@ test('the editor accepts submissions only in a build with MAP_BOT_ENABLED=true',
   assert.equal(unset.name, off.name);
   assert.equal(build('TRUE').submissions, false);
 });
+
+test('the page names the bundles of the review and of the game mode, which carry everything they need', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'galaxy-map-build-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync(process.execPath, [path.join(__dirname, '../tools/build.js'), dir], { encoding: 'utf8' });
+  const read = f => fs.readFileSync(path.join(dir, f), 'utf8');
+  const page = read('index.html');
+  const { css, js } = JSON.parse(/^window\.MAP_REVIEW = (.*);\r?$/m.exec(page)[1]);
+  assert.match(css, /^review\.[0-9a-f]{10}\.css$/);
+  assert.equal(js.length, 1);
+  assert.match(js[0], /^review\.[0-9a-f]{10}\.js$/);
+  assert.match(read(css), /\.rv-panel/);
+  // the bundle as the browser runs it: the data half works without a DOM
+  const self = {};
+  require('node:vm').runInNewContext(read(js[0]), { self, window: self, URLSearchParams });
+  assert.deepEqual(JSON.parse(JSON.stringify(self.MAP_SCHEMA)), JSON.parse(fs.readFileSync(path.join(__dirname, '../data/schema.json'), 'utf8')));
+  assert.equal(self.MapReviewData.parse('?ref=main').ref, 'main');
+  assert.equal(typeof self.MapReview.start, 'function');
+  // the build number is written in: only the page as it is in the repository asks GitHub for it
+  assert.ok(!page.includes('api.github.com'));
+  // the page itself carries none of it, and the editor has the words it shares with the review
+  assert.ok(!page.includes('MapReviewData ='));
+  assert.ok(read(fs.readdirSync(dir).find(f => /^editor\.\w+\.js$/.test(f))).includes('root.MapChanges = '));
+  // the game mode's demo: its files are there, and the page has nothing of it but their names
+  const game = JSON.parse(/^window\.MAP_GAME = (.*);\r?$/m.exec(page)[1]);
+  assert.match(game.css, /^game\.[0-9a-f]{10}\.css$/);
+  assert.match(read(game.css), /\.t-home/);
+  assert.equal(game.js.length, 1);
+  assert.match(read(game.js[0]), /window\.MapGame = [^]*window\.STARMAP_CTX = /);
+  assert.ok(!page.includes('MapGame = '));
+});

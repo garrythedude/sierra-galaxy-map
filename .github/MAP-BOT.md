@@ -10,6 +10,10 @@ The editor opens an Issue on behalf of the contributor. It never needs a GitHub 
 4. Set the repository Actions variable `MAP_BOT_ENABLED` to `true` for controlled live tests. The publisher checks the token's numeric identity before writing. The editor's submit button is inactive unless the site was built with this value. After changing the variable, run the **Site** workflow again. After enabling the bot, also run **Sweep map submissions** by hand to pick up Issues and edits made in the meantime. To pause publication, remove this variable and keep auto-merge disabled.
 5. Complete the live checks below. Only then consider enabling repository auto-merge and setting `MAP_AUTO_MERGE=true`. The bot requests squash auto-merge for the expected head SHA.
 
+## Review
+
+The PR description starts its list of map changes with **View the changes on the map**. The link opens the site with `?diff=<main>&ref=<head>` and shows what the submission adds, removes and changes. Both values are full commit SHAs: the PR head and the `main` it was built on. The bot rewrites the link whenever it updates the PR. Before approving, check that `ref` in the link is the current head commit. Changelog edits do not show on the map, so read the changelog in the description.
+
 ## Approval
 
 An approval belongs to a specific edit. Any change to the map data or the changelog needs a new one. When the bot only merges a fresh `main`, the approval stays valid if the submission block and the set of changes relative to `main` are both the same. For example, the bot asks again if `main` already contains part of the edit. Adding a faction also ties the approval to the order of the legend.
@@ -43,6 +47,7 @@ The editor block carries a full base SHA, an optional PR head SHA, a changelog a
 - Submit two Issues from one contributor at nearly the same time. Expect one PR and one link to it. Replay each event. Verify the commit attribution and the changed file list.
 - Edit the Issue as its author and as the owner. Check an unauthorized edit, a missing or duplicated block, an attachment, malformed data and a disallowed field. Check that the last valid commit remains and an old workflow rerun cannot make a broken revision pass.
 - Approve the PR. Change only the changelog and verify a new commit requires another approval. Do this with branch protection on and check the publisher log for the dismissal response. The REST documentation does not list HTTP 403 for that endpoint, and any other error stops the update. Approve again and merge independent changes through another PR. Expect a new bot commit, the same approval and a successful **Map submission** status without another review. Then merge conflicting changes. Resolve conflicts in the editor and verify the resulting map.
+- Open **View the changes on the map** in the description of a new PR. Expect exactly the submitted changes, highlighted and listed in the panel. Edit the Issue, then merge an independent change into `main`. After each update, expect the link to carry the new head SHA and the current `main` SHA, and to show none of the changes merged through other PRs.
 - Test withdrawal, rejection and squash merge separately. After the merge, expect GitHub to close the Issue and no reply from the bot. Also reject a PR with merge conflicts and wait for the scheduled run. Repeat with the edit branch deleted by hand. Verify Issue state, branch cleanup and release of the author slot.
 - Submit an Issue while the bot is off, enable the bot and run **Sweep map submissions** by hand. Expect a PR. Submit a second Issue from the same author and expect one reply about the limit, not repeated by later runs. Close the first PR and expect the next sweep to open a PR for the second Issue.
 

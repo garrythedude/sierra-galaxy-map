@@ -1,22 +1,21 @@
-name: Finish rejected submissions
+name: Sweep map submissions
 
-# Closing a pull request with merge conflicts does not start Map PR closed. Keep the schedule
-# in its own file. GitHub disables the whole file after 60 days without repository activity.
+# Closing a pull request with merge conflicts does not start Map PR closed, and an Issue can be
+# missed while the bot is off. Keep the schedule in its own file. GitHub disables the whole file
+# after 60 days without repository activity.
 on:
   schedule:
     - cron: '37 * * * *'
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
-  sweep:
-    name: Close issues and remove branches
+  validate:
+    name: Validate waiting submissions
     if: vars.MAP_BOT_ENABLED == 'true'
-    concurrency:
-      group: map-submission-writes
-      queue: max
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: read
@@ -26,7 +25,30 @@ jobs:
         with:
           ref: refs/heads/main
           persist-credentials: false
+      - run: node tools/map-workflow.js validate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  sweep:
+    name: Finish rejected and publish missed submissions
+    needs: validate
+    concurrency:
+      group: map-submission-writes
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
       - run: node tools/map-workflow.js publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MAP_BOT_TOKEN: ${{ secrets.MAP_BOT_TOKEN }}
+          MAP_AUTO_MERGE: ${{ vars.MAP_AUTO_MERGE }}

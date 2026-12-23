@@ -183,7 +183,7 @@ test('Sierra tag list supplies tag keys and default text', async () => {
 });
 
 test('closed PRs and open issues are listed past the first page, without PRs among the issues', async () => {
-  const items = Array.from({ length: 101 }, (_, i) => ({ number: i + 1, ...(i % 2 ? { pull_request: {} } : {}) }));
+  const items = Array.from({ length: 101 }, (_, i) => ({ number: i + 1, comments: i % 4, body: i % 3 ? 'Text ' + i : null, ...(i % 2 ? { pull_request: {} } : {}) }));
   const urls = [];
   const api = github({ request: async url => {
     urls.push(url.split(REPO)[1]);
@@ -191,17 +191,19 @@ test('closed PRs and open issues are listed past the first page, without PRs amo
     return ok(items.slice((page - 1) * 100, page * 100));
   } });
   assert.equal((await api.closed()).length, 101);
-  assert.deepEqual([...await api.openIssues()], items.filter(i => !i.pull_request).map(i => i.number));
+  assert.deepEqual([...await api.openIssues()], items.filter(i => !i.pull_request).map(i => [i.number, { body: i.body || '', comments: i.comments }]));
   assert.deepEqual(urls, [1, 2].map(p => '/pulls?state=closed&base=main&per_page=100&page=' + p)
     .concat([1, 2].map(p => '/issues?state=open&per_page=100&page=' + p)));
 });
 
-test('a schedule event without a payload runs the sweep through the entrypoint', async t => {
+for (const name of ['schedule', 'workflow_dispatch']) test(`a ${name} event runs the sweep through the entrypoint`, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'map-bot-'));
   t.after(() => fs.rmSync(dir, { recursive: true }));
   const file = path.join(dir, 'event.json');
-  fs.writeFileSync(file, '{}');
   const repo = { full_name: REPO }, writes = [];
+  // GitHub documents no payload for schedule.
+  fs.writeFileSync(file, JSON.stringify(name === 'schedule' ? {} : { repository: repo, ref: 'refs/heads/main', inputs: null }));
+  let refreshed = 0;
   const pr = { number: 4, state: 'closed', merged_at: null, user: { id: BOT_ID },
     head: { repo, ref: 'edit/3', sha: head }, base: { repo, ref: 'main', sha: main } };
   const issue = { number: 3, state: 'OPEN', body: '', author: { login: 'writer', databaseId: 33 } };
@@ -215,21 +217,46 @@ test('a schedule event without a payload runs the sweep through the entrypoint',
     if (method !== 'GET') { writes.push([method, route, body && JSON.parse(body)]); return new Response(null, { status: 204 }); }
     if (route === '/user') return ok({ id: BOT_ID });
     if (route === '/git/matching-refs/heads/edit/') return ok(refs);
+    if (route.startsWith('/pulls?state=open&')) { refreshed++; return ok([]); }
     if (route.startsWith('/pulls?state=closed&')) return ok([pr]);
     if (route.startsWith('/issues?state=open&')) return ok([{ number: 3 }]);
     if (route.endsWith(':edit/3')) return ok([pr]);
     if (route === '/pulls/4') return ok({ ...pr, merged: false });
     if (route === '/git/ref/heads/edit/3') return ok({ object: { sha: head } });
     if (route === '/commits/' + head) return ok({ author: { id: BOT_ID }, commit: {
-      message: 'Update\n\nGalaxy-Map: 3 33 ' + main + ' ' + 'a'.repeat(64) } });
+      message: 'Update\n\nGalaxy-Map: 3 33 ' + main + ' ' + 'a'.repeat(64) + ' ' + 'b'.repeat(64) } });
     throw new Error('Unexpected request ' + method + ' ' + route);
   });
-  const env = { GITHUB_EVENT_PATH: file, GITHUB_EVENT_NAME: 'schedule', GITHUB_REPOSITORY: REPO,
+  const env = { GITHUB_EVENT_PATH: file, GITHUB_EVENT_NAME: name, GITHUB_REPOSITORY: REPO,
     GITHUB_TOKEN: 'job', MAP_BOT_TOKEN: 'machine' };
   await entrypoint('validate', env);
   await assert.rejects(entrypoint('publish', { ...env, GITHUB_REPOSITORY: 'fork/map' }), /Unexpected repository/);
-  await assert.rejects(entrypoint('publish', { ...env, GITHUB_EVENT_NAME: 'issues' }), /Unexpected repository/);
+  if (name === 'schedule') await assert.rejects(entrypoint('publish', { ...env, GITHUB_EVENT_NAME: 'issues' }), /Unexpected repository/);
   assert.deepEqual(writes, []);
+  assert.equal(refreshed, name === 'schedule' ? 0 : 1);
   await entrypoint('publish', env);
   assert.deepEqual(writes, [['PATCH', '/issues/3', { state: 'closed' }], ['DELETE', '/git/refs/heads/edit/3', undefined]]);
+});
+
+test('wiki errors stop a submission, links already broken on main and an unavailable wiki do not', async t => {
+  const warnings = [], base = structuredClone(col), next = structuredClone(col);
+  t.mock.method(console, 'warn', text => warnings.push(text));
+  base.systems[0].wiki = next.systems[0].wiki = 'Gone\n::error::##[error]text';
+  let down = false;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (down) throw new Error('remote\ntext');
+    const titles = new URL(url).searchParams.get('titles').split('|');
+    return ok({ query: { pages: titles.map(title => ({ title, missing: true })) } });
+  });
+  const api = github({ request: async () => assert.fail('Unexpected GitHub request') });
+  await api.wiki(next, base);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /^Wiki warnings \(1\)\. .*a-centauri/);
+  assert.doesNotMatch(warnings[0], /[\r\n]|##\[/);
+  next.systems[1].wiki = 'Missing';
+  await assert.rejects(api.wiki(next, base), /sol.*Missing/);
+  down = true;
+  warnings.length = 0;
+  await api.wiki(next, base);
+  assert.deepEqual(warnings, ['Wiki unavailable. Link checks skipped.']);
 });

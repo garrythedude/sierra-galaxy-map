@@ -1,0 +1,27 @@
+name: Check wiki links
+
+# Other checks report a broken link only as a warning unless the change itself added it. This one checks every link
+# on the map. A failure means that an article was renamed or removed: fix the links listed in the log. GitHub notifies
+# whoever last edited the schedule. An unreachable wiki does not fail the check.
+# Keep the schedule in its own file. GitHub disables the whole file after 60 days without repository activity.
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  links:
+    name: All wiki links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/check.js --wiki

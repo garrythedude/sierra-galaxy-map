@@ -4,6 +4,7 @@
 
 const { createHash } = require('node:crypto');
 const { MapData, readData, checkWiki } = require('./lib.js');
+const { record, sameEdit } = require('./bot.js');
 
 const REPO = 'garrythedude/sierra-galaxy-map';
 const OWNER_ID = 36139218;
@@ -133,6 +134,21 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
       throw e;
     }
   }
+  async function commitInfo(id) {
+    const entry = await commitData(id);
+    return { message: entry.commit.message, authorId: entry.author?.id };
+  }
+  // An approval belongs to an edit. It also covers later commits by the bot that only merge main.
+  async function covers(approved, head) {
+    if (!approved || approved === head) return !!approved; // GitHub may omit the commit of a review
+    let info;
+    try { info = await commitInfo(approved); }
+    catch (e) {
+      if (e.status === 404 || e.status === 422) return false; // GitHub answers 422 for an unknown SHA
+      throw e;
+    }
+    return sameEdit(record(info, BOT_ID), record(await commitInfo(head), BOT_ID));
+  }
   return {
     write, schema, tags, ownerId: OWNER_ID, botId: BOT_ID, repo: REPO,
     main, branch, read, matches, commit, ancestor,
@@ -147,10 +163,7 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
       const editorId = item.editor ? item.editor.databaseId ?? null : item.lastEditedAt ? null : user.id;
       return { number: n, state: item.state.toLowerCase(), body: item.body, user, editorId };
     },
-    async commitInfo(id) {
-      const entry = await commitData(id);
-      return { message: entry.commit.message, authorId: entry.author?.id };
-    },
+    commitInfo,
     pull: n => get('/pulls/' + number(n)),
     pullsForCommit: id => list('/commits/' + sha(id) + '/pulls'),
     async find(n) {
@@ -163,8 +176,9 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
       return items.filter(pr => pr.user?.id === BOT_ID && pr.head.repo?.full_name === REPO && /^edit\/[1-9]\d*$/.test(pr.head.ref));
     },
     closed: () => list('/pulls?state=closed&base=main'),
-    // GitHub lists pull requests as issues too.
-    openIssues: async () => new Set((await list('/issues?state=open')).filter(i => !i.pull_request).map(i => i.number)),
+    // By issue number. GitHub lists pull requests as issues too.
+    openIssues: async () => new Map((await list('/issues?state=open')).filter(i => !i.pull_request)
+      .map(i => [i.number, { body: i.body || '', comments: i.comments }])),
     // Tips of the remaining edit branches. This endpoint returns every match and ignores page parameters.
     async tips() {
       const found = new Map();
@@ -174,10 +188,15 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
       }
       return found;
     },
-    async wiki(col) {
-      const result = await checkWiki(col, schema);
-      if (result.warnings.length) console.warn('Wiki unavailable. Link checks skipped.');
-      if (result.errors.length) throw new Error(MapData.format(result.errors[0]));
+    async wiki(col, base) {
+      const { errors, warnings, unreachable } = await checkWiki(col, schema, base);
+      if (unreachable) console.warn('Wiki unavailable. Link checks skipped.');
+      else if (warnings.length) {
+        // Titles are free text. Keep line breaks and workflow commands out of the log.
+        const text = warnings.slice(0, 5).map(w => MapData.format(w).replace(/[^\p{L}\p{M}\p{N} _.,:'"()/·-]+/gu, ' ')).join('; ');
+        console.warn(`Wiki warnings (${warnings.length}). ${text.slice(0, 1000)}`);
+      }
+      if (errors.length) throw new Error(MapData.format(errors[0]));
     },
     create: (n, title, body) => post('/pulls', { title, body, base: 'main', head: edit(n) }),
     update: (n, title, body) => post('/pulls/' + number(n), { title, body }, 'PATCH'),
@@ -194,13 +213,13 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
     },
     async status(id, state, description, pr) {
       if (!statuses || !token) throw new Error('Status updates are disabled');
-      // CODEOWNERS requests the review. Check its author and exact revision here so that
+      // CODEOWNERS requests the review. Check its author and the approved edit here so that
       // owner-authored PRs can still pass without the owner having to approve their own work.
       if (state === 'success' && pr) {
         if (pr.head.sha !== id || pr.user.id !== BOT_ID) throw new Error('Unexpected review target');
         const reviews = await list('/pulls/' + number(pr.number) + '/reviews');
         const decision = reviews.findLast(r => r.user?.id === OWNER_ID && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state));
-        if (decision?.state !== 'APPROVED' || decision.commit_id !== id) {
+        if (decision?.state !== 'APPROVED' || !await covers(decision.commit_id, id)) {
           state = 'pending';
           description = 'Waiting for garrythedude to approve this revision';
         }
@@ -216,7 +235,7 @@ function github({ token, botToken, statuses = false, autoMerge = false, tags, re
         try { await post(path + '/' + number(review.id) + '/dismissals', { message: 'Map submission changed. Please review again.' }, 'PUT'); }
         catch (e) {
           // Branch protection can reserve dismissals for administrators. status() still
-          // ignores this approval because the next revision has another commit SHA.
+          // ignores this approval because the next revision records another edit.
           if (e.status !== 403) throw e;
           console.warn('Not allowed to dismiss the previous approval. It does not apply to the new revision.');
           return;

@@ -1,6 +1,7 @@
 # Builds the site from data/*.json and the sources (node tools/build.js) and publishes dist/ to GitHub Pages.
 # Needs Settings → Pages → Build and deployment → Source: "GitHub Actions".
 # A build with errors in the data publishes nothing: the site keeps its last version.
+# The editor accepts submissions only when MAP_BOT_ENABLED was 'true' at build time: run this again after changing it.
 name: Site
 
 on:
@@ -32,6 +33,8 @@ jobs:
         run: node tools/check.js
       - name: Build
         run: node tools/build.js
+        env:
+          MAP_BOT_ENABLED: ${{ vars.MAP_BOT_ENABLED }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

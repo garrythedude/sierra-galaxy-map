@@ -128,7 +128,8 @@
       const q = new URLSearchParams({ action: 'query', titles: batch.join('|'), redirects: '1', format: 'json', formatversion: '2', origin: '*' });
       const r = await fetchFn(`${api}?${q}`);
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      const j = (await r.json()).query || {};
+      const j = (await r.json()).query;
+      if (!j) throw new Error('no query in the answer'); // an API error comes with HTTP 200: not a reason to call every article missing
       const norm = new Map((j.normalized || []).map(n => [n.from, n.to]));
       const redir = new Map((j.redirects || []).map(n => [n.from, n.to]));
       const byTitle = new Map((j.pages || []).map(p => [p.title, p]));
@@ -147,29 +148,41 @@
     return to.replace(/ /g, '_') + (rest.length ? '#' + rest.join('#') : '');
   }
 
-  // Checks every link in the data. Resolves to { errors, warnings } in the format of validate(): no article, or a
-  // redirect (the real title is written instead), is an error; an unreachable wiki is one warning, not an error:
-  // a check should not fail on that
-  async function checkWiki(col, schema, fetchFn = fetch) {
+  // Which links were on the map before: a test for a link of wikiLinks(), true when the same object (collection and
+  // id) had the same title in `base`. Neither its place in the object nor a world's name matters: worlds get
+  // reordered and renamed. A renamed or removed article must not block the changes of somebody who never touched
+  // its link, so such a link is a warning where a new or changed one is an error
+  function wikiKept(base, schema) {
+    const key = l => JSON.stringify([l.name, l.id, l.title]);
+    const was = new Set(wikiLinks(base, schema).map(key));
+    return l => was.has(key(l));
+  }
+
+  // Checks every link in the data. Resolves to { errors, warnings, unreachable }, the messages in the format of
+  // validate(): no article, or a redirect (the real title is written instead), is an error, or a warning when `base`
+  // (the collections the changes started from) had that link already; an unreachable wiki is one warning, not an
+  // error: a check should not fail on that
+  async function checkWiki(col, schema, fetchFn = fetch, base = null) {
     const links = wikiLinks(col, schema), errors = [], warnings = [];
+    const kept = base ? wikiKept(base, schema) : () => false;
     let found;
     try {
       found = await wikiPages(links.map(l => wikiPage(l.title)), schema, fetchFn);
     } catch (e) {
       warnings.push({ file: '', id: '', field: '', msg: `the wiki ${schema.map.wikiHost} is unreachable (${e.message}): links not checked`, ru: `вики ${schema.map.wikiHost} недоступна (${e.message}): ссылки не проверены` });
-      return { errors, warnings };
+      return { errors, warnings, unreachable: true };
     }
     for (const l of links) {
       const f = found.get(wikiPage(l.title));
       if (!f) continue;
-      const w = { file: l.file, id: l.id, field: l.field };
-      if (f.missing) errors.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `статьи «${l.title}» на вики нет` }));
+      const w = { file: l.file, id: l.id, field: l.field }, list = kept(l) ? warnings : errors;
+      if (f.missing) list.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `статьи «${l.title}» на вики нет` }));
       else if (f.to) {
         const real = wikiRedirected(l.title, f.to);
-        errors.push(Object.assign(w, { msg: `"${l.title}" is a redirect; write the real title "${real}"`, ru: `«${l.title}» — перенаправление, пишите настоящее название «${real}»` }));
+        list.push(Object.assign(w, { msg: `"${l.title}" is a redirect; write the real title "${real}"`, ru: `«${l.title}» — перенаправление, пишите настоящее название «${real}»` }));
       }
     }
-    return { errors, warnings };
+    return { errors, warnings, unreachable: false };
   }
 
   // ---------- files <-> collections ----------
@@ -665,7 +678,7 @@
 
   return {
     COLLECTIONS, FILES, cleanText, normalizeWiki, wikiUrl, fromFiles, canonical, toFiles, territoryRings, assemble,
-    validate, validateFields, format, load, markerKind, upgrade, wikiLinks, wikiPage, wikiPages, wikiRedirected, checkWiki, keyOf, diff, len,
+    validate, validateFields, format, load, markerKind, upgrade, wikiLinks, wikiPage, wikiPages, wikiRedirected, wikiKept, checkWiki, keyOf, diff, len,
     ringChanges,
   };
 });

@@ -1,27 +1,51 @@
 #!/usr/bin/env node
 /* Checks the map's data: data/*.json against data/schema.json (fields, limits, ids, gateways, frontiers, geometry)
    and that every file is written in its stable form.
-   usage: node tools/check.js [--fix] [--wiki] [--draft FILE [--apply]]
+   usage: node tools/check.js [--fix] [--wiki [--base REF]] [--draft FILE [--apply]]
      --fix    rewrite the files in their stable form (key order, sorting, layout); the data itself is not changed
      --wiki   also ask the wiki whether every linked article exists (an unreachable wiki is only a warning)
+     --base   with --wiki: compare with data/ at this git ref (e.g. main); a broken link it had already is a warning
      --draft  check the data of a draft exported by the editor (a .json file) instead of data/
      --apply  with --draft: when its data has no errors, write it into data/ in the stable form
    Exit code 1 when there are errors. */
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { DATA, readData, checkWiki, MapData } = require('./lib.js');
+const { execFileSync } = require('child_process');
+const { ROOT, DATA, readData, checkWiki, MapData } = require('./lib.js');
+
+// the collections of data/*.json as they are at a git ref; throws when they cannot be read
+function readRef(ref, schema) {
+  const values = {};
+  for (const f of MapData.FILES) {
+    const name = `${ref}:data/${f}`;
+    let text;
+    try {
+      text = execFileSync('git', ['show', name], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) { throw new Error(`${name}: ${String(e.stderr || '').trim() || e.message}`); }
+    try { values[f] = JSON.parse(text); } catch (e) { throw new Error(`${name}: not valid JSON: ${e.message}`); }
+  }
+  const col = MapData.fromFiles(values, schema);
+  for (const name of MapData.COLLECTIONS) if (!Array.isArray(col[name])) throw new Error(`${ref}:data/${schema.files[name].file}: no list of ${name}`);
+  return col;
+}
 
 async function main(argv) {
-  const usage = 'usage: node tools/check.js [--fix] [--wiki] [--draft FILE [--apply]]';
+  const usage = 'usage: node tools/check.js [--fix] [--wiki [--base REF]] [--draft FILE [--apply]]';
   const di = argv.indexOf('--draft'), draftFile = di >= 0 ? argv[di + 1] : null;
-  const rest = di < 0 ? argv : argv.filter((a, i) => i !== di && i !== di + 1);
+  const bi = argv.indexOf('--base'), baseRef = bi >= 0 ? argv[bi + 1] : null;
+  const rest = argv.filter((a, i) => !(di >= 0 && (i === di || i === di + 1)) && !(bi >= 0 && (i === bi || i === bi + 1)));
   const unknown = rest.filter(a => !['--fix', '--wiki', '--apply'].includes(a));
+  if (bi >= 0 && (!baseRef || baseRef.startsWith('-') || !rest.includes('--wiki'))) { console.error(usage); return 2; }
   if (unknown.length || (di >= 0 && !draftFile) || (argv.includes('--apply') && !draftFile) || (draftFile && argv.includes('--fix'))) { console.error(usage); return 2; }
   const fix = argv.includes('--fix'), wiki = argv.includes('--wiki'), apply = argv.includes('--apply');
   let data;
   try { data = readData(); } catch (e) { console.error('error: ' + e.message); return 1; }
   let { schema, col, texts } = data;
+  let base = null;
+  if (baseRef) {
+    try { base = readRef(baseRef, schema); } catch (e) { console.error('error: --base: ' + e.message); return 1; }
+  }
   let upgraded = false;
   if (draftFile) {
     // a draft from the editor's «Экспорт»: { format, version, data: { 'factions.json': value, ... }, ... }
@@ -53,7 +77,7 @@ async function main(argv) {
     }
   }
   if (wiki) {
-    const w = await checkWiki(col, schema);
+    const w = await checkWiki(col, schema, base);
     errors.push(...w.errors);
     warnings.push(...w.warnings);
   }

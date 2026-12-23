@@ -24,10 +24,11 @@ function readData(dir = DATA) {
 }
 
 // Asks the wiki's API whether every linked article exists (js/data.js does the work, here with a user agent and a
-// timeout). Resolves to { errors, warnings } in the format of MapData.validate; an unreachable wiki is a warning.
-function checkWiki(col, schema) {
+// timeout). Resolves to { errors, warnings, unreachable }, the messages in the format of MapData.validate. With `base`
+// (collections) a broken link it had already is a warning. An unreachable wiki is a warning too.
+function checkWiki(col, schema, base) {
   const get = url => fetch(url, { headers: { 'user-agent': 'sierra-galaxy-map-check' }, redirect: 'error', signal: AbortSignal.timeout(20000) });
-  return MapData.checkWiki(col, schema, get);
+  return MapData.checkWiki(col, schema, get, base);
 }
 
 module.exports = { ROOT, DATA, readData, checkWiki, MapData };

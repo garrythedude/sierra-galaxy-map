@@ -35,7 +35,7 @@ function fixture() {
     open: async () => copy(Object.values(prs).filter(p => p.state === 'open')),
     // The list endpoint has merged_at but not merged.
     closed: async () => copy(Object.values(prs).filter(p => p.state === 'closed').map(({ merged, ...p }) => p)),
-    openIssues: async () => new Set(Object.values(issues).filter(i => i.state === 'open').map(i => i.number)),
+    openIssues: async () => new Map(Object.values(issues).filter(i => i.state === 'open').map(i => [i.number, { body: i.body, comments: comments.filter(c => c.n === i.number).length }])),
     tips: async () => new Map(Object.entries(branches).map(([n, head]) => [Number(n), head])),
     ancestor: async (old, current) => (old === base || old === main) && current === main,
     wiki: async () => {}, matches: async (_, head, data) => JSON.stringify(data) === JSON.stringify(col[head]),
@@ -77,14 +77,15 @@ function fixture() {
   };
   const send = (n = 3, action = 'edited', senderId = issues[n].editorId) =>
     run('issues', { repository, issue: copy(issues[n]), action, sender: { id: senderId } }, api);
-  const refresh = data => {
-    if (data) { main = 'b'.repeat(40); col[main] = data; }
+  const refresh = (data, sha = 'b'.repeat(40)) => {
+    if (data) { main = sha; col[main] = data; }
     return run('push', { repository, ref: 'refs/heads/main' }, api);
   };
   // A closed PR with merge conflicts sends no event.
   const closeSilently = (n, merged = false) =>
     Object.assign(pr(n), { state: 'closed', merged, merged_at: merged ? '2026-12-01T10:30:00Z' : null });
   const sweep = () => run('schedule', { repository, schedule: '37 * * * *' }, api);
+  const dispatch = () => run('workflow_dispatch', { repository, ref: 'refs/heads/main', inputs: null }, api);
   const close = async merged => {
     closeSilently(3, merged);
     await run('workflow_run', { repository, action: 'completed', workflow_run: {
@@ -92,7 +93,41 @@ function fixture() {
       head_branch: 'edit/3', head_sha: pr(3).head.sha, pull_requests: [],
     } }, api);
   };
-  return { api, issues, pr, prs, branches, commits, statuses, comments, dismissed, enabled, col, send, submit, refresh, close, closeSilently, sweep };
+  return { api, issues, pr, prs, branches, commits, statuses, comments, dismissed, enabled, col, send, submit, refresh, close, closeSilently, sweep, dispatch };
+}
+
+// Reviews, statuses and comments through the real transport. Each call is a separate job, so nothing stays cached.
+function live(f) {
+  const l = { reviews: [], posted: {}, replies: [], dismissCode: 200 };
+  const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
+  const request = async (url, { method, body }) => {
+    const [, kind, key, sub, id] = url.split('sierra-galaxy-map')[1].split('?')[0].split('/');
+    const data = body && JSON.parse(body);
+    if (kind === 'commits') {
+      const c = f.commits[key];
+      return c ? json({ author: { id: c.authorId }, commit: { message: c.message } }) : json({}, l.missingCode || 422);
+    }
+    if (kind === 'statuses') { l.posted[key] = data.state; return json({}); }
+    if (kind === 'issues' && sub === 'comments') {
+      if (method === 'GET') return json(l.replies.filter(c => c.n === Number(key)));
+      l.replies.push({ n: Number(key), user: { id: f.api.botId }, body: data.body });
+      return json({});
+    }
+    assert.equal(kind + '/' + sub, 'pulls/reviews');
+    if (method === 'GET') return json(l.reviews);
+    if (l.dismissCode === 200) l.reviews.find(r => r.id === Number(id)).state = 'DISMISSED';
+    return json({}, l.dismissCode);
+  };
+  const job = () => github({ token: 'job', botToken: 'machine', statuses: true, request });
+  f.api.botId = job().botId;
+  for (const name of ['status', 'dismiss', 'comment']) f.api[name] = (...args) => job()[name](...args);
+  l.review = (state = 'APPROVED', commit_id = f.branches[3]) =>
+    l.reviews.push({ id: l.reviews.length + 1, user: { id: OWNER_ID }, state, commit_id });
+  l.check = async () => {
+    await f.api.status(f.branches[3], 'success', 'Verified', f.pr(3));
+    return l.posted[f.branches[3]];
+  };
+  return l;
 }
 
 test('ordinary issues are ignored, malformed blocks fail closed, prose and attachments stay in the issue', async () => {
@@ -390,6 +425,10 @@ test('a forbidden dismissal does not stop an update, and the old approval never 
   let code = 500;
   const real = github({ token: 'job', botToken: 'machine', statuses: true, request: async (url, { method, body }) => {
     if (method === 'PUT') return new Response('{"message":"remote text"}', { status: code });
+    if (url.includes('/commits/')) {
+      const { authorId, message } = f.commits[url.split('/').pop()];
+      return new Response(JSON.stringify({ author: { id: authorId }, commit: { message } }));
+    }
     if (method === 'GET') return new Response(JSON.stringify(reviews));
     posted[url.split('/').pop()] = JSON.parse(body).state;
     return new Response('{}');
@@ -432,11 +471,10 @@ test('a schedule or main push finishes a PR closed without an event', async () =
   }
 });
 
-test('the sweep leaves open, merged, forged and unpublished branches alone, and stops if a PR changes', async () => {
+test('the sweep leaves open, merged and forged branches alone, and stops if a PR changes', async () => {
   const cases = {
     open: () => {},
     merged: f => f.closeSilently(3, true),
-    unpublished: f => { delete f.prs[103]; },
     forged: f => { f.closeSilently(3).user.id = 99; },
     changed: f => {
       f.closeSilently(3);
@@ -461,7 +499,8 @@ test('the sweep leaves open, merged, forged and unpublished branches alone, and 
     assert.equal(f.issues[3].state, 'open', name);
     assert.equal(f.branches[3], branch, name);
     assert.equal(f.comments.length, comments, name);
-    assert.equal(lookups, ['changed', 'reopened'].includes(name) ? 1 : 0, name);
+    // The search for issues without a PR looks up those whose PR is not open.
+    assert.equal(lookups, { open: 0, reopened: 1, merged: 1, forged: 1, changed: 2 }[name], name);
   }
 });
 
@@ -546,4 +585,277 @@ test('push failures name each issue even when they share an error, and never quo
     return true;
   });
   assert.deepEqual(report(error), ['Map workflow failed. Malformed JSON']);
+});
+
+test('an approval survives merging main while the edit stays the same', async () => {
+  for (const [i, field] of [[1, 'desc'], [0, 'ru']]) {
+    const f = fixture(), l = live(f);
+    await f.submit(block('Submitted'));
+    const approved = f.branches[3];
+    assert.equal(l.posted[approved], 'pending');
+    l.review();
+    let upstream = original;
+    for (const sha of ['b', 'c']) {
+      upstream = copy(upstream);
+      upstream.systems[i][field] = 'Upstream ' + sha;
+      const before = f.branches[3];
+      await f.refresh(upstream, sha.repeat(40));
+      const head = f.branches[3];
+      assert.notEqual(head, before);
+      assert.equal(f.col[head].systems[i][field], 'Upstream ' + sha);
+      assert.equal(l.reviews[0].state, 'APPROVED');
+      assert.equal(l.posted[head], 'success');
+      await verify(f.pr(3), f.api);
+    }
+  }
+});
+
+test('a changelog edit or a smaller set of changes needs a new approval', async () => {
+  const f = fixture(), l = live(f);
+  const col = changed('Submitted');
+  col.systems[0].ru = 'Подпись';
+  const request = (head, title) => S.encode(S.create(original, col, base, { ...normal, title }, schema, head));
+  await f.submit(request(null, 'First'));
+  l.review();
+  assert.equal(await l.check(), 'success');
+  f.issues[3].body = request(f.branches[3], 'Second');
+  await f.send();
+  assert.equal(l.reviews[0].state, 'DISMISSED');
+  assert.equal(l.posted[f.branches[3]], 'pending');
+  l.review();
+  assert.equal(await l.check(), 'success');
+  const upstream = copy(original);
+  upstream.systems[0].ru = 'Подпись';
+  await f.refresh(upstream);
+  assert.equal(l.reviews[1].state, 'DISMISSED');
+  assert.equal(l.posted[f.branches[3]], 'pending');
+  await verify(f.pr(3), f.api);
+});
+
+test('a new faction needs another approval if the legend around it changes', async () => {
+  const add = (col, id) => ({ ...col, factions: [...col.factions, { ...col.factions[0], id, name: id }] });
+  const f = fixture(), l = live(f);
+  await f.submit(S.encode(S.create(original, add(original, 'submitted'), base, normal, schema)));
+  l.review();
+  assert.equal(await l.check(), 'success');
+  await f.refresh(add(original, 'upstream'));
+  assert.equal(l.reviews[0].state, 'DISMISSED');
+  assert.equal(l.posted[f.branches[3]], 'pending');
+});
+
+test('an approval that could not be dismissed does not cover the revision after a refresh', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const f = fixture(), l = live(f);
+  l.dismissCode = 403;
+  await f.submit(block('First'));
+  l.review();
+  f.issues[3].body = block('Second', f.branches[3]);
+  await f.send();
+  const upstream = copy(original);
+  upstream.systems[1].desc = 'Upstream';
+  await f.refresh(upstream);
+  assert.equal(l.reviews[0].state, 'APPROVED');
+  assert.equal(Object.keys(f.commits).length, 3);
+  assert.equal(l.posted[f.branches[3]], 'pending');
+});
+
+test('only an unblocked owner approval of a matching bot commit counts after a refresh', async () => {
+  const f = fixture(), l = live(f);
+  await f.submit(block('Submitted'));
+  const approved = f.branches[3], upstream = copy(original);
+  l.review();
+  upstream.systems[1].desc = 'Upstream';
+  await f.refresh(upstream);
+  assert.equal(await l.check(), 'success');
+  const valid = f.commits[approved], line = /Galaxy-Map: 3 17 (\w+) (\w+) (\w+)/, other = 'f'.repeat(64);
+  for (const forged of [{ authorId: OWNER_ID }, { authorId: undefined }, { message: 'Galaxy-Map: approved' },
+    ...['Galaxy-Map: 4 17 $1 $2 $3', 'Galaxy-Map: 3 18 $1 $2 $3', `Galaxy-Map: 3 17 $1 ${other} $3`,
+      `Galaxy-Map: 3 17 $1 $2 ${other}`, 'Galaxy-Map: 3 17 $1 $2'].map(to => ({ message: valid.message.replace(line, to) }))]) {
+    f.commits[approved] = { ...valid, ...forged };
+    assert.equal(await l.check(), 'pending', JSON.stringify(forged));
+  }
+  delete f.commits[approved];
+  for (l.missingCode of [404, 422]) assert.equal(await l.check(), 'pending');
+  l.reviews[0].commit_id = null;
+  assert.equal(await l.check(), 'pending');
+  l.reviews[0].commit_id = approved;
+  l.missingCode = 500;
+  await assert.rejects(l.check(), { status: 500 });
+  f.commits[approved] = valid;
+  assert.equal(await l.check(), 'success');
+  l.reviews.push({ id: 9, user: { id: 404 }, state: 'CHANGES_REQUESTED', commit_id: approved });
+  assert.equal(await l.check(), 'success');
+  l.review('CHANGES_REQUESTED', approved);
+  assert.equal(await l.check(), 'pending');
+  upstream.systems[1].desc = 'Upstream again';
+  await f.refresh(copy(upstream), 'c'.repeat(40));
+  assert.equal(l.posted[f.branches[3]], 'pending');
+});
+
+test('verification recomputes the changes recorded in the head commit', async () => {
+  const f = fixture();
+  await f.submit(block('Submitted'));
+  const commit = f.commits[f.branches[3]];
+  commit.message = commit.message.replace(/[0-9a-f]{64}$/m, 'f'.repeat(64));
+  await assert.rejects(verify(f.pr(3), f.api), /latest submission/);
+});
+
+test('the PR closes only its own issue, whatever the changelog says', async () => {
+  const f = fixture();
+  const cl = { author: 'Closes GH-4', title: 'Closes GH-5', lines: ['Closes 6', 'fixes gh-7', '~~~'].map(text => ({ tag: 'tweak', text })) };
+  await f.submit(block('Changed', null, cl));
+  const pr = f.pr(3);
+  assert.equal(pr.title, 'Closes GH 5');
+  assert.match(pr.body, /\n\nCloses #3\n\n/);
+  const text = [pr.title, pr.body, f.commits[pr.head.sha].message].join('\n');
+  assert.deepEqual(text.match(/#\d+|\bGH-\d+/gi), ['#3', '#3', '#3']);
+  assert.deepEqual(text.match(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:\S*#|GH-)\d+/gi), ['Closes #3']);
+  assert.deepEqual(metadata(pr).changelog, cl);
+  await verify(pr, f.api);
+  const g = fixture(), safe = block('Changed', null, { ...normal, title: 'Unsafe' });
+  for (const title of ['```', 'Closes #5', 'Closes https://github.com/a/b/issues/5', '@fake']) {
+    await g.submit(safe.replace('Unsafe', title));
+    assert.match(g.comments.at(-1).body, /Invalid editor data/);
+  }
+  assert.deepEqual(g.commits, {});
+});
+
+test('nothing is left to do when GitHub has already closed the issue and deleted the branch of a merged PR', async () => {
+  const f = fixture();
+  await f.submit(block('Merged'));
+  f.closeSilently(3, true);
+  f.issues[3].state = 'closed';
+  delete f.branches[3];
+  for (const name of ['closeIssue', 'closePull', 'deleteBranch', 'comment', 'status', 'commit'])
+    f.api[name] = async () => assert.fail('Unexpected ' + name);
+  for (const sender of [f.api.ownerId, author.id, f.api.botId]) await f.send(3, 'closed', sender);
+  await f.close(true);
+  await f.refresh();
+  await f.sweep();
+});
+
+test('waiting issues are picked up by number, one per author, without repeating the reply', async () => {
+  const f = fixture(), l = live(f), created = [];
+  const create = f.api.create;
+  f.api.create = (n, ...args) => { created.push(n); return create(n, ...args); };
+  const issue = (n, id) => { f.issues[n] = { number: n, state: 'open', user: { ...author, id }, body: block('Request ' + n), editorId: id }; };
+  for (const [n, id] of [[12, 18], [5, 17], [3, 17]]) issue(n, id);
+  const list = f.api.openIssues;
+  f.api.openIssues = async () => new Map([...await list()].reverse());
+  for (const event of ['sweep', 'sweep', 'refresh', 'dispatch']) await f[event]();
+  assert.deepEqual(created, [3, 12]);
+  const limit = l.replies.filter(c => c.n === 5);
+  assert.equal(limit.length, 1);
+  assert.match(limit[0].body, /one open submission.*#103/);
+  f.closeSilently(3);
+  await f.sweep();
+  assert.deepEqual(created, [3, 12, 5]);
+  assert.equal(f.issues[3].state, 'closed');
+  assert.equal(l.posted[f.branches[5]], 'pending');
+});
+
+test('ordinary issues cost no requests, a closed PR is not submitted again, an unpublished branch is recovered', async () => {
+  const f = fixture();
+  await f.submit(block('Rejected'));
+  f.closeSilently(3, true);
+  f.issues[4] = { ...f.issues[3], number: 4, body: 'How do I use galaxy-map-edit?' };
+  const comments = f.comments.length, looked = [];
+  for (const name of ['find', 'issue']) {
+    const fn = f.api[name];
+    f.api[name] = n => { looked.push([name, n]); return fn(n); };
+  }
+  await f.sweep();
+  assert.deepEqual(looked, [['find', 3]]);
+  assert.equal(f.comments.length, comments);
+  const head = f.branches[3];
+  delete f.prs[103];
+  await f.sweep();
+  assert.equal(f.pr(3).head.sha, head);
+  assert.equal(Object.keys(f.commits).length, 1);
+  await verify(f.pr(3), f.api);
+});
+
+test('one failing waiting issue does not stop the others, and a read-only job writes nothing', async () => {
+  const f = fixture();
+  for (const n of [3, 4, 5]) f.issues[n] = { number: n, state: 'open', user: { ...author, id: n + 10 }, body: block('Request ' + n), editorId: n + 10 };
+  f.issues[5].body = f.issues[5].body.replace('"version"', '"extra":1,"version"');
+  f.api.write = false;
+  let checked = 0;
+  f.api.wiki = async () => { checked++; };
+  for (const name of ['commit', 'create', 'comment', 'status']) {
+    const fn = f.api[name];
+    f.api[name] = (...args) => { assert.ok(f.api.write, name); return fn(...args); };
+  }
+  for (const event of ['sweep', 'refresh', 'dispatch']) await f[event]();
+  assert.equal(checked, 6);
+  f.api.write = true;
+  const issue = f.api.issue;
+  f.api.issue = async n => { if (n === 3) throw new Error('API down'); return issue(n); };
+  await assert.rejects(f.sweep(), e => {
+    assert.deepEqual(report(e).slice(1), ['- Issue #3. API down']);
+    return true;
+  });
+  assert.equal(f.pr(3), undefined);
+  assert.ok(f.pr(4));
+  assert.match(f.comments.at(-1).body, /Invalid editor data/);
+  f.api.openIssues = async () => { throw new Error('Listing down'); };
+  await assert.rejects(f.sweep(), e => report(e)[1] === '- Listing down');
+});
+
+test('many waiting issues are taken in limited batches, unanswered ones first, and every one gets a turn', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const f = fixture(), all = Array.from({ length: 50 }, (_, i) => i + 1);
+  for (const n of all) {
+    f.issues[n] = { number: n, state: 'open', user: { ...author, id: n + 100 }, body: block('Request ' + n).replace('"version"', '"extra":1,"version"'), editorId: n + 100 };
+  }
+  let looked = [];
+  const find = f.api.find;
+  f.api.find = n => { looked.push(n); return find(n); };
+  const hour = async () => { looked = []; await f.sweep(); t.mock.timers.tick(3600000); return [...new Set(looked)]; };
+  assert.deepEqual(await hour(), all.slice(0, 20));
+  assert.deepEqual(await hour(), all.slice(20, 40));
+  assert.deepEqual((await hour()).filter(n => n > 40), all.slice(40));
+  f.issues[60] = { ...f.issues[1], number: 60 };
+  const turns = await hour();
+  assert.equal(turns.length, 20);
+  assert.ok(turns.includes(60));
+  const seen = new Set();
+  for (let i = 0; i < 3; i++) for (const n of await hour()) seen.add(n);
+  assert.equal(seen.size, 51);
+});
+
+test('a waiting issue that cannot be read does not fail the read-only job', async t => {
+  const f = fixture(), warnings = [];
+  t.mock.method(console, 'warn', text => warnings.push(text));
+  await f.submit(block('Published'));
+  f.issues[4] = { ...f.issues[3], number: 4 };
+  const issue = f.api.issue;
+  f.api.issue = async n => { if (n === 4) throw new SyntaxError('remote text'); return issue(n); };
+  f.api.write = false;
+  for (const event of ['sweep', 'refresh']) await f[event]();
+  assert.deepEqual(warnings, Array(2).fill('Could not check issue #4. The publisher will try again.'));
+  f.api.write = true;
+  await assert.rejects(f.sweep(), AggregateError);
+});
+
+test('a manual run refreshes open submissions like a push, a scheduled one does not', async () => {
+  const f = fixture();
+  await f.submit(block('First'));
+  const head = f.branches[3];
+  f.issues[3].body = block('Edited while the bot was off', head);
+  await f.sweep();
+  assert.equal(f.branches[3], head);
+  await f.dispatch();
+  assert.equal(f.col[f.branches[3]].systems[0].desc, 'Edited while the bot was off');
+  await verify(f.pr(3), f.api);
+});
+
+test('wiki links are compared with the current main', async () => {
+  const f = fixture(), seen = [];
+  f.api.wiki = async (col, current) => { seen.push([col.systems[0].desc, current]); };
+  await f.submit(block('Submitted'));
+  const upstream = copy(original);
+  upstream.systems[1].desc = 'Upstream';
+  await f.refresh(upstream);
+  assert.deepEqual(seen, [['Submitted', original], ['Submitted', upstream]]);
 });

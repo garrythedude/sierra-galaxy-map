@@ -168,7 +168,7 @@
   const stale = msg => Object.assign(new Error('the page and the editor are from different versions: ' + msg), { stale: true });
   // what this editor needs from the page; a page without it is older
   const NEEDS = {
-    MapData: ['load', 'fromFiles', 'toFiles', 'validate', 'assemble', 'diff', 'keyOf', 'upgrade', 'markerKind', 'wikiPages', 'normalizeWiki', 'ringChanges'],
+    MapData: ['load', 'fromFiles', 'toFiles', 'validate', 'assemble', 'diff', 'keyOf', 'upgrade', 'markerKind', 'wikiPages', 'wikiKept', 'normalizeWiki', 'ringChanges'],
     MapShell: ['setData', 'setEditing', 'renderCard', 'source', 'data'],
     map: ['setData', 'moveSystem', 'setTerritoryRings', 'setPress', 'toMap', 'screenOf', 'hitAt'],
     MapGeometry: ['ringsMeet', 'segmentsMeet', 'pointInShape', 'ringLayout', 'frontierMake', 'frontierSplit'],
@@ -209,6 +209,8 @@
     if (v0.errors.length) { started = false; throw stale(`the site's own data fails ${v0.errors.length} checks, e.g. ${MD.format(v0.errors[0])}`); }
     document.body.classList.add('ed-on');
     const siteKey = JSON.stringify(filesOf(site));
+    // the published site takes submissions only while the bot is on (tools/build.js); from the sources, always
+    const canSubmit = !window.MAP_SOURCE || window.MAP_SOURCE.submissions === true;
     const siteSha = GH.sha(window.MAP_SOURCE?.sha) ? window.MAP_SOURCE.sha : null;
 
     // ---------- state ----------
@@ -264,6 +266,14 @@
       return () => {
         if (b !== S.base) { b = S.base; m = Object.fromEntries(MD.COLLECTIONS.map(n => [n, new Map((S.base[n] || []).map(o => [MD.keyOf(n, o), o]))])); }
         return m;
+      };
+    })();
+    // was this link ({ name, id, title }) there when the draft started? Broken, it is then a warning, not an error
+    const wikiKept = (() => {
+      let b = null, kept = null;
+      return l => {
+        if (b !== S.base) { b = S.base; kept = MD.wikiKept(b, schema); }
+        return kept(l);
       };
     })();
     const sysName = id => (ix().sys.get(id) || { name: id }).name;
@@ -646,8 +656,9 @@
         const st = wikiState(l.title);
         if (!st || st.kind === 'bad') continue; // validate() reports those
         const w = { file: l.file, id: l.id, field: l.name === 'systems' && l.world !== undefined ? 'worlds' : l.field, wiki: true };
-        if (st.kind === 'missing') errors.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}статьи «${l.title}» на вики нет` }));
-        else if (st.kind === 'redirect') errors.push(Object.assign(w, { msg: `"${l.title}" is a redirect to "${st.to}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}«${l.title}» — перенаправление, настоящее название «${st.to}»`,
+        const list = wikiKept(l) ? warnings : errors;
+        if (st.kind === 'missing') list.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}статьи «${l.title}» на вики нет` }));
+        else if (st.kind === 'redirect') list.push(Object.assign(w, { msg: `"${l.title}" is a redirect to "${st.to}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}«${l.title}» — перенаправление, настоящее название «${st.to}»`,
           fix: { name: l.name, id: l.id, world: l.world, to: st.to } }));
         else if (st.kind === 'pending' || st.kind === 'down') pending++;
       }
@@ -657,10 +668,9 @@
     // a link typed or pasted in this draft that turns out to be a redirect is replaced by the real title; links the
     // draft started with are left alone (the checks report them)
     function applyRedirects() {
-      const B = baseIx();
       const subs = [];
-      const fixLink = (v, was) => {
-        if (!v || v === was) return v;
+      const fixLink = (name, id, v) => {
+        if (!v || wikiKept({ name, id, title: v })) return v;
         const st = wikiState(v);
         if (st && st.kind === 'redirect') { subs.push([v, st.to]); return st.to; }
         return v;
@@ -668,13 +678,11 @@
       let col = S.col;
       for (const name of ['systems', 'factions', 'territories']) {
         const arr = col[name].map(o => {
-          const b = B[name].get(o.id);
           let n = o;
-          if (o.wiki) { const v = fixLink(o.wiki, b && b.wiki); if (v !== o.wiki) n = patch(n, { wiki: v }); }
+          if (o.wiki) { const v = fixLink(name, o.id, o.wiki); if (v !== o.wiki) n = patch(n, { wiki: v }); }
           if (Array.isArray(o.worlds)) {
             const ws = o.worlds.map(w => {
-              const bw = b && Array.isArray(b.worlds) ? b.worlds.find(x => x.name === w.name) : null;
-              const v = w.wiki ? fixLink(w.wiki, bw && bw.wiki) : w.wiki;
+              const v = fixLink(name, o.id, w.wiki);
               return v !== w.wiki ? patch(w, { wiki: v }) : w;
             });
             if (ws.some((w, i) => w !== o.worlds[i])) n = patch(n, { worlds: ws });
@@ -3115,6 +3123,7 @@
       renderTabs();
       const nErr = issues.errors.length, cl = clIssues();
       status.textContent = '';
+      const off = { disabled: !canSubmit, 'aria-describedby': canSubmit ? null : 'ed-submit-off' };
       const st = nErr ? `Ошибок: ${nErr}` : 'Ошибок нет';
       status.append(
         h('div', { class: 'ed-st-line' },
@@ -3123,10 +3132,12 @@
         h('div', { class: 'ed-st-line' },
           h('button', { type: 'button', class: 'ed-link' + (cl.length ? ' bad' : ' ok'), text: cl.length ? `Чейнджлог: ${cl[0]}` : 'Чейнджлог заполнен', onclick: () => setChangelog(true) }),
           S.pair && h('button', { type: 'button', class: 'ed-link', text: 'Issue #' + S.pair.issue + ' · ПР #' + S.pair.pr, title: 'Вернуться к основному черновику', onclick: mainDraft })),
+        ...(canSubmit ? [] : [h('div', { class: 'ed-note warn', id: 'ed-submit-off' }, 'Заявки временно не принимаются. Черновик можно ',
+          h('button', { type: 'button', class: 'ed-link', text: 'сохранить в файл', onclick: exportFile }), '.')]),
         h('div', { class: 'ed-st-line' },
           h('button', { type: 'button', class: 'ed-link', text: 'Продолжить правки', onclick: () => continueDraft() }),
-          S.pair && h('button', { type: 'button', class: 'ed-link', text: 'Отдельная заявка', onclick: () => submitDraft(null) }),
-          h('button', { type: 'button', class: 'ed-btn primary', text: S.pair ? 'Обновить заявку' : 'Отправить', onclick: () => submitDraft(S.pair) })));
+          S.pair && h('button', { type: 'button', class: 'ed-link', text: 'Отдельная заявка', ...off, onclick: () => submitDraft(null) }),
+          h('button', { type: 'button', class: 'ed-btn primary', text: S.pair ? 'Обновить заявку' : 'Отправить', ...off, onclick: () => submitDraft(S.pair) })));
     }
     function setSaved(ok, msg) {
       savedEl.textContent = ok ? (dirty() ? 'черновик сохранён' : '') : 'черновик не сохранён!';
@@ -3219,8 +3230,9 @@
       el.addEventListener('blur', () => { hist.merge = null; const v = get(); el.value = v == null ? '' : v; el._count(); });
       return { el, count };
     }
-    // a wiki field: a full address or an article's title; stored as the title; its state under it
-    function wikiInput(key, { get, set }) {
+    // a wiki field: a full address or an article's title; stored as the title; its state under it. of(): the object it
+    // belongs to, { name: collection, id }
+    function wikiInput(key, { of, get, set }) {
       const { el, count } = textInput(key, { max: 100, get, set: v => {
         if (v === undefined) return set(undefined, key);
         const r = MD.normalizeWiki(v, schema);
@@ -3232,6 +3244,7 @@
       el.addEventListener('blur', () => { const v = get(); el.value = v == null ? '' : v; });
       const st = h('span', { class: 'ed-wiki-st', 'data-wiki': key });
       st._get = get;
+      st._of = of;
       st._el = el;
       // «Заменить на …»: the real title, one step of undo
       st._fix = to => { hist.merge = null; set(to, key); hist.merge = null; refreshInputs(true); updateWikiUI(); };
@@ -3240,6 +3253,7 @@
     function updateWikiUI() {
       for (const st of panel.querySelectorAll('[data-wiki]')) {
         const v = st._get(), s = wikiState(v);
+        const kept = !!s && wikiKept({ ...st._of(), title: v }); // broken before this draft: marked as a warning
         st.textContent = '';
         st.className = 'ed-wiki-st';
         st._el.classList.remove('bad');
@@ -3249,10 +3263,11 @@
         else if (s.kind === 'down') {
           st.append('вики недоступна — не проверено ', h('button', { type: 'button', class: 'ed-link', text: 'проверить снова', onclick: e => { e.preventDefault(); wikiRetry(); } }));
           st.classList.add('warn');
-        } else if (s.kind === 'missing') { st.textContent = '✗ такой статьи на вики нет'; st.classList.add('bad'); st._el.classList.add('bad'); }
+        } else if (s.kind === 'missing' && kept) { st.textContent = '⚠ такой статьи на вики нет (ссылка уже была на карте)'; st.classList.add('warn'); }
+        else if (s.kind === 'missing') { st.textContent = '✗ такой статьи на вики нет'; st.classList.add('bad'); st._el.classList.add('bad'); }
         else if (s.kind === 'redirect') {
           st.append(`↪ перенаправление на «${s.to}» `, h('button', { type: 'button', class: 'ed-fix', text: `Заменить на «${s.to}»`, onclick: e => { e.preventDefault(); st._fix(s.to); } }));
-          st.classList.add('warn'); st._el.classList.add('bad');
+          st.classList.add('warn'); st._el.classList.toggle('bad', !kept);
         }
         else {
           st.append('✓ ', h('a', { href: MD.wikiUrl(v, schema), target: '_blank', rel: 'noopener', text: 'статья есть' }));
@@ -3378,7 +3393,7 @@
       card.append(row(labelOf('systems', 'ru'), ru.el, { count: ru.count, err: err('ru') }));
       const desc = textInput('desc', { max: maxOf('systems', 'desc'), multiline: true, get: get('desc'), set: set('desc', true), placeholder: 'Пусто: «Система: <полное имя фракции>.»' });
       card.append(row(labelOf('systems', 'desc'), desc.el, { count: desc.count, err: err('desc'), wide: true, extra: h('span', { class: 'ed-err warn', 'data-desc-hint': '' }) }));
-      const wk = wikiInput('wiki', { get: get('wiki'), set: set('wiki') });
+      const wk = wikiInput('wiki', { of: () => ({ name: 'systems', id: S.sel && S.sel.id }), get: get('wiki'), set: set('wiki') });
       card.append(row(labelOf('systems', 'wiki'), wk.el, { count: wk.count, err: err('wiki'), extra: wk.st }));
       card.append(worldsEditor(o));
       panel.append(card);
@@ -3432,7 +3447,7 @@
           const a = cur(); a[i] = patch(a[i], { name: v || '' }); put(a, `sys:${S.sel.id}:worlds.${i}.name`);
         } });
         nm.el.placeholder = 'Название мира';
-        const wk = wikiInput(`worlds.${i}.wiki`, { get: () => (cur()[i] || {}).wiki, set: v => {
+        const wk = wikiInput(`worlds.${i}.wiki`, { of: () => ({ name: 'systems', id: S.sel && S.sel.id }), get: () => (cur()[i] || {}).wiki, set: v => {
           const a = cur(); a[i] = patch(a[i], { wiki: v }); put(a, `sys:${S.sel.id}:worlds.${i}.wiki`);
         } });
         const move = d => () => { const a = cur(); const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; put(a, null, false); renderTab(); };
@@ -3532,7 +3547,7 @@
         });
         g.append(row('id (латиница; после отправки не меняется)', idIn, { err: `${file}|${id}|id` }));
       }
-      const wk = wikiInput('wiki', { get: get('wiki'), set: v => setField(S.sel, 'wiki', v, { merge: `terr:${S.sel.id}:wiki`, lazyMap: true }) });
+      const wk = wikiInput('wiki', { of: () => ({ name: 'territories', id: S.sel && S.sel.id }), get: get('wiki'), set: v => setField(S.sel, 'wiki', v, { merge: `terr:${S.sel.id}:wiki`, lazyMap: true }) });
       g.append(row(labelOf('territories', 'wiki'), wk.el, { count: wk.count, err: `${file}|${id}|wiki`, extra: wk.st }));
       panel.append(g);
       // dashed: a zone rather than a border
@@ -3690,7 +3705,7 @@
       out.push(row(labelOf('factions', 'color'), h('div', { class: 'ed-line' }, pick, hex), { err: err('color') }));
       const desc = textInput('desc', { max: maxOf('factions', 'desc'), multiline: true, required: true, get: get('desc'), set: set('desc') });
       out.push(row(labelOf('factions', 'desc'), desc.el, { count: desc.count, err: err('desc'), wide: true }));
-      const wk = wikiInput('wiki', { get: get('wiki'), set: set('wiki') });
+      const wk = wikiInput('wiki', { of: () => ({ name: 'factions', id: fid() }), get: get('wiki'), set: set('wiki') });
       out.push(row(labelOf('factions', 'wiki'), wk.el, { count: wk.count, err: err('wiki'), extra: wk.st }));
       out.push(h('span', { class: 'ed-err', 'data-err': err('id') }));
       // who uses it, and removing it
@@ -3737,7 +3752,7 @@
         issues.warnings.forEach(e => panel.append(item(e, 'warn')));
       }
       if (WK.down) panel.append(h('button', { type: 'button', class: 'ed-btn', text: 'Проверить ссылки на вики снова', onclick: wikiRetry }));
-      panel.append(h('p', { class: 'ed-note' }, 'Те же проверки, что в CI. ', infoTip('Поля и лимиты, связи, расстояния (системы не ближе ' + GEOM.minSystemDistance + ' друг к другу и ' + GEOM.minBorderToSystem + ' к границам, границы не ближе ' + GEOM.gap + ' друг к другу), ссылки на вики.')));
+      panel.append(h('p', { class: 'ed-note' }, 'Те же проверки, что в CI. ', infoTip('Поля и лимиты, связи, расстояния (системы не ближе ' + GEOM.minSystemDistance + ' друг к другу и ' + GEOM.minBorderToSystem + ' к границам, границы не ближе ' + GEOM.gap + ' друг к другу), ссылки на вики. Битая ссылка, которая уже была на карте, — предупреждение: отправке она не мешает.')));
     }
     // what changed, per object and field
     const valueText = v => {
@@ -4180,7 +4195,7 @@
             JSON.stringify(local.changelog) === JSON.stringify(changelog))) return open(remote);
         showIssue('Заявка #' + pair.issue + ' · ПР #' + pair.pr,
           note('Есть сохранённый черновик этой заявки. Загрузка версии из GitHub заменит его.'),
-          local.pair.head !== pair.head && note('Ветка ПР обновилась. Старый черновик можно экспортировать или отправить отдельно.', true),
+          local.pair.head !== pair.head && note('Ветка ПР обновилась. Старый черновик можно экспортировать' + (canSubmit ? ' или отправить отдельно.' : '.'), true),
           h('div', { class: 'ed-row' }, issueButton('Открыть черновик', () => open(local), true),
             issueButton('Заменить версией ПР', () => open(remote))));
       } catch (e) { if (active()) failure(e); }
@@ -4196,6 +4211,7 @@
       return false;
     }
     async function submitDraft(pair) {
+      if (!canSubmit) return toast('Заявки временно не принимаются. Черновик можно сохранить в файл: «Экспорт».');
       if (!checkDraft()) return;
       if (!dirty()) return toast('В черновике нет изменений карты');
       saveNow();

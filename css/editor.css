@@ -40,7 +40,7 @@ body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor:
 .ed-btn[aria-pressed="true"] { background: rgba(255,216,0,.16); border-color: rgba(255,216,0,.6); color: #fff; }
 .ed-btn:disabled { opacity: .45; cursor: default; }
 .ed-btn.primary { background: var(--accent); color: #05060a; border-color: var(--accent); font-weight: 700; }
-.ed-btn.primary:disabled { background: rgba(255,216,0,.25); color: #05060a; }
+.ed-btn.primary:disabled { background: rgba(255,216,0,.25); color: var(--text); }
 .ed-btn.danger { color: #ff8a90; border-color: rgba(255,75,85,.35); }
 .ed-btn.danger:hover { background: rgba(255,75,85,.15); }
 .ed-bar .ed-btn { padding: 4px 8px; }
@@ -75,6 +75,7 @@ body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor:
 
 .ed-link { all: unset; cursor: pointer; color: var(--accent); font-size: 12px; }
 .ed-link:hover, .ed-link:focus-visible { text-decoration: underline; }
+.ed-link:disabled { opacity: .45; cursor: default; text-decoration: none; }
 .ed-link.bad { color: #ff8a90; }
 .ed-link.ok { color: #9be8a4; }
 .ed-icon {
@@ -263,6 +264,7 @@ body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor:
 /* GitHub handoff and per-field merge choices */
 .ed-status .ed-btn { flex: none; }
 .ed-status .ed-link { overflow-wrap: anywhere; }
+.ed-status .ed-note { margin: 0; }
 .ed-submission { width: min(94vw, 580px); max-width: none; max-height: 85vh; overflow-wrap: anywhere; }
 .ed-submission .ed-row { flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .ed-submission .ed-note { font-size: 12px; margin: 8px 0 12px; }

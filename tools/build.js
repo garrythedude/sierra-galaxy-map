@@ -2,6 +2,8 @@
 /* Builds the site into dist/: the map's data from data/*.json, index.html with the stylesheet, the scripts and the data
    inlined (one file to fetch), and the game package. Stops without writing anything if the data has errors.
    usage: node tools/build.js [out dir]   (default: dist/)
+   MAP_BOT_ENABLED=true in the environment lets the editor send submissions; otherwise it only saves drafts to files,
+   because nothing would answer the Issues.
 
    dist/
      index.html, favicon.svg, gl.html   the site (GitHub Pages publishes this folder, .github/workflows/pages.yml)
@@ -52,8 +54,9 @@ function main(outArg) {
   const dataJs = 'window.MAP_DATA = ' + jsonForScript(data) + ';\n';
   const info = buildInfo();
   const css = read('css/map.css'), core = read('js/gl-core.js'), shell = read('js/site-shell.js');
+  const submissions = process.env.MAP_BOT_ENABLED === 'true';
   // the editor's bundle: the shared code, the data files as they are (the editor edits those, not MAP_DATA), the editor
-  const source = { sha: info?.fullSha || null, schema, files: Object.fromEntries(MapData.FILES.map(f => [f, JSON.parse(texts[f])])) };
+  const source = { sha: info?.fullSha || null, submissions, schema, files: Object.fromEntries(MapData.FILES.map(f => [f, JSON.parse(texts[f])])) };
   const hash = t => require('crypto').createHash('sha1').update(t).digest('hex').slice(0, 10);
   const editorSrc = [read('js/geometry.js'), read('js/data.js'), read('js/submission.js'), read('js/editor-issues.js'),
     'window.MAP_SOURCE = ' + jsonForScript(source) + ';\n', read('js/editor.js')].join('\n');
@@ -92,7 +95,7 @@ function main(outArg) {
 
   const kb = f => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB';
   console.log(`built into ${path.relative(process.cwd(), out) || '.'}: index.html ${kb('index.html')}, ${editorFiles.js} ${kb(editorFiles.js)}, ` +
-    `${data.nodes.length} systems, ${data.gateways.length} gateways, ${data.territories.length} territories` +
+    `${data.nodes.length} systems, ${data.gateways.length} gateways, ${data.territories.length} territories, submissions ${submissions ? 'on' : 'off'}` +
     (info ? `, build ${info.n} (${info.sha})` : ''));
   return 0;
 }

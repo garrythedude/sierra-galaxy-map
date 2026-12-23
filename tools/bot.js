@@ -17,8 +17,10 @@ class Invalid extends Error {}
 function requireValid(value, reason) {
   if (!value) throw new Invalid(reason);
 }
+// GitHub reads GH-5 like #5, also after "Closes" in the message of a squash commit.
+const unlinked = value => value.replace(/GH-(?=\d)/gi, 'GH ');
 function plain(value) {
-  const clean = String(value).replace(/[^\p{L}\p{M}\p{N} ,.'():+!?–—-]+/gu, ' ').trim();
+  const clean = unlinked(String(value).replace(/[^\p{L}\p{M}\p{N} ,.'():+!?–—-]+/gu, ' ')).trim();
   return [...clean].slice(0, 200).join('').trimEnd();
 }
 function validated(fn) {
@@ -47,20 +49,35 @@ function linked(pr, api) {
     pr.base.repo?.full_name === api.repo && pr.base.ref === 'main' && sha(pr.head.sha) ? n : null;
 }
 
+// Identify the edit itself. Whole objects in a change would also carry unrelated upstream edits
+// to their other fields. The diff has no position for a new faction, so add the legend order.
+function changesHash(changes, col) {
+  return digest(changes.map(({ name, key, op, from, to, fields }) => ({
+    name, key, op,
+    ...(op === 'change' ? { fields: fields.map(f => ({ field: f.field, from: f.from, to: f.to })) } : { from, to }),
+    ...(op === 'add' && name === 'factions' ? { order: col.factions.map(f => f.id) } : {}),
+  })));
+}
+
 // The commit records which request produced its tree, including changelog-only edits.
 // This also permits recovery after a failure between pushing and creating/updating the PR.
-function message(issue, main, hash) {
+// status() compares the same line to see whether an approval still covers the head commit.
+function message(issue, main, hash, edits) {
   const { id, login } = issue.user;
   return `Update the galaxy map for issue #${issue.number}\n\n` +
-    `Galaxy-Map: ${issue.number} ${id} ${main} ${hash}\n\n` +
+    `Galaxy-Map: ${issue.number} ${id} ${main} ${hash} ${edits}\n\n` +
     `Co-authored-by: ${login} <${id}+${login}@users.noreply.github.com>`;
 }
+function record(info, botId) {
+  const m = /^Galaxy-Map: (\d+) (\d+) ([0-9a-f]{40}) ([0-9a-f]{64}) ([0-9a-f]{64})$/m.exec(info.message);
+  return m && info.authorId === botId ? { issue: Number(m[1]), author: Number(m[2]), base: m[3], hash: m[4], edits: m[5] } : null;
+}
+const sameEdit = (a, b) => !!a && !!b && ['issue', 'author', 'hash', 'edits'].every(k => a[k] === b[k]);
 async function proof(api, issue, head) {
-  const info = await api.commitInfo(head);
-  const m = /^Galaxy-Map: (\d+) (\d+) ([0-9a-f]{40}) ([0-9a-f]{64})$/m.exec(info.message);
-  requireValid(info.authorId === api.botId && m && Number(m[1]) === issue.number && Number(m[2]) === issue.user.id,
+  const found = record(await api.commitInfo(head), api.botId);
+  requireValid(found?.issue === issue.number && found.author === issue.user.id,
     'The edit branch is not linked to this submission. Please contact the repository owner.');
-  return { base: m[3], hash: m[4] };
+  return found;
 }
 
 function describe(issue, plan, head) {
@@ -74,10 +91,10 @@ function describe(issue, plan, head) {
     return `- ${c.op} ${c.name}` + (c.key ? ' `' + c.key + '`' : '') + (fields ? ` (${fields})` : '');
   });
   const text = [
-    `Submitted by \`${issue.user.login}\` in #${issue.number}.`, '',
+    `Submitted by \`${issue.user.login}\` in #${issue.number}.`, '', `Closes #${issue.number}`, '',
     '## Map changes', ...summary, '', '## Changelog', '```text',
-    `🆑Galaxy Map Update: ${changelog.author}`,
-    ...changelog.lines.map(l => `${l.tag}: ${l.text}`),
+    unlinked(`🆑Galaxy Map Update: ${changelog.author}`),
+    ...changelog.lines.map(l => unlinked(`${l.tag}: ${l.text}`)),
     '/🆑', '```', '', `<!-- galaxy-map-pr:${marker} -->`,
   ].join('\n');
   requireValid(text.length <= 65536, 'The pull request description is too long. Shorten the changelog or split the submission.');
@@ -111,7 +128,8 @@ async function prepare(api, issue, submission, main, head, unpublished = false) 
   if (invalid.length) throw new Invalid('Map validation failed. ' + plain(MD.format(invalid[0])));
   const changes = MD.diff(current, col, api.schema);
   requireValid(changes.length, 'No map changes remain relative to main.');
-  const plan = { col, main, hash, submission, changes, reuse: same && previous.base === main };
+  const edits = changesHash(changes, col), kept = same && previous.edits === edits;
+  const plan = { col, current, main, hash, edits, submission, changes, kept, reuse: kept && previous.base === main };
   describe(issue, plan, main); // check the body length before writing a commit
   return plan;
 }
@@ -167,18 +185,18 @@ async function publish(api, issue, pr, head, main, submission) {
   const n = issue.number;
   if (!pr) await checkLimit(api, issue);
   const plan = await prepare(api, issue, submission, main, head, !pr);
-  try { await api.wiki(plan.col); }
+  try { await api.wiki(plan.col, plan.current); }
   catch { throw new Invalid('Wiki validation failed. Check the linked articles in the editor.'); }
   if (!api.write) return;
   if (!pr) await checkLimit(api, issue);
   if (!plan.reuse) {
     await guard(api, issue, pr, head, main);
-    if (pr) {
+    if (pr && !plan.kept) {
       // An empty commit (only the changelog changed) may not invalidate code reviews.
       await api.dismiss(pr.number);
       await guard(api, issue, pr, head, main);
     }
-    head = await api.commit(n, main, head, plan.col, message(issue, main, plan.hash),
+    head = await api.commit(n, main, head, plan.col, message(issue, main, plan.hash, plan.edits),
       () => guard(api, issue, pr, head, main));
   }
   requireValid(await api.matches(main, head, plan.col), 'Unexpected files or data on the edit branch.');
@@ -281,6 +299,31 @@ async function sweep(api, errors) {
   }
 }
 
+// Find submissions that have no PR. They were filed while the bot was off, exceeded the limit per
+// author or were lost to an API failure. The listed body only filters out ordinary issues.
+// Anyone can file issues, and the statuses that merging needs share the hourly API quota. So take
+// a limited batch: issues without any reply first, then the others in turn, hour by hour.
+const BATCH = 20;
+async function intake(api, errors) {
+  const submitted = [...await api.openIssues()].filter(([, issue]) => /<!--\s*galaxy-map-edit\b/i.test(issue.body));
+  if (!submitted.length) return;
+  const published = new Set((await api.open()).map(pr => linked(pr, api)));
+  const waiting = submitted.filter(([n]) => !published.has(n)).sort(([a], [b]) => a - b);
+  const batch = waiting.filter(([, issue]) => !issue.comments).slice(0, BATCH);
+  const answered = waiting.filter(([, issue]) => issue.comments);
+  const start = Math.floor(Date.now() / 3600000) * BATCH;
+  for (let i = 0; i < answered.length && batch.length < BATCH; i++) batch.push(answered[(start + i) % answered.length]);
+  for (const [n] of batch.sort(([a], [b]) => a - b)) {
+    if (errors.some(e => e.issue === n)) continue; // already failed in this run
+    try { if (!await api.find(n)) await reconcile(api, n); }
+    catch (e) {
+      // The publisher needs a successful read-only job. One waiting issue must not hold up the rest.
+      if (api.write) errors.push(failure(e, n));
+      else console.warn(`Could not check issue #${n}. The publisher will try again.`);
+    }
+  }
+}
+
 // Failed reads are cached, so several submissions can share one error. Wrap it for each Issue.
 const failure = (e, issue) => Object.assign(new Error(e.message, { cause: e }), { issue });
 
@@ -301,18 +344,20 @@ async function run(eventName, event, api) {
     if (pr?.state === 'closed' && linked(pr, api) === n && pr.head.sha === source.head_sha)
       await finish(api, await api.issue(n), pr, false);
   }
-  const push = eventName === 'push' && event.ref === 'refs/heads/main';
-  if (push || eventName === 'schedule') {
+  const refresh = (eventName === 'push' && event.ref === 'refs/heads/main') || eventName === 'workflow_dispatch';
+  if (refresh || eventName === 'schedule') {
     const errors = [];
-    if (push) for (const pr of await api.open()) {
+    if (refresh) for (const pr of await api.open()) {
       const n = linked(pr, api);
       try { await reconcile(api, n); }
       catch (e) { errors.push(failure(e, n)); }
     }
-    try { await sweep(api, errors); }
-    catch (e) { errors.push(failure(e)); }
+    for (const step of [sweep, intake]) {
+      try { await step(api, errors); }
+      catch (e) { errors.push(failure(e)); }
+    }
     if (errors.length) throw new AggregateError(errors, 'Failed to refresh one or more submissions.');
   }
 }
 
-module.exports = { run, verify, digest, metadata };
+module.exports = { run, verify, digest, metadata, record, sameEdit };

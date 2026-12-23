@@ -1,11 +1,12 @@
 /* Galactic map of SierraBay12 — the map editor: systems, gateways, boundaries, factions and the cards' texts, on the
    site's own WebGL map. Loaded by js/site-shell.js only when the «Редактор» button is used or the address has
-   ?edit; needs js/geometry.js and js/data.js (MapGeometry, MapData) and the shell (window.MapShell).
+   ?edit; needs js/geometry.js, js/data.js and js/changes.js (MapGeometry, MapData, MapChanges) and the shell
+   (window.MapShell).
 
    What it keeps: the version the draft started from (`base`) and the edited one (`col`), both as the collections of
    data/*.json (MapData.fromFiles). Every edit makes a new `col` with only the changed objects replaced, so undo and
    redo keep whole versions cheaply, and MapData.diff(base, col) gives the changes per object and field: the panel
-   «что изменено» and the change set of a submission. The draft (both versions and the changelog)
+   «что изменено» (worded by js/changes.js) and the change set of a submission. The draft (both versions and the changelog)
    is saved in localStorage and exported as a file; its data is always written as MapData.toFiles() writes it.
 
    The map: every change goes to the map through MapShell.setData(MapData.assemble(col)); a dragged system moves
@@ -37,18 +38,10 @@
   const MAG = { system: 24, point: 10, release: 1.3 };
   const NEAR_SYSTEM = 3; // a gateway passing closer than this (map units) to a third system: a warning hint
   const GW_HIT = 5; // CSS px: a click this close to a gateway's line selects it
-  const KIND_RU = { working: 'рабочий', closed: 'закрытый', unstable: 'нестабильный' };
   // gateways' status colours, as the map draws them but at full strength (the map dims the unstable ones), and their
   // dashes scaled up for a line drawn thicker over the map's own (a selected or hovered gateway)
   const GW_COLOR = { working: '#9a7cff', closed: '#ff4650', unstable: '#ffb020' };
   const GW_DASH = { working: [4, 4], closed: [4, 4], unstable: [4, 7] };
-  const TYPE_RU = {
-    populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая', blackhole: 'чёрная дыра',
-    gestalt: 'гештальт', unknown: 'местоположение неизвестно',
-  };
-  const MULT_RU = { 1: 'одиночная', 2: 'двойная', 3: 'тройная' };
-  const LABEL_RU = { a: 'над системой', b: 'под системой' };
-  const COLL_RU = { systems: 'Система', gateways: 'Гейтвей', stubs: 'Обрывающийся гейтвей', factions: 'Фракция', territories: 'Территория' };
 
   // ---------- magnets for a border's vertex: a pure engine (no DOM, no editor state) ----------
   // Used by a dragged vertex (and a new one from an edge's middle) and by the drawing of a new territory (stage 3c).
@@ -169,6 +162,7 @@
   // what this editor needs from the page; a page without it is older
   const NEEDS = {
     MapData: ['load', 'fromFiles', 'toFiles', 'validate', 'assemble', 'diff', 'keyOf', 'upgrade', 'markerKind', 'wikiPages', 'wikiKept', 'normalizeWiki', 'ringChanges'],
+    MapChanges: ['describe', 'words', 'plural', 'followersIn'],
     MapShell: ['setData', 'setEditing', 'renderCard', 'source', 'data'],
     map: ['setData', 'moveSystem', 'setTerritoryRings', 'setPress', 'toMap', 'screenOf', 'hitAt'],
     MapGeometry: ['ringsMeet', 'segmentsMeet', 'pointInShape', 'ringLayout', 'frontierMake', 'frontierSplit'],
@@ -179,7 +173,7 @@
     // the built page and the editor carry the build's id (tools/build.js); the page in the repository carries none
     const want = window.MAP_EDITOR && window.MAP_EDITOR.build, have = window.MAP_EDITOR_BUILD;
     if ((want || have) && want !== have) throw stale(`page build ${want || '(none)'}, editor build ${have || '(none)'}`);
-    const objs = { MapData: window.MapData, MapShell: shell, map: shell && shell.map, MapGeometry: window.MapGeometry,
+    const objs = { MapData: window.MapData, MapChanges: window.MapChanges, MapShell: shell, map: shell && shell.map, MapGeometry: window.MapGeometry,
       MapSubmission: window.MapSubmission, MapEditorIssues: window.MapEditorIssues };
     for (const [name, fns] of Object.entries(NEEDS)) {
       const missing = fns.filter(f => !objs[name] || typeof objs[name][f] !== 'function');
@@ -192,7 +186,8 @@
     checkVersion(shell);
     started = true;
     const MD = window.MapData, GEO = window.MapGeometry, map = shell.map;
-    const GH = window.MapEditorIssues, SUB = window.MapSubmission;
+    const GH = window.MapEditorIssues, SUB = window.MapSubmission, MC = window.MapChanges;
+    const { plural, followersIn, KIND_RU, TYPE_RU, MULT_RU, COLL_RU } = MC;
     // the data as published: from the shell (the page in the repository), the built page's bundle, or data/
     let src = shell.source();
     if (!src && window.MAP_SOURCE) src = { schema: window.MAP_SOURCE.schema, col: MD.fromFiles(window.MAP_SOURCE.files, window.MAP_SOURCE.schema) };
@@ -268,6 +263,18 @@
         return m;
       };
     })();
+    // the words for the changes between the draft's versions, made again when either changes
+    const words = (() => {
+      let b = null, c = null, w = null;
+      return () => {
+        if (b !== S.base || c !== S.col) { b = S.base; c = S.col; w = MC.words(b, c, schema); }
+        return w;
+      };
+    })();
+    const entryTitle = e => words().entryTitle(e);
+    const valueRu = (name, k, v) => words().valueRu(name, k, v);
+    const terrNameAny = id => words().terrNameAny(id);
+    const namesRu = ids => words().namesRu(ids);
     // was this link ({ name, id, title }) there when the draft started? Broken, it is then a warning, not an error
     const wikiKept = (() => {
       let b = null, kept = null;
@@ -3754,80 +3761,6 @@
       if (WK.down) panel.append(h('button', { type: 'button', class: 'ed-btn', text: 'Проверить ссылки на вики снова', onclick: wikiRetry }));
       panel.append(h('p', { class: 'ed-note' }, 'Те же проверки, что в CI. ', infoTip('Поля и лимиты, связи, расстояния (системы не ближе ' + GEOM.minSystemDistance + ' друг к другу и ' + GEOM.minBorderToSystem + ' к границам, границы не ближе ' + GEOM.gap + ' друг к другу), ссылки на вики. Битая ссылка, которая уже была на карте, — предупреждение: отправке она не мешает.')));
     }
-    // what changed, per object and field
-    const valueText = v => {
-      if (v === undefined) return '—';
-      if (typeof v === 'string') return v.length > 120 ? v.slice(0, 117) + '…' : v;
-      if (Array.isArray(v) && v.length && typeof v[0] === 'object') return v.map(w => w.name + (w.wiki ? ` [${w.wiki}]` : '')).join(' • ');
-      if (Array.isArray(v)) return v.join(v.every(x => typeof x === 'number') ? ', ' : ' / ');
-      if (v === true) return 'да';
-      return String(v);
-    };
-    function entryTitle(e) {
-      if (e.op === 'order') return 'порядок в легенде';
-      const o = e.to || e.from;
-      if (e.name === 'gateways') return `${sysName(o.a)} — ${sysName(o.b)}`;
-      if (e.name === 'stubs') return `${sysName(o.a)} → (${o.to.join(', ')})`;
-      return o.name || o.id;
-    }
-    const fieldRu = (name, k) => (k === 'x' || k === 'y' ? k : labelOf(name, k));
-    // a field's value as the editor names it: Russian names of enum values, factions and systems by name, flags yes/no
-    function valueRu(name, k, v) {
-      const f = SPEC[name] && SPEC[name].fields[k];
-      if (f && f.type === 'flag') return v ? 'да' : 'нет';
-      if (v === undefined) return '—';
-      if (f && f.type === 'ref') return f.to === 'factions' ? facName(v) : f.to === 'systems' ? sysName(v) : String(v);
-      if (f && f.type === 'enum') {
-        const names = k === 'type' ? TYPE_RU : k === 'mult' ? MULT_RU : k === 'label' ? LABEL_RU : k === 'kind' ? KIND_RU : null;
-        if (names && names[v] !== undefined) return names[v];
-      }
-      return valueText(v);
-    }
-
-    // A border's change in words: «3 вершины сдвинуты, 1 вершина добавлена» (MapData.ringChanges); holes the same,
-    // added or removed holes by count
-    const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many);
-    const terrNameAny = id => { const t = ix().terr.get(id) || baseIx().territories.get(id); return t ? t.name || t.id : id; };
-    const namesRu = ids => [...new Set(ids)].map(id => `«${terrNameAny(id)}»`).join(', ');
-    function ringWords(c) {
-      const out = [];
-      const v = (n, verb) => `${n} ${plural(n, 'вершина', 'вершины', 'вершин')} ${plural(n, verb + 'а', verb + 'ы', verb + 'о')}`;
-      if (c.followed && c.followed.length) out.push(`теперь повторяет границу ${namesRu(c.followed)}`);
-      if (c.parted && c.parted.length) out.push(`отделена от ${namesRu(c.parted)}`);
-      if (c.moved) out.push(v(c.moved, 'сдвинут'));
-      if (c.added) out.push(v(c.added, 'добавлен'));
-      if (c.removed) out.push(v(c.removed, 'удален'));
-      if (c.frontiers) out.push(`${plural(c.frontiers, 'изменён', 'изменены', 'изменено')} ${c.frontiers} ${plural(c.frontiers, 'участок', 'участка', 'участков')} вдоль соседа`);
-      if (c.labelsAdded && c.labelsAdded.length) out.push(`${plural(c.labelsAdded.length, 'метка', 'метки', 'меток')} привязки: ${c.labelsAdded.join(', ')}`);
-      if (c.labelsRemoved && c.labelsRemoved.length) out.push(`${plural(c.labelsRemoved.length, 'убрана метка', 'убраны метки', 'убрано меток')} ${c.labelsRemoved.join(', ')}`);
-      return out;
-    }
-    // territory id's followers in a version of the data (ids)
-    const followersIn = (col, id) => col.territories.filter(t => t.id !== id && ringsOf(t).some(r => r.some(p => GEO.isFollow(p) && p.follow === id))).map(t => t.id);
-    // the double lines along territory id that came or went between the base and now: «теперь её повторяет «…»»
-    function leadWords(id) {
-      const a = followersIn(S.base, id), b = followersIn(S.col, id), out = [];
-      const come = b.filter(x => !a.includes(x)), gone = a.filter(x => !b.includes(x));
-      if (come.length) out.push(`её теперь повторяет ${namesRu(come)}`);
-      if (gone.length) out.push(`${namesRu(gone)} ${gone.length > 1 ? 'отделены' : 'отделена'} от неё`);
-      return out;
-    }
-    // holes: the ones in both versions as they were are left out, the rest compared in order; added or removed by count
-    function borderWords(field, from, to, id) {
-      if (field === 'points') return (id ? leadWords(id) : []).concat(ringWords(MD.ringChanges(from, to))).join(', ') || 'изменена';
-      const same = new Set((from || []).map(r => JSON.stringify(r)).filter(x => (to || []).some(r => JSON.stringify(r) === x)));
-      const a = (from || []).filter(r => !same.has(JSON.stringify(r))), b = (to || []).filter(r => !same.has(JSON.stringify(r))), out = [];
-      const holesN = n => `${n} ${plural(n, 'вырез', 'выреза', 'вырезов')}`;
-      if (b.length > a.length) out.push(`${plural(b.length - a.length, 'добавлен', 'добавлены', 'добавлено')} ${holesN(b.length - a.length)}`);
-      if (a.length > b.length) out.push(`${plural(a.length - b.length, 'убран', 'убраны', 'убрано')} ${holesN(a.length - b.length)}`);
-      const sum = { moved: 0, added: 0, removed: 0, frontiers: 0, followed: [], parted: [], labelsAdded: [], labelsRemoved: [] };
-      for (let i = 0; i < Math.min(a.length, b.length); i++) { const c = MD.ringChanges(a[i], b[i]); for (const k in sum) sum[k] = Array.isArray(sum[k]) ? sum[k].concat(c[k] || []) : sum[k] + c[k]; }
-      const w = ringWords(sum);
-      return out.concat(w.length ? ['в вырезах: ' + w.join(', ')] : []).join(', ') || 'изменены';
-    }
-    // a territory added or removed, in a line: faction, vertices, holes, dashed
-    const terrSummary = t => `${facName(t.faction)} · вершин: ${(t.points || []).filter(GEO.isVertex).length}${t.holes ? ` · вырезов: ${t.holes.length}` : ''}${t.dashed ? ' · пунктир' : ''}`;
-
     // A change on the map: the camera frames where it is (where it was, for a removed object, which shows as a
     // ghost there for a moment) and the place flashes once it lands. The selection stays as it is
     function changeBox(e) {
@@ -3872,53 +3805,32 @@
       flyFrame(c.box, () => { FL = { at: performance.now(), marks: c.marks }; drawSoon(); });
     }
     function renderChanges() {
-      const d = diffNow();
+      const d = MC.describe(S.base, S.col, schema);
       if (S.baseStale) panel.append(h('p', { class: 'ed-note warn', text: 'Данные на сайте изменились после начала черновика: изменения считаются от версии, с которой он начат.' }));
       if (!d.length) { panel.append(h('p', { class: 'ed-note', text: 'Изменений нет.' })); return; }
-      const OP = { add: ['+', 'добавлен'], remove: ['−', 'удалён'], change: ['~', 'изменён'], order: ['↕', 'изменён'] };
-      const OP_F = { add: ['+', 'добавлена'], remove: ['−', 'удалена'], change: ['~', 'изменена'] }, FEM = new Set(['systems', 'factions', 'territories']);
       for (const e of d) {
         if (e.op === 'order') { // the factions' order: the legend before and after
-          const nm = k => (ix().fac.get(k) || baseIx().factions.get(k) || { name: k }).name;
           panel.append(h('div', { class: 'ed-change change' },
-            h('div', { class: 'ed-change-h' }, h('span', { class: 'ed-op', text: '↕' }), h('span', { class: 'ed-kind', text: 'Фракции' }),
-              h('button', { type: 'button', class: 'ed-link', text: 'порядок в легенде', onclick: () => { S.tab = 'factions'; renderTabs(); renderTab(true); } }),
+            h('div', { class: 'ed-change-h' }, h('span', { class: 'ed-op', text: e.sign }), h('span', { class: 'ed-kind', text: e.kind }),
+              h('button', { type: 'button', class: 'ed-link', text: e.title, onclick: () => { S.tab = 'factions'; renderTabs(); renderTab(true); } }),
               h('button', { type: 'button', class: 'ed-icon', title: 'Вернуть прежний порядок', text: '⟲', onclick: () => revert(e) })),
-            h('div', { class: 'ed-diff' }, h('span', { class: 'ed-from', text: e.from.map(nm).join(' · ') }), h('span', { class: 'ed-to', text: e.to.map(nm).join(' · ') }))));
+            h('div', { class: 'ed-diff' }, h('span', { class: 'ed-from', text: e.rows[0].from }), h('span', { class: 'ed-to', text: e.rows[0].to }))));
           continue;
         }
         const t = { coll: e.name, key: e.key };
-        const box = h('div', { class: 'ed-change ' + e.op, tabindex: '0', role: 'button', title: 'Показать на карте', 'aria-label': `${COLL_RU[e.name]} ${entryTitle(e)}: показать на карте`,
+        const box = h('div', { class: 'ed-change ' + e.op, tabindex: '0', role: 'button', title: 'Показать на карте', 'aria-label': `${e.kind} ${e.title}: показать на карте`,
           onclick: ev => { if (!ev.target.closest('button')) showChange(e); },
           onkeydown: ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); showChange(e); } } },
           h('div', { class: 'ed-change-h' },
-            h('span', { class: 'ed-op', text: OP[e.op][0] }),
-            h('span', { class: 'ed-kind', text: COLL_RU[e.name] }),
-            e.op !== 'remove' ? h('button', { type: 'button', class: 'ed-link', text: entryTitle(e), onclick: () => select(selOf(t), { fly: true }) }) : h('span', { text: entryTitle(e) }),
-            h('span', { class: 'ed-sub', text: (FEM.has(e.name) ? OP_F : OP)[e.op][1] }),
+            h('span', { class: 'ed-op', text: e.sign }),
+            h('span', { class: 'ed-kind', text: e.kind }),
+            e.op !== 'remove' ? h('button', { type: 'button', class: 'ed-link', text: e.title, onclick: () => select(selOf(t), { fly: true }) }) : h('span', { text: e.title }),
+            h('span', { class: 'ed-sub', text: e.verb }),
             h('button', { type: 'button', class: 'ed-icon', title: 'Вернуть как было', text: '⟲', onclick: () => revert(e) })));
-        if (e.name === 'territories' && e.op !== 'change') box.append(h('div', { class: 'ed-diff' }, h('span', { class: 'ed-label', text: e.op === 'add' ? 'Новая' : 'Была' }), h('span', { class: e.op === 'add' ? 'ed-to' : 'ed-from', text: terrSummary(e.to || e.from) })));
-        if (e.op === 'change') {
-          // x and y read as one move
-          const fs = e.fields.slice(), xi = fs.findIndex(f => f.field === 'x'), yi = fs.findIndex(f => f.field === 'y');
-          if (xi >= 0 || yi >= 0) {
-            const from = `(${e.from.x}, ${e.from.y})`, to = `(${e.to.x}, ${e.to.y})`;
-            fs.splice(0, fs.length, ...fs.filter(f => f.field !== 'x' && f.field !== 'y'), { field: 'position', from, to });
-          }
-          for (const f of fs) {
-            if (e.name === 'territories' && (f.field === 'points' || f.field === 'holes')) { // in words, not two lists of numbers
-              box.append(h('div', { class: 'ed-diff' }, h('span', { class: 'ed-label', text: f.field === 'points' ? 'Граница' : 'Вырезы' }),
-                h('span', { class: 'ed-to', text: borderWords(f.field, f.from, f.to, e.key) })));
-              continue;
-            }
-            if (e.name === 'territories' && f.field === 'dashed') {
-              box.append(h('div', { class: 'ed-diff' }, h('span', { class: 'ed-label', text: 'Граница' }), h('span', { class: 'ed-to', text: f.to ? 'теперь пунктирная' : 'теперь сплошная' })));
-              continue;
-            }
-            box.append(h('div', { class: 'ed-diff' },
-              h('span', { class: 'ed-label', text: f.field === 'position' ? 'Положение' : fieldRu(e.name, f.field) }),
-              h('span', { class: 'ed-from', text: valueRu(e.name, f.field, f.from) }), h('span', { class: 'ed-arrow', text: '→' }), h('span', { class: 'ed-to', text: valueRu(e.name, f.field, f.to) })));
-          }
+        for (const r of e.rows) {
+          box.append(h('div', { class: 'ed-diff' }, h('span', { class: 'ed-label', text: r.label }),
+            r.text !== undefined ? h('span', { class: e.op === 'remove' ? 'ed-from' : 'ed-to', text: r.text })
+              : [h('span', { class: 'ed-from', text: r.from }), h('span', { class: 'ed-arrow', text: '→' }), h('span', { class: 'ed-to', text: r.to })]));
         }
         panel.append(box);
       }
@@ -4248,7 +4160,7 @@
       apply.disabled = true;
       const labels = { order: 'Порядок фракций', object: 'Объект', position: 'Положение' };
       const list = conflicts.map(({ name, key, field, ours, theirs, base }, i) => {
-        const label = labels[field] || fieldRu(name, field);
+        const label = labels[field] || labelOf(name, field);
         const value = v => {
           if (v === undefined) return 'удалено';
           if (['object', 'points', 'holes'].includes(field)) return JSON.stringify(v);

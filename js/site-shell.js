@@ -1,39 +1,44 @@
-/* Galactic map of SierraBay12 — the page around the WebGL map core (js/gl-core.js): hover and pinned cards, the
-   faction highlight, the legend with its filters and layer toggles, search, anchors, keys, keyboard access to the map,
-   the fallback without WebGL2, the ?fps meter, and the «Редактор» button, which loads the editor (js/editor.js) only
-   when it is used or the address has ?edit. Talks to the map only through the core's interface.
+/* Galactic map of SierraBay12 — the page around the WebGL map core (js/gl-core.js): hover and pinned cards (drawn by
+   js/card.js), the faction highlight, the legend with its filters and layer toggles, search, anchors, keys, keyboard
+   access to the map, the fallback without WebGL2, the ?fps meter, and the «Редактор» button, which loads the editor
+   (js/editor.js) only when it is used or the address has ?edit. Talks to the map only through the core's interface.
 
-   For the editor the shell is window.MapShell:
+   ?ref=<version>, ?diff=<version>[&ref=<version>]: the map of another version of the data, for reviewing a submission.
+   The review files (js/review-data.js, js/review.js) are loaded first and the map is made with that version's data at
+   once, so the published map never shows; when anything fails, the loading screen says what, and no map is made.
+
+   The game mode, for the map's window in the game: on when js/game.js is loaded before this file, and on the site with
+   ?game, which loads it. The cards then offer the character's homeworlds, the game opens the wiki, and there is no
+   editor and no anchor in the address. ?ref and ?diff go before ?game, and ?game before ?edit.
+
+   For the editor and the review the shell is window.MapShell:
      map                         the map core
      data()                      the map data drawn now (MapData.assemble() of the collections)
      source()                    { schema, col } as loaded from data/*.json, or null when the page has the data inlined
-     setData(data)               new map data: the map, the legend, search and the keyboard links follow
+     setData(data)               new map data: the map, the legend, search and the keyboard links follow; the pinned card
+                                 stays if its object is still there
      setEditing(on, pick)        cards, highlights and clicks step aside for the editor; pick(kind, id) is called where
                                  the site would fly to a system and pin its card (search)
      renderCard(box, kind, obj, { pinned, buttons, factions })   a card as the site draws it, into `box`: kind 'node'
                                  (a system) or 'terr'; pinned: links live; buttons: the copy and close buttons;
-                                 factions: id -> faction (default: the data's) */
+                                 factions: id -> faction (default: the data's)
+     publishedAddress()          the address of the published map: this page without the review and the editor
+     setCardEdge(fn)             fn(x) -> the right edge the cards keep to, client px, for an anchor at x (default: the
+                                 window's) */
 (async () => {
   'use strict';
 
+  const params = new URLSearchParams(location.search);
+  const REVIEW = params.has('ref') || params.has('diff');
+  const GAME = !REVIEW && (!!window.MapGame || params.has('game'));
+
   // ---------- build number in the header ----------
-  // the build is main's commit count: tools/build.js writes it into the page (window.MAP_BUILD); the page as it is
-  // in the repository asks GitHub for it instead and keeps the answer for 10 min
+  // the build is main's commit count: tools/build.js writes it into the page (window.MAP_BUILD); the page as it is in the
+  // repository has a promise of it there (js/dev-build-number.js)
   (async () => {
-    const el = document.getElementById('build');
-    const KEY = 'build-v1', TTL = 10 * 60e3;
-    let b = window.MAP_BUILD || null;
-    if (!b) try { b = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* no storage */ }
-    if (!window.MAP_BUILD && (!b || Date.now() - b.at > TTL)) {
-      try {
-        const r = await fetch('https://api.github.com/repos/garrythedude/sierra-galaxy-map/commits?sha=main&per_page=1');
-        if (!r.ok) throw r.status;
-        const [c] = await r.json();
-        const last = /[?&]page=(\d+)>; rel="last"/.exec(r.headers.get('link') || '');
-        b = { n: last ? +last[1] : 1, sha: c.sha.slice(0, 7), date: c.commit.committer.date, at: Date.now() };
-        try { localStorage.setItem(KEY, JSON.stringify(b)); } catch (e) { /* no storage */ }
-      } catch (e) { if (!b) return; } // offline or rate-limited: an older answer, or nothing
-    }
+    if (REVIEW || GAME) return; // not what is shown: the review panel names the versions, the game has its own package
+    const b = await window.MAP_BUILD, el = document.getElementById('build');
+    if (!b) return;
     const d = new Date(b.date);
     el.textContent = ' · сборка ' + b.n;
     el.title = 'коммит ' + b.sha + ', ' + d.toLocaleString('ru-RU', { dateStyle: 'long', timeStyle: 'short' });
@@ -45,28 +50,27 @@
   const FONT = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace';
 
   // the build (tools/build.js) puts the data into the page; the page as it is in the repository loads data/*.json
-  let D = window.MAP_DATA, SOURCE = null;
-  if (!D) {
+  let D = window.MAP_DATA, SOURCE = null, review = null;
+  if (REVIEW) {
+    review = await loadReview();
+    if (!review) return; // the loading screen says why
+    D = window.MAP_DATA = review.data;
+  } else if (!D) {
     SOURCE = await MapData.load('data/');
     D = window.MAP_DATA = MapData.assemble(SOURCE.col, SOURCE.schema);
   }
+  if (GAME && !await loadGame()) return;
+  const game = GAME ? window.MapGame.create(window.STARMAP_CTX, D) : null;
+  if (game) game.page();
   const app = document.getElementById('app');
   const view$ = document.getElementById('view');
   const canvas = document.getElementById('gl');
   const tip = document.getElementById('tip');
   const peek = document.getElementById('peek'); // a second card: other systems hovered while one is pinned
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const params = new URLSearchParams(location.search);
   const AA = params.get('aa') !== '0'; // ?aa=0: no multisampling
   let FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
   let editing = false, pick = null; // the editor is on (setEditing()); where it takes a pick
-
-  const TYPE_RU = {
-    populated: 'заселённая', empty: 'пустая', known: 'известная', dead: 'мёртвая',
-    blackhole: 'чёрная дыра', gestalt: 'гештальт', unknown: 'местоположение неизвестно',
-    capital: 'столица', dyson: 'сфера Дайсона',
-  };
-  const MULT_RU = { 2: 'двойная', 3: 'тройная' };
 
   // ---------- helpers ----------
   function h(tag, cls, text, parent) {
@@ -76,18 +80,19 @@
     if (parent) parent.appendChild(e);
     return e;
   }
-  function wikiUrl(title) {
-    if (!title) return null;
-    const [page, frag] = title.split('#');
-    let u = D.wikiBase + encodeURIComponent(page.replace(/ /g, '_')).replace(/%2F/gi, '/');
-    if (frag) u += '#' + encodeURIComponent(frag.replace(/ /g, '_'));
-    return u;
+  const { TYPE_RU, MULT_RU } = MapCard;
+  const wikiUrl = title => MapCard.wikiUrl(title, D.wikiBase);
+  // Every way to the wiki comes here: with `e`, a click on a link (a card's, a hidden one's), which the browser follows
+  // by itself; without, a click on the map that asks for the article. In the game mode the game opens it
+  function openLink(url, e) {
+    if (game) { if (e) e.preventDefault(); game.openWiki(url); }
+    else if (!e) window.open(url, '_blank', 'noopener');
   }
-  const wikiTitle = t => (t ? t.replace(/_/g, ' ').replace('#', ' → ') : '');
 
   // input is taken on #view, not the canvas, so a benchmark can dispatch its events there
-  const map = MapCore.create(canvas, D, { antialias: AA, input: view$, font: FONT, motion });
+  const map = MapCore.create(canvas, D, { antialias: AA, input: view$, font: FONT, motion, ...(game && game.mapOptions) });
   if (!map) { fallback(); loaded(); return; }
+  if (game) game.attach(map);
   map.on('frame', function first(e) {
     if (e.drawn) { map.off('frame', first); loaded(); }
   });
@@ -103,7 +108,7 @@
   function fallback() {
     canvas.remove();
     const box = h('div', 'gl-fallback', null, view$);
-    h('p', null, 'Ваш браузер не поддерживает WebGL2 или он отключён, поэтому карта не может работать.', box);
+    h('p', null, game ? game.noMap : 'Ваш браузер не поддерживает WebGL2 или он отключён, поэтому карта не может работать.', box);
   }
 
   // ?debug: the map's interface in the console as `map`
@@ -144,6 +149,7 @@
       a.tabIndex = 0;
       a.setAttribute('aria-label', n.name + (n.ru ? ' (' + n.ru + ')' : ''));
       if (o.url) { a.href = o.url; a.target = '_blank'; a.rel = 'noopener'; }
+      else if (game) a.setAttribute('role', 'link'); // Enter works on it there
       a._o = o; o.link = a;
     }
   }
@@ -176,122 +182,19 @@
   let hovered = null; // the system under the pointer
   let kbd = null; // the system whose link has the keyboard focus
 
-  const ICON_COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
-  const ICON_OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-  const ICON_CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
-  const COPY_TITLE = 'Скопировать ссылку';
-  const CLOSE_TITLE = 'Закрыть карточку';
   const linkTo = id => location.href.split('#')[0] + '#' + id;
-
-  async function copyText(text) {
-    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fall back below */ }
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-    document.body.appendChild(ta);
-    ta.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch (e) { /* ignore */ }
-    ta.remove();
-    return ok;
+  // a pinned card gets the copy and close buttons, and its title links to the wiki; in the game mode there is nothing to
+  // copy, and a system's card offers its homeworlds
+  function fillTip(kind, obj, isPinned, box = tip) {
+    renderCard(box, kind, obj, { pinned: isPinned, buttons: isPinned });
   }
-  function copyButton(id, box) {
-    const b = h('button', 't-copy', null, box);
-    b.type = 'button';
-    b.title = COPY_TITLE;
-    b.setAttribute('aria-label', COPY_TITLE);
-    b.innerHTML = ICON_COPY;
-    b.addEventListener('click', async () => {
-      const ok = await copyText(linkTo(id));
-      b.classList.toggle('ok', ok);
-      b.classList.toggle('fail', !ok);
-      b.innerHTML = ok ? ICON_OK : ICON_COPY;
-      b.title = ok ? 'Ссылка скопирована' : 'Не удалось скопировать';
-      clearTimeout(b._t);
-      b._t = setTimeout(() => { b.classList.remove('ok', 'fail'); b.innerHTML = ICON_COPY; b.title = COPY_TITLE; }, 1600);
+  // a card, as the site and the editor's preview draw it (see MapShell at the top)
+  function renderCard(box, kind, obj, { pinned, buttons, factions = FAC } = {}) {
+    MapCard.render(box, kind, obj, {
+      factions, wikiBase: D.wikiBase, pinned, openLink,
+      copyLink: buttons && !game ? () => linkTo(obj.id) : null, onClose: buttons ? deselect : null,
+      extra: game && kind === 'node' ? game.worlds(obj.id, pinned) : null,
     });
-  }
-  function closeButton(box) {
-    const b = h('button', 't-copy t-close', null, box);
-    b.type = 'button';
-    b.title = CLOSE_TITLE;
-    b.setAttribute('aria-label', CLOSE_TITLE);
-    b.innerHTML = ICON_CLOSE;
-    b.addEventListener('click', () => deselect());
-  }
-
-  // a pinned card gets the copy and close buttons, and its title links to the wiki
-  function fillTip(kind, obj, url, isPinned, box = tip) {
-    return renderCard(box, kind, obj, { pinned: isPinned, buttons: isPinned, url });
-  }
-  // A card, as the site and the editor's preview draw it (see MapShell at the top). Text only through textContent:
-  // the data's texts are plain text, never markup
-  function renderCard(box, kind, obj, opts = {}) {
-    const isPinned = !!opts.pinned, fac = opts.factions || FAC;
-    const url = opts.url !== undefined ? opts.url : wikiUrl(obj.wiki);
-    box.textContent = '';
-    const f = fac[obj.faction] || fac.independent || { id: 'independent', name: '', full: '', color: '#cfd6e4', desc: '' };
-    box.style.setProperty('--tc', kind === 'node' && obj.faction === 'independent' ? '#cfd6e4' : f.color);
-    if (opts.buttons) { copyButton(obj.id, box); closeButton(box); }
-    let head;
-    if (isPinned && url) {
-      head = h('div', 't-name', null, box);
-      const a = h('a', 't-name-link', obj.name, head);
-      a.href = url; a.target = '_blank'; a.rel = 'noopener';
-    } else {
-      head = h('div', 't-name', obj.name, box);
-    }
-    if (kind === 'node' && obj.ru && obj.ru.toLowerCase() !== obj.name.toLowerCase()) h('span', 't-ru', obj.ru, head);
-    const meta = h('div', 't-meta', null, box);
-    if (kind === 'node') {
-      h('span', 't-tag t-fac', f.id === 'independent' ? 'Независимая' : f.name, meta);
-      // a capital is «столица», with its type unless it is a populated one: «столица (местоположение неизвестно)»,
-      // «столица · гештальт»
-      let ty = TYPE_RU[obj.type] || obj.type;
-      if (obj.capital) ty = obj.type === 'populated' ? TYPE_RU.capital : obj.type === 'unknown' ? `${TYPE_RU.capital} (${ty})` : `${TYPE_RU.capital} · ${ty}`;
-      if (MULT_RU[obj.mult]) ty += ' · ' + MULT_RU[obj.mult];
-      h('span', 't-tag', ty, meta);
-      if (obj.dyson) h('span', 't-tag', TYPE_RU.dyson, meta);
-    } else {
-      h('span', 't-tag t-fac', 'Территория', meta);
-      if (f.id !== 'independent' && f.name !== obj.name) h('span', 't-tag', f.name, meta);
-    }
-    let desc = obj.desc;
-    if (kind === 'terr') desc = f.desc;
-    if (!desc && kind === 'node') {
-      desc = obj.faction === 'independent' ? 'Независимая система вне территорий крупных фракций.'
-        : `Система: ${f.full}.`;
-    }
-    if (desc) h('p', 't-desc', desc, box);
-    // the system's populated worlds; on a pinned card those with an article are links
-    if (kind === 'node' && obj.worlds && obj.worlds.length) {
-      const p = h('p', 't-worlds', null, box);
-      h('span', 't-worlds-h', 'Заселённые миры: ', p);
-      obj.worlds.forEach((w, i) => {
-        if (i) p.append(' • ');
-        const u = wikiUrl(w.wiki);
-        if (u) {
-          const a = h('a', null, w.name, p);
-          a.href = u; a.target = '_blank'; a.rel = 'noopener';
-          a.title = wikiTitle(w.wiki);
-          if (!isPinned) a.tabIndex = -1;
-        } else {
-          h('span', null, w.name, p);
-        }
-      });
-    }
-    const foot = h('div', 't-foot', null, box);
-    // the wiki link is on a hover card too; it becomes clickable once the card is pinned
-    if (url) {
-      const a = h('a', 't-wiki', 'Открыть на вики ↗', foot);
-      a.href = url; a.target = '_blank'; a.rel = 'noopener';
-      if (!isPinned) a.tabIndex = -1;
-      h('div', 't-src', wikiTitle(obj.wiki), foot);
-    } else {
-      h('div', null, 'Отдельной статьи в вики пока нет', foot);
-    }
-    return foot;
   }
   // Hover intent: the first card appears after a short pause, so sweeping across the map stays quiet; while one is
   // open (or was just closed) the next appears at once, without animation. Cards sit beside their anchor, flipped
@@ -303,9 +206,10 @@
   // a card tw x th beside its anchor (x, y): below right, flipped where it would leave the window, then kept 8 px
   // inside the top and left edges. ox/oy: the card's corner nearest the anchor; dx/dy: how far the clamp moved it
   const TIP_GAP = 14;
+  let cardEdge = () => innerWidth; // the right edge the cards keep to, for an anchor at x (setCardEdge)
   function besideAnchor(x, y, tw, th) {
     let left = x + TIP_GAP, top = y + TIP_GAP, ox = 'left', oy = 'top';
-    if (left + tw > innerWidth - 8) { left = x - tw - TIP_GAP; ox = 'right'; }
+    if (left + tw > cardEdge(x) - 8) { left = x - tw - TIP_GAP; ox = 'right'; }
     if (top + th > innerHeight - 8) { top = y - th - TIP_GAP; oy = 'bottom'; }
     const cl = Math.max(8, left), ct = Math.max(8, top);
     return { left: cl, top: ct, ox, oy, dx: cl - left, dy: ct - top };
@@ -369,7 +273,7 @@
     clearTimeout(peekTimer);
     const again = !peek.hidden; // moving from one system to the next: no entry animation
     peekNode = a;
-    fillTip('node', a.n, a.url, false, peek);
+    fillTip('node', a.n, false, peek);
     peek.classList.remove('out');
     peek.classList.toggle('still', again);
     peek.hidden = false;
@@ -440,7 +344,7 @@
     if (at) o.at = at;
     setActive(o);
     selectHash(obj.id);
-    fillTip(kind, obj, o.url, true);
+    fillTip(kind, obj, true);
     tip.classList.add('pinned');
     highlight(obj.faction);
     showTipAtNode(o, true);
@@ -461,12 +365,12 @@
     if (next.kind === 'node') {
       setHovered(next);
       if (pinned) { if (next !== pinned) showPeek(next); return; } // the pinned card stays; this one comes beside it
-      fillTip('node', next.n, next.url);
+      fillTip('node', next.n, false);
       hoverHighlight(next.n.faction);
       showTipAtNode(next); // anchored to the system, not the cursor: it stays put while reading
     } else {
       if (pinned) return;
-      fillTip('terr', next.t, next.url);
+      fillTip('terr', next.t, false);
       hoverHighlight(next.t.faction);
       showTip(e.clientX, e.clientY);
     }
@@ -487,7 +391,7 @@
     if (editing) return; // the editor's
     const o = objOf(e.kind, e.id);
     if (!o) { deselect(); return; }
-    if (e.ctrlKey || e.metaKey || e.shiftKey) { if (o.url) window.open(o.url, '_blank', 'noopener'); return; }
+    if (e.ctrlKey || e.metaKey || e.shiftKey) { if (o.url) openLink(o.url); return; }
     if (e.detail > 1) return;
     if (o.kind === 'node') pinNode(o);
     else if (e.detail === 0) focusTerr(o); // a click with no position
@@ -501,20 +405,24 @@
     const hit = map.hitAt(e.clientX, e.clientY), o = objOf(hit.kind, hit.id);
     if (!o || !o.link || o.link.hidden) return;
     e.preventDefault();
+    focusQuietly(o);
+  });
+  function focusQuietly(o) {
     pressed = o;
     o.link.focus({ preventScroll: true, focusVisible: false });
     pressed = null;
-  });
+  }
   // the hidden links, clicked from the keyboard (Enter) or by assistive technology
   links.addEventListener('click', e => {
     const a = e.target.closest('a'), o = a && a._o;
     if (!o) return;
     if (editing) { e.preventDefault(); if (o.kind === 'node' && pick) pick('system', o.id); return; }
-    if (e.ctrlKey || e.metaKey || e.shiftKey) return; // a modifier click opens the wiki as a plain link
+    if (e.ctrlKey || e.metaKey || e.shiftKey) { if (o.url) openLink(o.url, e); return; } // opens the wiki as a plain link
     e.preventDefault();
     if (e.detail > 1) return;
     if (o.kind === 'node') pinNode(o);
     else focusTerr(o);
+    if (game && e.detail === 0 && o === pinned && tip.querySelector('.t-home button')) toHomeworlds(o);
   });
   // keyboard focus on a system lights it and pins its card; on a territory, shows the focus ring
   links.addEventListener('focusin', e => {
@@ -529,7 +437,46 @@
     const o = e.target._o;
     if (o && o === kbd) { kbd = null; setLit(); }
     if (o && o === ringed) setRing(null);
+    if (o && o === homing) homing = null;
   });
+
+  // ---------- the game mode: to the homeworlds from the keyboard ----------
+  // Enter on a system leads on to the homeworlds in its card, which is far down the tab order; closing the card leads
+  // back. A homeworld is chosen only where it can be seen: a system outside the window is flown to first. A flight cut
+  // short never lands, and one whose system's link has lost the focus meanwhile leaves the focus and the cards alone
+  let homing = null; // the system flown to
+  const inWindow = (x, y) => x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight;
+  function toHomeworlds(o, world) { // world: the one to stop at, or the first
+    const land = () => {
+      pinNode(o);
+      const all = [...tip.querySelectorAll('.t-home button')];
+      (all.find(b => b.value === world) || all[0]).focus();
+    };
+    const { x, y } = map.screenOf(o.id);
+    if (inWindow(x, y)) { land(); return; }
+    unpin();
+    homing = o;
+    map.flyTo(o.id, 3, 800, () => { if (homing === o) { homing = null; land(); } });
+  }
+  if (game) {
+    links.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      if (e.repeat) { e.preventDefault(); return; } // held down, it would start the flight anew each time
+      // the link of a system without an article has no address, and the browser makes no click of Enter on it
+      if (e.target.href || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault();
+      e.target.click();
+    });
+    // the map has been moved since the focus came to the card, and the card is out of the window: back to it first
+    tip.addEventListener('keydown', e => {
+      if ((e.key !== 'Enter' && e.key !== ' ') || e.defaultPrevented || !pinned || !e.target.closest('.t-home')) return;
+      const r = e.target.getBoundingClientRect(), o = pinned;
+      if (inWindow(r.x + r.width / 2, r.y + r.height / 2)) return;
+      e.preventDefault();
+      focusQuietly(o);
+      toHomeworlds(o, e.target.value);
+    });
+  }
 
   // ---------- legend ----------
   const lgF = document.getElementById('lg-factions');
@@ -660,21 +607,27 @@
   }
   function focusNode(n, k) {
     if (editing) { if (pick) pick('system', n.id); return; } // the editor flies there itself
-    const o = NODES.get(n.id);
     unpin();
     // pin() writes the anchor on landing; a flight cut short must not leave the previous card's in the address
     if (location.hash !== '#' + n.id) clearHash();
-    map.flyTo(n.id, k || 3, 800, () => pinNode(o));
+    map.flyTo(n.id, k || 3, 800, () => { const o = NODES.get(n.id); if (o) pinNode(o); }); // setData() may have come meanwhile
   }
   function selectHash(id) {
+    if (game) return; // the address in the game's window is nobody's to share
     try { history.replaceState(null, '', '#' + id); } catch (e) { /* file:// may refuse */ }
   }
   function clearHash() {
-    if (!location.hash) return;
+    if (!location.hash || game) return;
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
   }
   // also cancels a fly-to on its way: its landing would pin the card again
-  function deselect() { map.stop(); unpin(); clearHash(); }
+  function deselect() {
+    const from = game && tip.contains(document.activeElement) && pinned;
+    map.stop();
+    unpin();
+    clearHash();
+    if (from && from.link) focusQuietly(from);
+  }
   const qi = document.getElementById('q');
   document.getElementById('search').addEventListener('submit', e => {
     e.preventDefault();
@@ -703,12 +656,13 @@
     downOutside = false;
   });
   // the FPS meter's switch: it writes ?fps into the address, so the link with the meter on can be shared
-  const fpsBtn = document.getElementById('fps-toggle');
+  const fpsBtn = document.getElementById('fps-toggle'); // none in the game mode
   function showFpsBtn(on) {
+    if (!fpsBtn) return;
     fpsBtn.setAttribute('aria-pressed', String(on));
     fpsBtn.textContent = on ? 'Скрыть счётчик FPS' : 'Показать счётчик FPS';
   }
-  fpsBtn.onclick = () => {
+  if (fpsBtn) fpsBtn.onclick = () => {
     const on = fpsBtn.getAttribute('aria-pressed') !== 'true';
     const q = location.search.slice(1).split('&').filter(s => s && s.split('=')[0] !== 'fps');
     if (on) q.push('fps');
@@ -758,7 +712,7 @@
     const k = Math.max(map.fitK(), Math.min(view$.clientWidth / (x1 - x0 + 1), view$.clientHeight / (y1 - y0 + 1)) * 0.8);
     unpin();
     if (location.hash !== '#' + g.id) clearHash(); // as in focusNode
-    map.flyTo(cx, cy, k, 800, () => pinTerr(g, at));
+    map.flyTo(cx, cy, k, 800, () => { const now = TERR.get(g.id); if (now) pinTerr(now, at); }); // as in focusNode
   }
 
   const idFromHash = () => {
@@ -774,11 +728,11 @@
     else return false;
     return true;
   }
-  const fromHash = idFromHash();
+  const fromHash = game ? '' : idFromHash();
   // open the link unless the address changed meanwhile; a link naming nothing is removed from the address
   if (fromHash) setTimeout(() => { if (idFromHash() === fromHash && !openFromHash(fromHash)) clearHash(); }, motion ? 600 : 0);
   // a hash naming nothing closes the card (replaceState fires no hashchange)
-  addEventListener('hashchange', () => { if (!editing && !openFromHash(idFromHash())) deselect(); });
+  if (!game) addEventListener('hashchange', () => { if (!editing && !openFromHash(idFromHash())) deselect(); });
 
   // ---------- performance meter (?fps, or its switch in About) ----------
   // browser frame times (its own rAF loop), frames the core drew, and stats of the last three drags.
@@ -888,8 +842,9 @@
   if (params.has('fps')) setPerf(true);
   showFpsBtn(params.has('fps'));
 
-  // ---------- for the editor ----------
+  // ---------- for the editor and the review ----------
   function setData(d) {
+    const was = pinned;
     D = window.MAP_DATA = d;
     FAC = Object.fromEntries(D.factions.map(f => [f.id, f]));
     unpin();
@@ -901,6 +856,11 @@
     buildSearch();
     map.setData(D);
     applyFilters();
+    if (!was) return;
+    const o = (was.kind === 'node' ? NODES : TERR).get(was.id);
+    if (!o) clearHash();
+    else if (o.kind === 'node') pinNode(o);
+    else pinTerr(o, was.at);
   }
   function setEditing(on, onPick) {
     editing = !!on;
@@ -909,36 +869,33 @@
   }
   window.MapShell = {
     map, data: () => D, source: () => SOURCE, setData, setEditing,
-    renderCard: (box, kind, obj, opts) => renderCard(box, kind, obj, opts),
+    renderCard, publishedAddress,
+    setCardEdge(fn) { cardEdge = fn; },
   };
 
-  // The «Редактор» button and ?edit: the editor's stylesheet and scripts are loaded only then. Where they are:
-  // window.MAP_EDITOR (tools/build.js writes it into the built page), or the repository's files
+  if (game) return; // no editor there
+
+  // The review: its panel and highlights over the map just made. No editor here: it works on the published data. Still
+  // before the first frame, so a failure leaves the loading screen up, never a map with nothing saying it is a preview
   const edBtn = document.getElementById('editor-btn');
-  // The built page names them with their content's hash (editor.<hash>.js): a page kept in a browser's cache after an
-  // update asks for files the server no longer has, never for newer ones; and the editor checks the build's id it
-  // shares with the page. The page as it is in the repository is the developer's and asks for them afresh each time
-  const fresh = '?v=' + Date.now().toString(36);
-  const EDITOR = window.MAP_EDITOR || {
-    css: 'css/editor.css' + fresh,
-    js: ['js/submission.js', 'js/editor-issues.js', 'js/editor.js'].map(src => src + fresh),
-  };
+  if (review) {
+    edBtn.remove();
+    try {
+      window.MapReview.start(window.MapShell, review);
+    } catch (e) {
+      console.error(e);
+      startFailed('Не удалось показать эту версию карты.');
+    }
+    return;
+  }
+
+  // The «Редактор» button and ?edit: the editor's stylesheet and scripts are loaded only then
   let editorLoad = null;
   function loadEditor() {
     if (editorLoad) return editorLoad;
-    const css = new Promise((ok, fail) => {
-      const l = document.createElement('link');
-      l.rel = 'stylesheet'; l.href = EDITOR.css;
-      l.onload = ok; l.onerror = () => fail(Object.assign(new Error(EDITOR.css + ': not loaded'), { loadFailed: true }));
-      document.head.appendChild(l);
-    });
-    const js = EDITOR.js.reduce((p, src) => p.then(() => new Promise((ok, fail) => {
-      const sc = document.createElement('script');
-      sc.src = src;
-      sc.onload = ok; sc.onerror = () => fail(Object.assign(new Error(src + ': not loaded'), { loadFailed: true }));
-      document.body.appendChild(sc);
-    })), Promise.resolve());
-    editorLoad = Promise.all([css, js]).then(() => {
+    editorLoad = loadAssets(window.MAP_EDITOR || {
+      css: 'css/editor.css', js: ['js/submission.js', 'js/editor-issues.js', 'js/changes.js', 'js/editor.js'],
+    }).then(() => {
       if (!window.MapEditor || typeof window.MapEditor.start !== 'function') throw Object.assign(new Error('the editor did not start'), { stale: true });
       return window.MapEditor.start(window.MapShell);
     });
@@ -963,12 +920,7 @@
     h('p', null, 'Браузер показал сохранённую старую страницу, а файлы редактора на сервере уже новые. После обновления всё заработает.', box);
     const b = h('button', null, 'Обновить', box);
     b.type = 'button';
-    b.onclick = () => {
-      const q = new URLSearchParams(location.search);
-      q.set('r', Date.now().toString(36));
-      if (!q.has('edit')) q.set('edit', '');
-      location.replace(location.pathname + '?' + q.toString().replace(/=(?=&|$)/g, '') + location.hash);
-    };
+    b.onclick = () => location.replace(freshAddress('edit'));
     b.focus();
   }
   function openEditor() {
@@ -980,4 +932,85 @@
   }
   edBtn.onclick = openEditor;
   if (params.has('edit')) openEditor();
+
+  // ---------- parts loaded on use: the editor, the review, the game mode ----------
+  // Where a part's files are: { css, js: [...] } in window.MAP_EDITOR, MAP_REVIEW and MAP_GAME (tools/build.js writes them
+  // into the built page), or the repository's files. The built page names them with their content's hash (editor.<hash>.js): a page
+  // kept in a browser's cache after an update asks for files the server no longer has, never for newer ones; and the
+  // editor checks the build's id it shares with the page. The page as it is in the repository is the developer's and
+  // asks for them afresh each time. A file that does not load rejects with `loadFailed`
+  function loadAssets({ css, js }) {
+    const fresh = window.MAP_EDITOR ? '' : '?v=' + Date.now().toString(36);
+    const add = (tag, attrs, parent, name) => new Promise((ok, fail) => {
+      const el = Object.assign(document.createElement(tag), attrs);
+      el.onload = ok; el.onerror = () => fail(Object.assign(new Error(name + ': not loaded'), { loadFailed: true }));
+      parent.appendChild(el);
+    });
+    return Promise.all([
+      add('link', { rel: 'stylesheet', href: css + fresh }, document.head, css),
+      js.reduce((p, src) => p.then(() => add('script', { src: src + fresh }, document.body, src)), Promise.resolve()),
+    ]);
+  }
+  // this address with a fresh query string, which fetches the page itself anew; `flag`: a parameter to have in it
+  function freshAddress(flag) {
+    const q = new URLSearchParams(location.search);
+    q.set('r', Date.now().toString(36));
+    if (flag && !q.has(flag)) q.set(flag, '');
+    return location.pathname + '?' + q.toString().replace(/=(?=&|$)/g, '') + location.hash;
+  }
+
+  // the game mode's files, unless the page came with them; false when the loading screen shows what went wrong
+  async function loadGame() {
+    try {
+      if (!window.MapGame) await loadAssets(window.MAP_GAME || { css: 'css/game.css', js: ['js/game.js', 'js/game-demo.js'] });
+      if (!window.MapGame) throw new Error('the game mode did not start');
+      return true;
+    } catch (e) {
+      console.error(e);
+      startFailed('Не удалось загрузить игровой режим. Возможно, сайт обновился, а браузер показал сохранённую старую страницу.', true);
+      return false;
+    }
+  }
+  // the review's files, then the versions' data: MapReviewData.load()'s result, or null when the loading screen shows
+  // what went wrong
+  async function loadReview() {
+    const say = text => { document.querySelector('#loading p').textContent = text; };
+    say('Загрузка версии карты…');
+    try {
+      await loadAssets(window.MAP_REVIEW || { css: 'css/review.css', js: ['js/changes.js', 'js/review-data.js', 'js/review.js'] });
+      const RD = window.MapReviewData;
+      if (!RD || !window.MapReview) throw Object.assign(new Error('the review did not start'), { loadFailed: true });
+      const q = RD.parse(location.search);
+      if (!q || q.error) { startFailed(q ? q.error : 'Не удалось разобрать адрес страницы.'); return null; }
+      say(q.diff ? `Загрузка версий ${RD.short(q.diff)} и ${RD.short(q.ref)}…` : `Загрузка версии ${RD.short(q.ref)}…`);
+      let schema = window.MAP_SCHEMA; // the site's own, never the version's
+      if (!schema) {
+        const r = await fetch('data/schema.json', { cache: 'no-cache' });
+        if (!r.ok) throw Object.assign(new Error('data/schema.json: ' + r.status), { loadFailed: true });
+        schema = await r.json();
+      }
+      return await RD.load(q, schema);
+    } catch (e) {
+      console.error(e);
+      // a missing file: this page, kept by the browser, is older than the server's files (or the connection is gone)
+      if (e.loadFailed) startFailed('Не удалось загрузить просмотр версий. Возможно, сайт обновился, а браузер показал сохранённую старую страницу.', true);
+      else startFailed(/[а-яё]/i.test(e.message) ? e.message : 'Не удалось загрузить эту версию карты.');
+      return null;
+    }
+  }
+  // the loading screen says why there is no map and stays; `again`: offer to fetch the page anew
+  function startFailed(text, again) {
+    const box = document.getElementById('loading');
+    box.classList.add('failed');
+    box.querySelector('p').textContent = text;
+    if (again) h('a', null, 'Обновить страницу', box).href = freshAddress();
+    h('a', null, 'К опубликованной карте', box).href = publishedAddress();
+  }
+  // this page without the review, the game mode and the editor
+  function publishedAddress() {
+    const q = new URLSearchParams(location.search);
+    for (const k of ['ref', 'diff', 'game', 'edit', 'issue', 'r']) q.delete(k);
+    const s = q.toString().replace(/=(?=&|$)/g, '');
+    return location.pathname + (s && '?' + s);
+  }
 })();

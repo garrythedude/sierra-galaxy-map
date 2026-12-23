@@ -1,0 +1,41 @@
+/* Galactic map of SierraBay12 — the game mode (js/game.js), on top of css/map.css. Everything is under .game, which also
+   makes it win whichever of the two stylesheets comes first. The game's window is about 1000 × 700 CSS px, less with the
+   system's scaling. */
+
+/* the header: the homeworld now, and where to choose another */
+.game .title { min-width: 0; }
+.game .sub { display: block; overflow-wrap: anywhere; }
+.game .sub b { color: var(--accent); }
+.game .sub .hint { display: block; }
+
+/* the legend: what the rings on the map mean. The header is a line taller than the site's; a narrow window keeps the
+   height that css/map.css gives the legend there */
+@media not all and (max-width: 720px) {
+  .game .legend { max-height: calc(100% - 126px); }
+}
+.game .lg-home li { display: flex; align-items: center; gap: 8px; padding: 1px 4px; }
+.game .lg-home .ring { width: 13px; height: 13px; margin: 0 2px 0 3px; border: 1.5px solid #fff; border-radius: 50%; flex: none; }
+.game .lg-home .ring.chosen { border-color: var(--accent); }
+
+/* a card taller than the window scrolls inside */
+.game .tip { max-height: calc(100vh - 16px); overflow: hidden auto; }
+.game .tip .t-name { padding-right: 32px; } /* one button in the corner, not two */
+/* the homeworlds to choose from */
+.game .t-home { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 8px; }
+.game .t-home-h { flex: 0 0 100%; color: var(--muted); font-size: 12px; }
+.game .t-home button {
+  max-width: 100%; margin: 0; padding: 2px 8px 2px 6px; font: inherit; font-size: 12px; text-align: left; overflow-wrap: anywhere; cursor: pointer;
+  color: var(--text); background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.18); border-radius: 5px;
+  transition: color .15s, background-color .15s, border-color .15s;
+}
+/* a round box as a radio button's: empty, filled on the chosen one; the button's size stays */
+.game .t-home button::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border: 1px solid currentColor; border-radius: 50%;
+}
+.game .t-home button[aria-pressed="true"] { color: var(--accent); background: rgba(255,216,0,.1); border-color: rgba(255,216,0,.65); }
+.game .t-home button[aria-pressed="true"]::before { background: currentColor; }
+.game .t-home button:not([aria-pressed="true"]):hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.4); }
+.game .t-home button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+/* addresses to read in «О карте» */
+.game dialog p { overflow-wrap: anywhere; }

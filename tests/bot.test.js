@@ -96,6 +96,12 @@ function fixture() {
   return { api, issues, pr, prs, branches, commits, statuses, comments, dismissed, enabled, col, send, submit, refresh, close, closeSilently, sweep, dispatch };
 }
 
+// The link in the description must compare the current head with the main it was built on.
+async function checkLink(f) {
+  const links = [...f.pr(3).body.matchAll(/\]\((\S+)\)/g)].map(m => m[1]);
+  assert.deepEqual(links, [`https://garrythedude.github.io/sierra-galaxy-map/?diff=${await f.api.main()}&ref=${f.branches[3]}`]);
+}
+
 // Reviews, statuses and comments through the real transport. Each call is a separate job, so nothing stays cached.
 function live(f) {
   const l = { reviews: [], posted: {}, replies: [], dismissCode: 200 };
@@ -148,6 +154,7 @@ test('ordinary issues are ignored, malformed blocks fail closed, prose and attac
   assert.match(pr.body, /someone.*#3/);
   assert.match(pr.body, /🆑Galaxy Map Update: Writer\ntweak: Новый текст\.\n\/🆑/);
   assert.match(pr.body, /a-centauri.*desc/);
+  await checkLink(f);
   assert.match(f.commits[head].message, /\n\nCo-authored-by: someone <17\+someone@users.noreply.github.com>$/);
   assert.equal(f.statuses[head], 'success');
   assert.deepEqual(metadata(pr), { issue: 3, author: 17, base, head, hash: digest(S.parse(request, schema)), changelog: normal });
@@ -192,6 +199,7 @@ test('replays and human comments are no-ops; owner can update the changelog and 
   assert.deepEqual(f.col[before], f.col[after]);
   assert.deepEqual(f.dismissed, [103]);
   assert.equal(f.pr(3).title, 'Title changed');
+  await checkLink(f);
   assert.equal(f.statuses[after], 'success');
   await f.send();
   assert.equal(f.branches[3], after);
@@ -233,6 +241,7 @@ test('a main push combines independent changes, reports conflicts, accepts a man
   assert.notEqual(head, initial);
   assert.equal(f.col[head].systems[1].desc, 'Changed upstream');
   assert.equal(f.col[head].systems[0].desc, 'Submitted');
+  await checkLink(f);
   await verify(f.pr(3), f.api);
   const g = fixture();
   await g.submit(block('Submitted'));
@@ -244,6 +253,7 @@ test('a main push combines independent changes, reports conflicts, accepts a man
   g.issues[3].body = block('Resolved', initial, normal, await g.api.main(), other);
   await g.send();
   assert.equal(g.col[g.branches[3]].systems[0].desc, 'Resolved');
+  await checkLink(g);
   await verify(g.pr(3), g.api);
 });
 
@@ -294,8 +304,23 @@ test('failures after a push repair the PR on replay without duplicating commits'
     await f.send();
     assert.equal(f.branches[3], head);
     assert.equal(metadata(f.pr(3)).head, head);
+    await checkLink(f);
     await verify(f.pr(3), f.api);
   }
+});
+
+test('a description in an older format fails verification until a refresh rewrites it without a new commit', async () => {
+  const f = fixture();
+  await f.submit(block('Submitted'));
+  const head = f.branches[3], pr = f.pr(3), { body } = pr;
+  pr.body = body.replace(/^\[View.*\n\n/m, '');
+  assert.notEqual(pr.body, body);
+  await assert.rejects(verify(pr, f.api), /latest submission/);
+  await f.dispatch();
+  assert.equal(f.pr(3).body, body);
+  assert.equal(f.branches[3], head);
+  assert.deepEqual(f.dismissed, []);
+  await verify(f.pr(3), f.api);
 });
 
 test('a correction after interrupted initial publication can finish without a PR to load', async () => {

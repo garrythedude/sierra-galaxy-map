@@ -9,10 +9,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: pages
@@ -22,9 +19,12 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
           fetch-depth: 0 # the build number in the header is main's commit count
       - uses: actions/setup-node@v4
         with:
@@ -43,6 +43,10 @@ jobs:
     name: Deploy
     needs: build
     runs-on: ubuntu-latest
+    # Only this job can publish. It runs no code of the repository.
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -64,3 +64,10 @@ test('the page names the bundles of the review and of the game mode, which carry
   assert.match(read(game.js[0]), /window\.MapGame = [^]*window\.STARMAP_CTX = /);
   assert.ok(!page.includes('MapGame = '));
 });
+
+// A draft from a file can have any text for a colour: in a style attribute it could cover the page or load an address
+test('the editor puts no data into a style attribute', () => {
+  const js = fs.readFileSync(path.join(__dirname, '../js/editor.js'), 'utf8');
+  assert.doesNotMatch(js, /\bstyle: *[^'\s]/);
+  assert.doesNotMatch(js, /setAttribute\('style'|cssText/);
+});

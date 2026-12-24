@@ -242,6 +242,13 @@
       for (const c of kids.flat()) if (c != null && c !== false) e.append(c);
       return e;
     }
+    // A faction's colour swatch. Set as a property, never as the text of a style attribute: a draft from a file can have
+    // anything for a colour, and the property takes a colour only
+    function swatch(color) {
+      const e = h('span', { class: 'chip' });
+      e.style.color = color;
+      return e;
+    }
     // lookups over the current version, made again when it changes
     let IX = null;
     function ix() {
@@ -1427,7 +1434,7 @@
     // the factions as chips (swatch and short name); onPick(id)
     function factionChips(current, onPick, keyPrefix = 'fac.', facs = S.col.factions) {
       return facs.map(f => h('button', { type: 'button', class: 'ed-opt ed-facchip', 'data-key': keyPrefix + f.id, 'aria-pressed': String(f.id === current),
-        title: f.full || f.name, onclick: () => onPick(f.id) }, h('span', { class: 'chip', style: `color:${f.color}` }), h('span', { text: f.name })));
+        title: f.full || f.name, onclick: () => onPick(f.id) }, swatch(f.color), h('span', { text: f.name })));
     }
     // Pickers for a system's look; each click is one step: apply(patch). The icons show the look that click gives.
     // Type and multiplicity are one choice each; the traits (capital, Dyson sphere) go with any type and together.
@@ -3377,7 +3384,7 @@
       ]));
       const fo = ix().fac.get(o.faction);
       const facBtn = h('button', { type: 'button', class: 'ed-facbtn', 'data-key': 'faction', title: 'Сменить фракцию',
-        onclick: () => openFacPicker(facBtn) }, h('span', { class: 'chip', style: `color:${fo ? fo.color : '#fff'}` }),
+        onclick: () => openFacPicker(facBtn) }, swatch(fo ? fo.color : '#fff'),
       h('span', { text: fo ? `${fo.name}${fo.full && fo.full !== fo.name ? ' — ' + fo.full : ''}` : o.faction }), h('span', { class: 'ed-sub', text: '▾' }));
       panel.append(row(labelOf('systems', 'faction'), facBtn, { err: err('faction') }));
       panel.append(preview());
@@ -3527,7 +3534,7 @@
       ]));
       const fo = ix().fac.get(o.faction), fresh = freshFaction(o);
       const facBtn = h('button', { type: 'button', class: 'ed-facbtn', 'data-key': 'faction', title: 'Сменить фракцию',
-        onclick: () => openFacPicker(facBtn) }, h('span', { class: 'chip', style: `color:${fo ? fo.color : '#fff'}` }),
+        onclick: () => openFacPicker(facBtn) }, swatch(fo ? fo.color : '#fff'),
       h('span', { class: 'ed-facbtn-name', text: fresh ? fo.name || '(без имени)' : fo ? `${fo.name}${fo.full && fo.full !== fo.name ? ' — ' + fo.full : ''}` : o.faction }),
       fresh ? h('span', { class: 'ed-sub', text: 'новая' }) : null, h('span', { class: 'ed-sub', text: '▾' }));
       panel.append(row(labelOf('territories', 'faction'), facBtn, { err: `${file}|${id}|faction` }));
@@ -3632,7 +3639,7 @@
           onclick: e => { e.preventDefault(); e.stopPropagation(); moveFaction(f.id, d < 0 ? idx - 1 : idx + 2); } });
         const sum = h('summary', { draggable: 'true' },
           h('span', { class: 'ed-grip', text: '⠿', 'aria-hidden': 'true' }),
-          h('span', { class: 'chip', style: `color:${f.color}` }), h('span', { class: 'ed-fac-name', text: f.name }),
+          swatch(f.color), h('span', { class: 'ed-fac-name', text: f.name }),
           h('span', { class: 'ed-sub', text: f.id + (isNewFaction(f.id) ? ' · новая' : '') }), mv(-1, '↑'), mv(1, '↓'));
         const det = h('details', { class: 'ed-fac', open, ontoggle: () => {
           if (det.open && !(S.sel && S.sel.kind === 'faction' && S.sel.id === f.id)) select({ kind: 'faction', id: f.id }, { tab: false });

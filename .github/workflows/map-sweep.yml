@@ -35,6 +35,10 @@ jobs:
     concurrency:
       group: map-submission-writes
       queue: max
+    # Holds MAP_BOT_TOKEN. Only main can use this environment, so a workflow on another branch cannot read the token.
+    environment:
+      name: map-bot
+      deployment: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

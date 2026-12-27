@@ -1,5 +1,5 @@
 /* Galactic map of SierraBay12 — the map editor: systems, gateways, boundaries, factions and the cards' texts, on the
-   site's own WebGL map. Loaded by js/site-shell.js only when the «Редактор» button is used or the address has
+   site's own WebGL map. Loaded by js/site-shell.js only when the «Редактор карты» button is used or the address has
    ?edit; needs js/geometry.js, js/data.js and js/changes.js (MapGeometry, MapData, MapChanges) and the shell
    (window.MapShell).
 
@@ -163,7 +163,7 @@
   const NEEDS = {
     MapData: ['load', 'fromFiles', 'toFiles', 'validate', 'assemble', 'diff', 'keyOf', 'upgrade', 'markerKind', 'wikiPages', 'wikiKept', 'normalizeWiki', 'ringChanges'],
     MapChanges: ['describe', 'words', 'plural', 'followersIn'],
-    MapShell: ['setData', 'setEditing', 'renderCard', 'source', 'data'],
+    MapShell: ['setData', 'setEditing', 'renderCard', 'source', 'data', 'mapBox'],
     map: ['setData', 'moveSystem', 'setTerritoryRings', 'setPress', 'toMap', 'screenOf', 'hitAt'],
     MapGeometry: ['ringsMeet', 'segmentsMeet', 'pointInShape', 'ringLayout', 'frontierMake', 'frontierSplit'],
     MapSubmission: ['merge', 'create', 'encode', 'parse', 'validateChangelog'],
@@ -780,34 +780,23 @@
       map.highlight({ faction: s && s.kind === 'faction' ? s.id : null });
       setLit();
     }
-    // The part of the window where the map is not hidden (client px { l, r, t, b, pad }): left of the dock, below the
-    // header, and right of or above each panel on the left (the legend, the changelog panel). Of the ways round them,
-    // the one that shows box `bx` (map units) at the biggest zoom with `pad` px around it; no box: the biggest
-    function freeRect(bx, pad = 80) {
-      const dl = Math.min(innerWidth, dock.getBoundingClientRect().left) - 8, hd = document.querySelector('header.top');
-      const top = hd ? Math.min(innerHeight / 2, hd.getBoundingClientRect().bottom) : 0;
-      const obs = [document.getElementById('legend'), clOpen ? cl$ : null].filter(el => el && el.offsetParent !== null)
-        .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height && r.left < dl);
-      let best = null, bs = -Infinity;
-      for (let m = 0; m < 1 << obs.length; m++) {
-        const F = { l: 0, r: dl, t: top, b: innerHeight };
-        obs.forEach((o, i) => { if ((m >> i) & 1) F.l = Math.max(F.l, o.right + 8); else F.b = Math.min(F.b, o.top - 8); });
-        const w = F.r - F.l, ht = F.b - F.t;
-        if (w < 80 || ht < 80) continue;
-        F.pad = Math.min(pad, w / 6, ht / 6);
-        const s = bx ? Math.min((w - 2 * F.pad) / Math.max(bx[2] - bx[0], 1e-6), (ht - 2 * F.pad) / Math.max(bx[3] - bx[1], 1e-6)) * 1e6 + w * ht : w * ht;
-        if (s > bs) { bs = s; best = F; }
-      }
-      return best || { l: 0, r: dl, t: top, b: innerHeight, pad: Math.min(pad, dl / 6) };
+    // The part of the window where the map is not hidden (client px { l, r, t, b, pad }): right of the menu and of the
+    // changelog panel, left of the dock, with `pad` px to leave around what is shown there
+    function freeRect(pad = 80) {
+      const V = shell.mapBox(), r = Math.min(V.right, dock.getBoundingClientRect().left) - 8;
+      let l = Math.max(V.left, clOpen ? cl$.getBoundingClientRect().right : 0);
+      if (r - l < 80) l = V.left;
+      return { l, r, t: V.top, b: V.bottom, pad: Math.min(pad, (r - l) / 6, (V.bottom - V.top) / 6) };
     }
     // to a map point and zoom, the point landing in the middle of the map's free part (freeRect)
     function flyCenter(x, y, kk, done, F = freeRect()) {
-      map.flyTo(x + (innerWidth / 2 - (F.l + F.r) / 2) / kk, y + (innerHeight / 2 - (F.t + F.b) / 2) / kk, kk, 600, done);
+      const V = shell.mapBox();
+      map.flyTo(x + (V.left + V.right - F.l - F.r) / 2 / kk, y + (V.top + V.bottom - F.t - F.b) / 2 / kk, kk, 600, done);
     }
     // To a box of the map [x0, y0, x1, y1] (map units), framed in the map's free part with `pad` px around it: the
     // zoom stays when the box fits at it, else it zooms out just enough
     function flyFrame(b, done, pad = 80) {
-      const F = freeRect(b, pad);
+      const F = freeRect(pad);
       const bw = Math.max(b[2] - b[0], 1e-6), bh = Math.max(b[3] - b[1], 1e-6);
       const fit = Math.min((F.r - F.l - 2 * F.pad) / bw, (F.b - F.t - 2 * F.pad) / bh);
       const kk = Math.max(map.fitK() * 0.8, Math.min(map.view().k, fit, 12));
@@ -1575,7 +1564,7 @@
       const o = S.sel && S.sel.kind === 'system' ? selObj() : null;
       const q = o && map.screenOf(o.id);
       const right = dock.getBoundingClientRect().left - 8;
-      const show = !!q && S.tool === 'select' && !(DR && DR.moved) && q.x > 0 && q.x < right && q.y > 0 && q.y < innerHeight;
+      const show = !!q && S.tool === 'select' && !(DR && DR.moved) && q.x > shell.mapBox().left && q.x < right && q.y > 0 && q.y < innerHeight;
       quickBtn.hidden = !show;
       if (!show) { if (quickOpen && !q) closeQuick(); quick.hidden = true; return; }
       // right of the marker at its height: the name and the faction caption are above or below it, never beside
@@ -1586,7 +1575,7 @@
       const w = quick.offsetWidth, hh = quick.offsetHeight;
       let x = q.x + 40, y = q.y - hh / 2;
       if (x + w > right) x = q.x - w - 24;
-      x = Math.max(8, x);
+      x = Math.max(shell.mapBox().left + 8, x);
       y = Math.max(8, Math.min(innerHeight - hh - 8, y));
       quick.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
     }
@@ -2035,7 +2024,7 @@
     function placeHint() {
       if (hint.hidden || !hintAt) return;
       const w = hint.offsetWidth, hh = hint.offsetHeight, a = hintAt;
-      const F = { l: 8, t: 8, r: Math.min(innerWidth, dock.getBoundingClientRect().left) - 8, b: innerHeight - 8 };
+      const F = { l: shell.mapBox().left + 8, t: 8, r: Math.min(innerWidth, dock.getBoundingClientRect().left) - 8, b: innerHeight - 8 };
       const avoid = hintAvoid(), v = P.v;
       const at = ([dx, dy]) => [dx > 0 ? a.x + 16 : dx < 0 ? a.x - 16 - w : a.x - w / 2, dy > 0 ? a.y + 18 : dy < 0 ? a.y - 14 - hh : a.y - hh / 2];
       let best = HINT_SIDES[0], bs = Infinity;
@@ -2101,7 +2090,7 @@
       const w = ask.offsetWidth, hh = ask.offsetHeight, right = Math.min(innerWidth, dock.getBoundingClientRect().left) - 8;
       let x = q.x + 18, y = q.y - hh / 2;
       if (x + w > right) x = q.x - w - 18;
-      x = Math.max(8, x);
+      x = Math.max(shell.mapBox().left + 8, x);
       y = Math.max(8, Math.min(innerHeight - hh - 8, y));
       ask.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
     }
@@ -3412,7 +3401,7 @@
       card.append(worldsEditor(o));
       panel.append(card);
 
-      const onmap = h('fieldset', { class: 'ed-group' }, legend('На карте', `Тяните систему на карте: шаг ${String(GEOM.grid).replace('.', ',')}, Alt — без сетки. Ближе ${GEOM.minSystemDistance} к другой системе не подойдёт.`));
+      const onmap = h('fieldset', { class: 'ed-group' }, legend('На карте'));
       onmap.append(lookControls(o, p => applyLook(S.sel.id, p)));
       for (const k of ['type', 'mult', 'capital', 'label', 'nolabel', 'dyson']) onmap.append(h('span', { class: 'ed-err', 'data-err': err(k) }));
       onmap.append(affEditor(o));
@@ -3847,17 +3836,9 @@
     let clOpen = false;
     const cl$ = h('aside', { class: 'panel ed-cl', 'aria-label': 'Чейнджлог', hidden: true });
     app.appendChild(cl$);
-    // under the header, whatever its height
-    function placeChangelog() {
-      const hd = document.querySelector('header.top');
-      cl$.style.top = Math.round((hd ? hd.getBoundingClientRect().bottom : 70) + 8) + 'px';
-    }
-    addEventListener('resize', () => { if (clOpen) placeChangelog(); });
     function setChangelog(on) {
       clOpen = on;
       cl$.hidden = !on;
-      if (on) placeChangelog();
-      document.body.classList.toggle('ed-cl-open', on);
       clBtn.setAttribute('aria-pressed', String(on));
       if (on) renderChangelog();
     }
@@ -4274,7 +4255,7 @@
     }
 
     // ---------- start ----------
-    shell.setEditing(true, (kind, id) => { if (kind === 'system') select({ kind: 'system', id }, { fly: true }); });
+    shell.setEditing(true, (kind, id) => { if (kind === 'system') select({ kind: 'system', id }, { fly: true }); }, dock.getBoundingClientRect().width);
     setTool('select');
     pushMap();
     runChecks();

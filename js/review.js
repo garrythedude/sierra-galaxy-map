@@ -78,8 +78,7 @@
     document.body.classList.add('rv-on');
     const panel = h('aside', 'panel rv-panel');
     panel.setAttribute('aria-label', heading);
-    const header = document.querySelector('header.top');
-    header.after(panel);
+    document.getElementById('side').after(panel);
 
     const head = h('div', 'rv-head', null, panel);
     const toggle = h('button', 'rv-toggle', null, h('h2', null, null, head));
@@ -188,12 +187,10 @@
     // ---------- to a change ----------
     // the part of the window the panels leave free, client px
     function freeRect() {
-      const F = { l: 0, r: innerWidth, t: header.getBoundingClientRect().bottom, b: innerHeight };
-      const p = panel.getBoundingClientRect(), lg = document.getElementById('legend').getBoundingClientRect();
-      const wide = innerWidth > NARROW;
-      if (wide && !body.hidden) F.r = p.left; else F.t = p.bottom;
-      if (wide && !document.getElementById('legend-body').hidden) F.l = lg.right; else F.b = lg.top;
-      return F.r - F.l < 120 || F.b - F.t < 120 ? { l: 0, r: innerWidth, t: 0, b: innerHeight } : F;
+      const V = shell.mapBox(), F = { l: V.left, r: V.right, t: V.top, b: V.bottom };
+      const p = panel.getBoundingClientRect();
+      if (innerWidth > NARROW && !body.hidden) F.r = p.left; else F.t = p.bottom;
+      return F.r - F.l < 120 || F.b - F.t < 120 ? { l: V.left, r: V.right, t: V.top, b: V.bottom } : F;
     }
     // the cards open beside the panel, not over it
     shell.setCardEdge(x => {
@@ -202,11 +199,11 @@
     });
     function show(i) {
       select(i);
-      const b = markOf.get(i).box;
+      const b = markOf.get(i).box, V = shell.mapBox();
       const F = freeRect(), w = F.r - F.l, ht = F.b - F.t, pad = Math.min(60, w / 6, ht / 6);
       const fit = Math.min((w - 2 * pad) / Math.max(b[2] - b[0], 1e-6), (ht - 2 * pad) / Math.max(b[3] - b[1], 1e-6));
       const k = Math.max(map.fitK() * 0.8, Math.min(fit, 4));
-      map.flyTo((b[0] + b[2]) / 2 + (innerWidth / 2 - (F.l + F.r) / 2) / k, (b[1] + b[3]) / 2 + (innerHeight / 2 - (F.t + F.b) / 2) / k, k, 600,
+      map.flyTo((b[0] + b[2]) / 2 + (V.left + V.right - F.l - F.r) / 2 / k, (b[1] + b[3]) / 2 + (V.top + V.bottom - F.t - F.b) / 2 / k, k, 600,
         () => { if (S.sel === i && motion) { S.pulseAt = performance.now(); drawSoon(); } });
     }
     function select(i) {
@@ -394,14 +391,11 @@
       if (S.pulseAt) { if (performance.now() - S.pulseAt < PULSE_MS) drawSoon(); else S.pulseAt = 0; }
     }
 
-    // the panel hangs under the header, whatever its height (it wraps on a narrow window)
-    function place() { document.body.style.setProperty('--rv-top', Math.round(header.getBoundingClientRect().bottom + 8) + 'px'); }
     map.on('view', draw); // within the map's own frame, so the marks do not lag behind it
-    addEventListener('resize', () => { place(); drawSoon(); });
+    addEventListener('resize', drawSoon);
     (function watchDpr() { // another screen or browser zoom
       matchMedia(`(resolution: ${devicePixelRatio || 1}dppx)`).addEventListener('change', () => { drawSoon(); watchDpr(); }, { once: true });
     })();
-    place();
     drawSoon();
   }
 

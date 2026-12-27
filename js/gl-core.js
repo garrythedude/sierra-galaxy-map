@@ -6,21 +6,27 @@
    MapCore.create(canvas, data, options) -> map, or null when WebGL2 is missing or fails to start
      canvas    the <canvas> to draw into; its buffer follows its CSS box × devicePixelRatio
      data      the map data (window.MAP_DATA: MapData.assemble() of data/*.json, js/data.js)
-     options   antialias  multisampling on top of the shaders' own edge antialiasing (default true)
+     options   antialias  multisampling on top of the shaders' own edge antialiasing (default true); never used when
+                          WebGL2 runs in software
                input      the element that takes wheel, pointer and click input (default canvas.parentElement); it gets
                           the class `dragging` during a drag and data-hit="system" | "territory" under the pointer
                motion     decorative motion and eased camera moves (default: unless prefers-reduced-motion)
                font       CSS font-family of the map's text (default 'monospace'); must be loaded before create()
+               inset      what of the canvas is covered at its sides, as setInset() takes it (default: nothing)
                pulse      which systems pulse, as setPulse() takes it (default null: the capitals)
                decorFps   at most so many frames a second while nothing but the markers' animation asks for them
-                          (default: no limit); input, camera moves and fades are drawn at the screen's full rate
+                          (default: no limit; in software never more than 10); input, camera moves and fades are drawn
+                          at the screen's full rate
    MapCore.drawMarker(ctx, node, font)     a marker's still look on a Canvas2D context, CSS px about its origin
    MapCore.frameDue(now, last, fps)        decorFps's pacing: whether to draw the frame at `now` when the last one drawn
                                            was at `last` (ms)
+   MapCore.quality(renderer, options)      -> { antialias, decorFps } as create() uses them with WebGL2 of this name
+                                           (UNMASKED_RENDERER_WEBGL); decorFps 0: no limit
 
    commands
      zoomIn(), zoomOut(), reset()
-     flyTo(x, y, k, ms = 750, done)        to a map point and zoom; done() on landing
+     flyTo(x, y, k, ms = 750, done)        to a map point and zoom; done() on landing. The point lands in the middle of
+                                           the part in sight (setInset())
      flyTo(id, k = 3, ms = 800, done)      to a system, zoomed in to at least k; false if there is none
      stop()                                stops a fly-to or eased zoom; its done() is not called
      setLayers({ labels, gateways, territories, markup })   a key left out stays; a hidden layer takes no pointer
@@ -33,12 +39,17 @@
                                            its emblem and its turning spokes. Unknown ids are ignored. Kept through
                                            setData(). Idle, or without `motion`, the listed systems wear a still ring
                                            instead, wider than the white one of a lit system; the default capitals none
+     setInset({ left, right })             how much of the canvas is under the page's panels, CSS px. The view stays where
+                                           it is; the commands that move it and view() go by the part in sight
      hitAt(clientX, clientY)               -> { kind: 'system' | 'territory' | null, id }
      inTerritory(id, x, y)                 whether a map point is inside a territory (evenodd)
      mapToScreen(x, y)                     -> { x, y } in client px
      screenOf(id)                          -> a system's marker in client px, or null
-     view()                                -> { x, y, k }: the map point at the centre, CSS px per map unit
-     fitK()                                -> k of the whole-map view
+     view()                                -> { x, y, k }: the map point in the middle of the part in
+                                           sight (setInset()), CSS px per map unit
+     fitK()                                -> k of the whole-map view, reset()
+     ready()                               -> a promise: the factions' flags, which come after the first frame, are in the
+                                           next one drawn
      toMap(clientX, clientY)               -> { x, y }: the map point under a point on screen
      on(name, fn), off(name, fn)
 
@@ -1290,7 +1301,6 @@ void main() {
     const W = D.size[0], H = D.size[1];
     const input = options.input || canvas.parentElement;
     const motion = options.motion !== undefined ? !!options.motion : !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const AA = options.antialias !== false;
     const FONT = options.font || 'monospace';
     let idle = false; // no input for a while: decorative motion is stopped (see the idle section)
     // everything from here to the WebGL section that depends on the data is (re)made by buildScene()
@@ -1945,7 +1955,7 @@ void main() {
     // whole pixels of the bake. The canvas is kept for a lost context
     const flagS = FLAG_S(devicePixelRatio || 1);
     // made again (and baked again) by setData() only when the territories' shapes or factions change
-    let flags = [], flagsKey = null, flagGen = 0;
+    let flags = [], flagsKey = null, flagGen = 0, baked = null; // baked: the promise of the last bakeFlags()
     function buildFlags() {
       const key = JSON.stringify(D.territories.map(t => [t.faction, t.points, t.holes || null]));
       if (key === flagsKey) { for (const fl of flags) fl.T = flagT[fl.art.f] || tr(1); return false; }
@@ -1988,7 +1998,8 @@ void main() {
 
     // ---------- WebGL ----------
     // no WebGL2 (switched off, or not supported): create() returns null and the shell shows its fallback
-    const gl = canvas.getContext('webgl2', { antialias: AA, alpha: false, depth: false, stencil: true, premultipliedAlpha: true });
+    const { antialias, decorFps } = quality(rendererName(), options);
+    const gl = canvas.getContext('webgl2', { antialias, alpha: false, depth: false, stencil: true, premultipliedAlpha: true });
     if (!gl) return null;
 
     function compile(type, src) {
@@ -2473,7 +2484,6 @@ void main() {
     // animated marker in view the stars twinkle at ~10 frames a second
     let raf = 0, inFrame = false, dirty = false, lost = false, twinkleTimer = 0;
     // decorFps: while only the markers' animation wants frames, the loop runs on but draws just those that are due
-    const DECOR_FPS = options.decorFps > 0 ? +options.decorFps : 0;
     let paced = false, drawnAt = -Infinity;
     let anim = null; // the step of a running fly-to or eased zoom, called with the frame time before drawing
     let dpr = 1, cw = 0, ch = 0;
@@ -2509,14 +2519,14 @@ void main() {
       let drawn = false;
       try {
         if (anim) anim(now);
-        if (paced && frameDue(now, drawnAt, DECOR_FPS)) dirty = true;
+        if (paced && frameDue(now, drawnAt, decorFps)) dirty = true;
         if (dirty && !lost && !gl.isContextLost()) { dirty = false; render(now); drawn = true; }
       } finally { inFrame = false; }
       // told once the frame is drawn, outside it: a handler may move the camera, which requests the next frame. A new
       // canvas size moves what is on screen too (a pinned card's anchor), whatever the view
       if (drawn && (shown.x !== view.x || shown.y !== view.y || shown.k !== view.k || shown.w !== rect.width || shown.h !== rect.height)) {
         shown.x = view.x; shown.y = view.y; shown.k = view.k; shown.w = rect.width; shown.h = rect.height;
-        emit('view', { x: view.x, y: view.y, k: view.k });
+        emit('view', inSight());
       }
       // what is under a pointer at rest may have changed with the frame: the map moved, a label came or went, a layer
       // was toggled (Chrome updates :hover the same way when content moves under the mouse)
@@ -2563,7 +2573,7 @@ void main() {
       gl.bindVertexArray(null);
       // the next frame: the intro fade goes on, a system or label fades, the notes fade, a marker in view moves
       const turning = moving && animatedInView();
-      if ((introOn && introMs < INTRO_MS) || fading || (turning && !DECOR_FPS)) dirty = true;
+      if ((introOn && introMs < INTRO_MS) || fading || (turning && !decorFps)) dirty = true;
       paced = turning && !dirty;
       drawnAt = now;
       // otherwise the slow twinkle needs only ~10 frames a second, and none once the visitor has left the map alone
@@ -2584,11 +2594,17 @@ void main() {
 
     // ---------- view (pan / zoom) ----------
     const view = { x: W / 2, y: H / 2, k: 1 };
-    let fitK = 1;
+    // fitK: the whole map in the canvas, which the look of the zoom levels goes by; homeK: in the part of the canvas in
+    // sight, whose middle is `aside` px right of the canvas's (setInset()); minK: the farthest zoom
+    let fitK = 1, homeK = 1, aside = 0, minK = 0;
+    const inset = { left: 0, right: 0, ...options.inset };
     let rect = canvas.getBoundingClientRect(); // the canvas on screen, in client px
     function computeFit() {
       rect = canvas.getBoundingClientRect();
       fitK = Math.min(rect.width / W, rect.height / H) * 0.97;
+      homeK = Math.min(Math.max(80, rect.width - inset.left - inset.right) / W, rect.height / H) * 0.97;
+      aside = (inset.left - inset.right) / 2;
+      minK = homeK * 0.8; // homeK is never above fitK
     }
     // the drawing buffer in device pixels; dpr is the exact ratio it ends up with
     function sizeCanvas() {
@@ -2599,8 +2615,8 @@ void main() {
       dpr = cw / Math.max(1, rect.width);
     }
     function clampView() {
-      view.k = clamp(view.k, fitK * 0.8, 12);
-      view.x = clamp(view.x, 0, W);
+      view.k = clamp(view.k, minK, 12);
+      view.x = clamp(view.x, Math.min(0, -aside / view.k), Math.max(W, W - aside / view.k)); // any point can be in the middle
       view.y = clamp(view.y, 0, H);
     }
     // drawn once per frame, however many pointer and wheel events come
@@ -2615,7 +2631,7 @@ void main() {
     // into its new zoom over a few frames instead of jumping; notches that come in meanwhile add to the target
     let wz = null; // { k: target zoom, sx, sy: screen anchor, p: map point under it, t: last frame time }
     function zoomAt(sx, sy, factor) {
-      const k = clamp((wz ? wz.k : view.k) * factor, fitK * 0.8, 12);
+      const k = clamp((wz ? wz.k : view.k) * factor, minK, 12);
       const p = screenToMap(sx, sy);
       if (!motion) {
         view.k = k;
@@ -2646,22 +2662,32 @@ void main() {
     function stopMotion() { anim = null; wz = null; }
     function flyTo(x, y, k, ms = 750, done) {
       stopMotion();
-      const s = { x: view.x, y: view.y, k: view.k };
-      if (!motion || !(ms > 0)) { Object.assign(view, { x, y, k }); apply(); done && done(); return; } // ms 0: at once (0 / 0 would never land)
+      k = clamp(k, minK, 12);
+      const s = inSight(), off = aside; // x is that of the middle in sight all the way
+      if (!motion || !(ms > 0)) { Object.assign(view, { x: x - off / k, y, k }); apply(); done && done(); return; } // ms 0: at once (0 / 0 would never land)
       const t0 = performance.now();
       const ease3 = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
       const step = now => {
         const t = Math.min(1, (now - t0) / ms), e = ease3(t);
-        view.x = s.x + (x - s.x) * e;
-        view.y = s.y + (y - s.y) * e;
         view.k = Math.exp(Math.log(s.k) + (Math.log(k) - Math.log(s.k)) * e);
+        view.x = s.x + (x - s.x) * e - off / view.k;
+        view.y = s.y + (y - s.y) * e;
         apply();
         if (t >= 1 && anim === step) { anim = null; done && done(); }
       };
       anim = step;
       requestFrame();
     }
-    const resetView = () => flyTo(W / 2, H / 2, fitK);
+    const resetView = () => flyTo(W / 2, H / 2, homeK);
+    // the view by the middle of the part in sight
+    const inSight = () => ({ x: view.x + aside / view.k, y: view.y, k: view.k });
+    // nothing on screen moves with it, nor may the next move of the camera jump: the farthest zoom never comes nearer
+    function setInset(o) {
+      const far = minK;
+      Object.assign(inset, o);
+      computeFit();
+      minK = Math.min(far, minK);
+    }
 
     // ---------- hit testing ----------
     // What is under a point, on the CPU: labels on top, then the systems' hit circles, then the territories; among
@@ -2809,7 +2835,7 @@ void main() {
         const [a, b] = [...ptrs.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
         if (pinch.d < PINCH_MIN) pinch.d = d; // not apart yet: the scale will count from here
-        const nk = pinch.d < PINCH_MIN ? pinch.k : clamp(pinch.k * d / pinch.d, fitK * 0.8, 12);
+        const nk = pinch.d < PINCH_MIN ? pinch.k : clamp(pinch.k * d / pinch.d, minK, 12);
         const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
         view.k = nk;
         view.x = pinch.mid.x - (mx - rect.left - rect.width / 2) / nk;
@@ -2914,11 +2940,12 @@ void main() {
 
     // ---------- boot ----------
     function onResize() {
-      const wasFit = Math.abs(view.k - fitK) < 1e-3;
+      const wasFit = Math.abs(view.k - homeK) < 1e-3, { x } = inSight();
       computeFit();
       sizeCanvas();
       if (!MK || MK.ratio !== (devicePixelRatio || 1)) buildMarkers(); // another screen or browser zoom
-      if (wasFit) view.k = fitK;
+      if (wasFit) view.k = homeK;
+      view.x = x - aside / view.k;
       lastK = null; // fitK changed
       seedStars();
       apply();
@@ -2932,12 +2959,13 @@ void main() {
     computeFit();
     sizeCanvas();
     buildMarkers();
-    view.k = fitK;
+    view.k = homeK;
+    view.x -= aside / homeK;
     seedStars();
     apply();
     idleTimer = setTimeout(checkIdle, IDLE_MS);
     if (introOn) setTimeout(() => { introOn = false; invalidate(); }, 2600);
-    bakeFlags();
+    baked = bakeFlags();
 
     // ---------- changing the data ----------
     function setData(d) {
@@ -2945,7 +2973,7 @@ void main() {
       const bake = buildScene();
       buildMarkers();
       if (!lost && !gl.isContextLost()) uploadScene();
-      if (bake) bakeFlags();
+      if (bake) baked = bakeFlags();
       refreshSystems();
       refreshFocus();
       invalidate();
@@ -3012,8 +3040,8 @@ void main() {
 
     // ---------- the interface (see the top of the file) ----------
     return {
-      zoomIn() { flyTo(view.x, view.y, view.k * 1.6, 300); },
-      zoomOut() { flyTo(view.x, view.y, view.k / 1.6, 300); },
+      zoomIn() { const v = inSight(); flyTo(v.x, v.y, v.k * 1.6, 300); },
+      zoomOut() { const v = inSight(); flyTo(v.x, v.y, v.k / 1.6, 300); },
       reset() { resetView(); },
       // flyTo(x, y, k, ms, done), or flyTo(id, k, ms, done) to a system
       flyTo(a, b, c, d, e) {
@@ -3056,8 +3084,10 @@ void main() {
         if (!n) return null;
         return { x: rect.left + rect.width / 2 + (n.x - view.x) * view.k + (m ? rowShift(m, view.k) : 0), y: rect.top + rect.height / 2 + (n.y - view.y) * view.k };
       },
-      view() { return { x: view.x, y: view.y, k: view.k }; },
-      fitK() { return fitK; },
+      view() { return inSight(); },
+      setInset(o) { setInset(o || {}); },
+      fitK() { return homeK; },
+      ready() { return baked; },
       toMap(cx, cy) { const p = screenToMap(cx, cy); return { x: p.x, y: p.y }; },
       setData(d) { setData(d); },
       moveSystem(id, x, y) { return moveSystem(id, x, y); },
@@ -3078,5 +3108,28 @@ void main() {
   // screen's refreshes in between are skipped, so frames come evenly, every 2nd at 60 Hz and every 6th at 170 for 30 fps
   function frameDue(now, last, fps) { return now - last >= 1000 / fps - 1; }
 
-  window.MapCore = { create, drawMarker, frameDue };
+  // What draws WebGL2 here, '' if nothing does. Antialiasing is chosen when a context is made, so a context of its own
+  // tells, a few ms and released at once. failIfMajorPerformanceCaveat would not do: Chrome refuses its own fallback to
+  // software with it, but not a SwiftShader or WARP chosen by a switch
+  function rendererName() {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 1;
+    const gl = cv.getContext('webgl2', { antialias: false });
+    if (!gl) return '';
+    const info = gl.getExtension('WEBGL_debug_renderer_info'), lose = gl.getExtension('WEBGL_lose_context');
+    const name = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    if (lose) lose.loseContext();
+    return String(name);
+  }
+
+  // Without a video card, or with hardware acceleration switched off, the processor draws every pixel (WARP on Windows,
+  // SwiftShader, Mesa's llvmpipe and softpipe): the map goes without multisampling, some 30% of a frame's cost, and draws
+  // its decorative motion 10 times a second at most
+  function quality(renderer, options) {
+    const software = /basic render|swiftshader|llvmpipe|softpipe|software/i.test(renderer);
+    const fps = options.decorFps > 0 ? +options.decorFps : 0;
+    return { antialias: options.antialias !== false && !software, decorFps: software ? Math.min(fps || 10, 10) : fps };
+  }
+
+  window.MapCore = { create, drawMarker, frameDue, quality };
 })();

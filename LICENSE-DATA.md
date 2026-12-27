@@ -7,4 +7,6 @@ The map's data and texts — everything under `data/` (systems, territories, gat
 
 **Authors.** The lore, the original galactic map and the wiki articles the texts are based on are by the authors of [Baystation12](https://github.com/Baystation12/Baystation12), [SierraBay12](https://github.com/SierraBay/SierraBay12) and the SierraBay12 wiki (https://sierra.celadon.pro/). The interactive map and its data are by [garrythedude](https://github.com/garrythedude) and the contributors whose changes were accepted into this repository (see the commit history).
 
+The logo `tools/sierralogo.png` is `html/images/sierralogo.png` of SierraBay12, under the same license.
+
 The site's code (`js/`, `css/`, `tools/`, the `*.html` pages) is licensed under the GNU AGPL v3; its text is in [LICENSE](LICENSE).

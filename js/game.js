@@ -131,13 +131,15 @@
       h('span', 'hint', worlds.size ? 'Чтобы выбрать мир, откройте карточку системы с кольцом'
         : 'На карте нет миров, доступных персонажу. Список миров — на вкладке Background', document.querySelector('.top .sub'));
       if (!worlds.size) return;
-      const title = h('h2', null, 'Родной мир'), rows = h('ul', 'lg-home');
+      const part = h('section');
+      h('h2', null, 'Родной мир', part);
+      const rows = h('ul', 'lg-home', null, part);
       for (const [cls, text] of [['ring', 'можно выбрать'], ['ring chosen', 'выбран сейчас']]) {
         const li = h('li', null, null, rows);
         h('span', cls, null, li);
         li.append(text);
       }
-      document.getElementById('legend-body').prepend(title, rows);
+      document.getElementById('legend').prepend(part);
       document.querySelector('#about p').after(h('p', null, 'Белым кольцом отмечены системы с мирами, доступными персонажу, '
         + 'золотым — система выбранного мира. Чтобы сменить родной мир, откройте карточку системы и нажмите на название мира.'));
     }

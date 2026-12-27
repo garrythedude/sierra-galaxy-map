@@ -7,6 +7,8 @@
 
    dist/
      index.html, favicon.svg, gl.html   the site (GitHub Pages publishes this folder, .github/workflows/pages.yml)
+     preview.jpg                        the picture for links in chats. Not made here: tools/preview.js draws it in a
+                                        browser after the build. Its address in the page has the picture's key
      editor.<hash>.js, editor.<hash>.css   the editor, loaded by the page only when it is opened («Редактор», ?edit):
                                         js/geometry.js, js/data.js, the data as data/*.json holds it, js/changes.js and
                                         js/editor.js; named by their content's hash, with the build's id in both the page
@@ -27,6 +29,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { ROOT, readData, gameData, MapData } = require('./lib.js');
+const { previewKey } = require('./preview.js');
 
 // LF whatever the checkout has: the same sources give the same files
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
@@ -77,7 +80,7 @@ function gamePage(indexHtml, info) {
   <!-- sierra-galaxy-map, ${version}: made by tools/build.js, not to be edited here -->
   <script>window.STARMAP_CTX = "%STARMAP_CTX%";</script>
 `, 'the charset');
-  p.swap(/(?: *<meta (?:name="description"|property="og:|name="theme-color")[^\n]*\n)+/, '', "the site's description");
+  p.swap(/(?: *<meta (?:name="description"|property="og:|name="twitter:|name="theme-color")[^\n]*\n)+/, '', "the site's description");
   p.swap(/<link rel="icon"[^>]*>/, '<link rel="icon" href="data:,">', 'the icon'); // an empty one, or the browser asks for /favicon.ico
   p.swap(/Попробуйте обновить страницу\./, 'Закройте окно и откройте его снова.', 'the advice when the map does not start');
   p.swap(CSS_LINK, '<link rel="stylesheet" href="starmap.css">', 'the css/map.css link');
@@ -138,6 +141,7 @@ function main(outArg) {
   // index.html: the stylesheet and the scripts of the page in the repository, inlined
   const indexHtml = read('index.html');
   const { swap, text: pageText } = swapper(indexHtml);
+  swap(/\/preview\.jpg"/, `/preview.jpg?v=${previewKey(data)}"`, "the picture's address"); // chats ask again only for a new address
   swap(CSS_LINK, `<style>\n${css.trim()}\n</style>`, 'the css/map.css link');
   swap(SCRIPTS,
     `  <script>\n${info ? 'window.MAP_BUILD = ' + jsonForScript(info) + ';\n' : ''}window.MAP_EDITOR = ${jsonForScript(editorInfo)};\nwindow.MAP_REVIEW = ${jsonForScript(reviewInfo)};\nwindow.MAP_GAME = ${jsonForScript(demoInfo)};\n${dataJs}</script>\n` +

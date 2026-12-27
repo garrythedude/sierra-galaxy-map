@@ -66,6 +66,8 @@ if(href_list["open_wiki"])
 
 Run `node --test tests/*.test.js`, `node tools/check.js --wiki` and `node tools/build.js` with Node.js 22 or later. `--wiki` fails on every broken wiki link. Add `--base main` to fail only on links that differ from `main`, as the pull request check does. The build writes the site to `dist/` and the [game package](#game-package) to `dist/game/`. Set `MAP_BOT_ENABLED=true` to build an editor that accepts submissions. The tests use local GitHub fixtures. Only the optional wiki check contacts the wiki.
 
+`node tools/preview.js` draws `dist/preview.jpg`, the picture that chats show for a link to the site. It runs the map in headless Edge, Chrome or Chromium. Set `BROWSER_BIN` to use another browser. Run it after the build, which clears `dist/`. The site's workflow draws a new picture only when something it shows has changed: systems, gateways, borders, names, colors or the map's code. Otherwise it reuses the last one.
+
 ## Licenses
 
 - Code — [GNU AGPL v3](LICENSE), as in SierraBay12.

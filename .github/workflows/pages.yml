@@ -35,6 +35,32 @@ jobs:
         run: node tools/build.js
         env:
           MAP_BOT_ENABLED: ${{ vars.MAP_BOT_ENABLED }}
+      # The picture for links in chats (tools/preview.js). A browser draws it only when what it shows has changed. If that
+      # fails, the site goes out with the last picture, and the next run tries again
+      - name: Get the key of the picture
+        id: key
+        run: |
+          key=$(node tools/preview.js --key)
+          echo "key=$key" | tee -a "$GITHUB_OUTPUT"
+      - name: Look for the picture of an earlier build
+        id: picture
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/preview.jpg
+          key: preview-${{ steps.key.outputs.key }}
+          restore-keys: preview-
+      - name: Draw the picture
+        id: draw
+        if: steps.picture.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        run: node tools/preview.js
+      - name: Keep the picture
+        if: steps.draw.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: dist/preview.jpg
+          key: preview-${{ steps.key.outputs.key }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

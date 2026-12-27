@@ -40,7 +40,7 @@ test('the page has one place for the character, before every script, and nothing
   assert.ok(page.indexOf(line) < page.indexOf('</head>'));
   assert.ok(page.startsWith('<!DOCTYPE html>\n'));
   assert.match(page, /<!-- sierra-galaxy-map, (build \d+ \([0-9a-f]{40}\)|an unknown build)/);
-  for (const gone of ['data-site', 'editor-btn', 'fps-toggle', 'og:', 'favicon', 'обновить страницу']) assert.ok(!page.includes(gone), gone);
+  for (const gone of ['data-site', 'editor-btn', 'fps-toggle', 'og:', 'twitter:', 'preview.jpg', 'favicon', 'обновить страницу']) assert.ok(!page.includes(gone), gone);
   assert.match(page, /Закройте окно и откройте его снова/);
 });
 
@@ -59,7 +59,7 @@ test('nothing comes from outside the package', () => {
 test('line ends are LF whatever the sources have', () => {
   const [lf, crlf] = ['\n', '\r\n'].map((eol, i) => {
     const root = path.join(dir, 'sources' + i);
-    for (const from of ['index.html', 'favicon.svg', 'gl.html', 'css', 'js', 'data', 'tools/build.js', 'tools/lib.js']) {
+    for (const from of ['index.html', 'favicon.svg', 'gl.html', 'css', 'js', 'data', 'tools/build.js', 'tools/lib.js', 'tools/preview.js', 'tools/sierralogo.png']) {
       fs.cpSync(path.join(ROOT, from), path.join(root, from), { recursive: true });
     }
     for (const f of fs.readdirSync(root, { recursive: true }).map(f => path.join(root, f))) {

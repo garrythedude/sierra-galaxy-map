@@ -37,11 +37,11 @@
     current: 'Earth',
   };
 
-  // the last messages, the newest on top, between the legend and the zoom buttons; the map takes clicks through it
+  // the last messages, the newest on top, between the menu and the zoom buttons; the map takes clicks through it
   const SHOWN = 3;
   const box = document.createElement('div'), list = document.createElement('ol');
-  box.style.cssText = 'position:fixed;left:260px;right:62px;bottom:12px;z-index:4;padding:5px 10px;pointer-events:none;'
-    + 'font:11px/1.4 var(--mono);color:var(--muted);background:var(--panel);border:1px dashed var(--panel-border);border-radius:8px';
+  box.style.cssText = 'position:fixed;left:calc(var(--side) + 12px);right:62px;bottom:12px;z-index:4;padding:5px 10px;pointer-events:none;'
+    + 'font:11px/1.4 var(--mono);color:var(--muted);background:var(--panel);border:1px dashed var(--line);border-radius:4px';
   list.style.cssText = 'margin:0;padding:0;list-style:none;color:var(--text);overflow-wrap:anywhere';
   const head = document.createElement('div');
   head.textContent = 'Демо игрового режима. Сообщений игре пока нет';

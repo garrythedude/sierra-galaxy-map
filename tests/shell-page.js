@@ -38,6 +38,8 @@ module.exports = function page(search, { load, parse = () => ({ ref: 'edit/7', d
       if (was) was.fire('focusout');
       this.fire('focusin');
     },
+    blur() { if (document.activeElement === this) { document.activeElement = null; this.fire('focusout'); } },
+    select() {}, scrollIntoView() {},
     matches: () => true, contains(e) { for (; e; e = e.parent) if (e === this) return true; return false; },
     closest(sel) { for (let e = this; e; e = e.parent) if (is(e, sel)) return e; return null; },
     // one selector, or two for a descendant
@@ -89,7 +91,7 @@ module.exports = function page(search, { load, parse = () => ({ ref: 'edit/7', d
       drawMarker() {},
       create(canvas, data, opts) {
         made.push(data); options.push(opts);
-        const silent = Object.fromEntries(['off', 'stop', 'select', 'highlight', 'focus', 'setPulse', 'flyTo'].map(f => [f, () => {}]));
+        const silent = Object.fromEntries(['off', 'stop', 'select', 'highlight', 'focus', 'setPulse', 'setInset', 'flyTo'].map(f => [f, () => {}]));
         return map && { ...silent, on(type, fn) { onMap[type] = fn; }, screenOf: () => ({ x: 500, y: 350 }), ...map };
       },
     },

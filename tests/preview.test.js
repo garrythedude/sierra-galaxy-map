@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { readData, MapData } = require('../tools/lib.js');
-const { previewKey } = require('../tools/preview.js');
+const { previewKey, languages, shares } = require('../tools/preview.js');
 
 const ROOT = path.join(__dirname, '..');
 const { schema, col } = readData();
@@ -44,6 +44,18 @@ test('every change that the map shows changes the key', () => {
     'data of a new kind': d => { d.nodes[0].something = 1; },
   };
   for (const [name, change] of Object.entries(changes)) assert.notEqual(keyAfter(change), KEY, name);
+});
+
+test('the strip shows the shares of the languages in whole percents', () => {
+  const js = '#f1e05a', css = '#663399', html = '#e34c26'; // GitHub's colors
+  assert.deepEqual(shares({ html: 10706, js: 900582, css: 42427 }), [{ color: js, share: 95 }, { color: css, share: 4 }, { color: html, share: 1 }]);
+  assert.deepEqual(shares({ js: 9990, html: 10 }), [{ color: js, share: 100 }]); // too small to show
+  assert.deepEqual(shares({}), []);
+  const now = languages();
+  assert.equal(now.reduce((sum, l) => sum + l.share, 0), 100);
+  assert.equal(now[0].color, js);
+  assert.equal(previewKey(data(), now), KEY);
+  assert.notEqual(previewKey(data(), [{ ...now[0], share: now[0].share - 1 }, ...now.slice(1)]), KEY);
 });
 
 test('the page of the build asks for the picture by its key', t => {

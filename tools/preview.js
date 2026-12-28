@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* The picture that chats show for a link to the site (og:image), 1200x630: the galaxy drawn by the map's own core
-   (js/gl-core.js) in a headless browser, with a title and the numbers of the systems and gateways.
+   (js/gl-core.js) in a headless browser, with a title, the number of the systems and, along the bottom, the shares of the
+   repository's languages, as GitHub shows them.
    usage: node tools/preview.js [out file]   (default: dist/preview.jpg)
           node tools/preview.js --key        only prints the picture's key
    The key is a hash of all that the picture is made of: it changes with what the map shows, not with a description or a
@@ -13,7 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const { createHash } = require('crypto');
 const { ROOT, readData, MapData } = require('./lib.js');
 
@@ -22,9 +23,36 @@ const { ROOT, readData, MapData } = require('./lib.js');
 // centre there and its turn in degrees
 const VIEW = { x: 610, y: 590, k: 0.49, css: 640, size: 1120, cx: 895, cy: 300, turn: -25 };
 const TIMEOUT = 90000;
+// file extension -> GitHub's color of the language
+const LANGUAGES = { js: '#f1e05a', css: '#663399', html: '#e34c26' };
+
+// The languages of the last commit by GitHub's measure, the bytes of their files: [{ color, share }] in whole percents,
+// the largest first. Whole, or nearly every commit would need a new picture. None outside a git checkout
+function languages() {
+  let files;
+  try {
+    files = execFileSync('git', ['ls-tree', '-r', '-l', 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch (e) {
+    return [];
+  }
+  const bytes = {};
+  for (const [, size, ext] of files.matchAll(/ (\d+)\t.*\.(\w+)"?$/gm)) {
+    if (Object.hasOwn(LANGUAGES, ext)) bytes[ext] = (bytes[ext] || 0) + +size;
+  }
+  return shares(bytes);
+}
+
+// { extension: bytes } -> as languages() returns them. The largest one takes what rounding leaves
+function shares(bytes) {
+  const all = Object.values(bytes).reduce((a, b) => a + b, 0);
+  const list = Object.entries(bytes).sort((a, b) => b[1] - a[1])
+    .map(([ext, n]) => ({ color: LANGUAGES[ext], share: Math.round(n / all * 100) })).filter(l => l.share);
+  if (list.length) list[0].share += 100 - list.reduce((sum, l) => sum + l.share, 0);
+  return list;
+}
 
 // Runs in the browser, on a page with the map's data and core. Resolves to the picture as a Blob
-async function cover(view) {
+async function cover(view, langs) {
   const data = window.MAP_DATA, W = 1200, H = 630;
   const card = document.createElement('canvas');
   card.width = W; card.height = H;
@@ -65,24 +93,23 @@ async function cover(view) {
     c.save(); c.translate(x, y); c.strokeStyle = gold; c.lineWidth = 2.8;
     c.lineJoin = c.lineCap = 'round'; c.stroke(new Path2D(d)); c.restore();
   }
-  const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
   c.drawImage(document.getElementById('logo'), 60, 53, 100, 100);
   text('SierraBay12', 178, 116, 38, white, -1);
   text('INTERACTIVE MAP', 69, 266, 25, gold, 4);
   text('Known Space', 62, 356, 80, white, -3.5);
-  // a star; two systems with a gateway between them
+  // a star
   icon('M17 10A7 7 0 1 0 17 24A7 7 0 1 0 17 10M17 0V4M17 30V34M0 17H4M30 17H34M5 5L8 8M26 26L29 29M29 5L26 8M8 26L5 29', 68, 487);
-  const end = text(count(data.nodes.length, 'system'), 119, 515, 30, white);
-  icon('M8 3A5 5 0 1 0 8 13A5 5 0 1 0 8 3M26 21A5 5 0 1 0 26 31A5 5 0 1 0 26 21M12 12L22 22', end + 44, 487);
-  text(count(data.gateways.length, 'gateway'), end + 95, 515, 30, white);
-  for (const [x, color] of [[0, gold], [700, '#ed7351'], [930, '#518ce4'], [1110, '#b7ebfc']]) {
-    c.fillStyle = color; c.fillRect(x, H - 12, W - x, 12);
+  text(`${data.nodes.length} systems`, 119, 515, 30, white);
+  let x = 0;
+  for (const { color, share } of langs) {
+    c.fillStyle = color; c.fillRect(x, H - 12, W * share / 100, 12);
+    x += W * share / 100;
   }
   return new Promise(done => card.toBlob(done, 'image/jpeg', 0.92)); // a PNG is 5 times the size
 }
 
 // the page that draws the picture and sends it back, or what went wrong
-function coverPage(data) {
+function coverPage(data, langs) {
   const json = v => JSON.stringify(v).replace(/</g, '\\u003c');
   const logo = fs.readFileSync(path.join(__dirname, 'sierralogo.png')).toString('base64');
   return `<!DOCTYPE html>
@@ -98,16 +125,16 @@ window.MAP_DATA = ${json(data)};
 </script>
 <script>${fs.readFileSync(path.join(ROOT, 'js/gl-core.js'), 'utf8')}</script>
 <script>${cover}
-addEventListener('load', () => cover(${json(VIEW)}).then(picture => send('/picture', picture)).catch(fail));
+addEventListener('load', () => cover(${json(VIEW)}, ${json(langs)}).then(picture => send('/picture', picture)).catch(fail));
 </script>
 `;
 }
 
 // Every part of the data but the texts of the cards: a part added to the data later counts until it is named here.
 // Whether a system has a description does show, in the rank of its label
-function previewKey(data) {
+function previewKey(data, langs = languages()) {
   const shown = JSON.stringify(data, (k, v) => (k === 'desc' ? !!v : ['wiki', 'wikiBase', 'worlds', 'full', 'ru'].includes(k) ? undefined : v));
-  const hash = createHash('sha1').update(shown);
+  const hash = createHash('sha1').update(shown + JSON.stringify(langs));
   for (const f of ['js/gl-core.js', 'tools/preview.js', 'tools/sierralogo.png']) {
     hash.update('\0' + fs.readFileSync(path.join(ROOT, f), 'latin1').replace(/\r\n/g, '\n'), 'latin1'); // the same with any line ends
   }
@@ -124,8 +151,8 @@ function browserPath() {
 }
 
 // Resolves to the picture, a JPEG in a Buffer
-async function draw(data) {
-  const page = coverPage(data), bin = browserPath();
+async function draw(data, langs) {
+  const page = coverPage(data, langs), bin = browserPath();
   let answer;
   const picture = new Promise((resolve, reject) => { answer = { resolve, reject }; });
   const server = http.createServer(async (req, res) => {
@@ -163,16 +190,16 @@ async function draw(data) {
 
 async function main(arg) {
   const { schema, col } = readData();
-  const data = MapData.assemble(col, schema), key = previewKey(data);
+  const data = MapData.assemble(col, schema), langs = languages(), key = previewKey(data, langs);
   if (arg === '--key') { console.log(key); return; }
   const out = path.resolve(arg || path.join(ROOT, 'dist/preview.jpg'));
-  const picture = await draw(data);
+  const picture = await draw(data, langs);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, picture);
   console.log(`drawn ${path.relative(process.cwd(), out)}: ${(picture.length / 1024).toFixed(0)} KB, key ${key}`);
 }
 
-module.exports = { previewKey };
+module.exports = { previewKey, languages, shares };
 if (require.main === module) {
   main(process.argv[2]).catch(e => {
     console.error('preview error: ' + e.message);

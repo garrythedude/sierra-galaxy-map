@@ -27,40 +27,21 @@ The build also writes `dist/game/`, the same map for a window in SierraBay12's c
 - `starmap.css`, `starmap_core.js` and `starmap_shell.js` are the code.
 - `starmap_data.js` is the map data, one object per line. Between `window.MAP_DATA = ` and the last `;` it is plain JSON.
 
-The page loads nothing from outside these files. The game has to:
+The page loads nothing from outside these files.
 
-1. Send the four files with `send_rsc` under exactly these names. A BYOND 516 window does not serve names with folders.
-2. Replace `"%STARMAP_CTX%"` in the text of `starmap.html`, quotes included, with the character's JSON: `{"ref": "[0x…]", "available": {"sol": ["Earth", "Mars"]}, "current": "Earth"}`. `ref` is the `src` of the messages, and the keys of `available` are system ids from `data/systems.json`. Escape `<` as `\u003c`, so that no text can close the script.
-3. Open the page with `browse()`. SierraBay12's `show_browser` wraps it in a second `<html>`, which switches the window to quirks mode. The size is in physical pixels, and the page needs about 1000×700 CSS pixels.
-4. Answer two messages, which arrive in `Topic` with `src` set to `ref`:
-   - `set_homeworld=<homeworld>`: apply it only if the character may have that homeworld. If not, open the page again, so that it shows the character as it is. The page also sends the homeworld it has marked already: there is nothing to apply if the character has it.
-   - `open_wiki=<address>`: open it only if it starts with `https://sierra.celadon.pro/`.
+SierraBay12's character setup is a TGUI window ([PR 5250](https://github.com/SierraBay/SierraBay12/pull/5250)). It shows the page in an `<iframe>`:
 
-A player can send any value, so the game must make both checks. The page marks a chosen homeworld at once, so after a choice the window does not need to be opened again. It does not hear of changes made elsewhere in the character setup.
+1. `mods/starmap_background` sends the five files under exactly these names when the player opens the map, and waits until they have arrived. A BYOND 516 window does not serve names with folders. The files are used as they are.
+2. The page says `{starmap: {ready: true}}` with `postMessage`. The window answers with the character, and again after every change: `{starmap: {available: {"sol": ["Earth", "Mars"]}, current: "Earth"}}`. The keys of `available` are system ids from `data/systems.json`.
+3. The page sends `{starmap: {set_homeworld: "<homeworld>"}}` and `{starmap: {open_wiki: "<address>"}}`. The window passes both to the game.
 
-The game's side is `mods/starmap_background` in SierraBay12: `code/starmap.dm` opens the page and answers the messages, `homeworlds.json` lists the homeworlds by system id, and the package goes to `map/` as it is. In short:
+A player can send any value, so the game must check both: that the character may have the homeworld, and that the address starts with `https://sierra.celadon.pro/`. The page marks a chosen homeworld at once. The window answers a refused choice with the character as it is, and the mark goes back.
 
-```dm
-// open_starmap_window(user), after send_rsc() of the four files
-var/context = json_encode(list("ref" = "\ref[src]", "available" = get_available_systems(), "current" = pref.cultural_info[TAG_HOMEWORLD]))
-context = replacetext(context, "<", "\\u003c")
-to_target(user, browse(replacetext(page, "\"%STARMAP_CTX%\"", context), "window=starmap;size=1280x900;border=0"))
+The frame needs about 1000×700 CSS pixels. Removing it stops the map and frees its memory.
 
-// OnTopic(href, href_list, user)
-if(href_list["set_homeworld"])
-	var/home_name = href_list["set_homeworld"]
-	if(!(home_name in get_available_homeworlds()))
-		open_starmap_window(user)
-		return TOPIC_HANDLED
-	if(home_name == pref.cultural_info[TAG_HOMEWORLD])
-		return TOPIC_HANDLED
-	apply_homeworld(user, home_name)
-	return TOPIC_REFRESH
-if(href_list["open_wiki"])
-	if(findtext(href_list["open_wiki"], "https://sierra.celadon.pro/") == 1)
-		send_link(user, href_list["open_wiki"])
-	return TOPIC_HANDLED
-```
+The page also works in a window of its own, without TGUI: replace `"%STARMAP_CTX%"` in the text of `starmap.html`, quotes included, with the character's JSON, which then also has `ref`, the `src` of the messages. Escape `<` as `\u003c`. Open the page with `browse()`. The messages then arrive in `Topic` as `set_homeworld` and `open_wiki`.
+
+After map changes are merged, a bot opens a pull request with the new `starmap_data.js` in SierraBay12. See [Mirror of the map](.github/MAP-MIRROR.md).
 
 ## Local checks
 

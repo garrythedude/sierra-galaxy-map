@@ -14,7 +14,7 @@ function load(win = {}) {
   const made = [], warned = [];
   const window = { ...win }, place = { appendChild() {}, prepend() {}, after() {} };
   const document = {
-    querySelector: () => place, getElementById: () => place,
+    querySelector: () => place, getElementById: () => place, body: { classList: { add() {} } },
     createElement: tag => {
       const e = {
         tag, kids: [], attrs: {}, on: {}, appendChild(k) { this.kids.push(k); }, append(...k) { this.kids.push(...k); },
@@ -23,7 +23,7 @@ function load(win = {}) {
       made.push(e);
       return e;
     },
-    querySelectorAll: sel => (assert.equal(sel, '.t-home button'), made.filter(e => e.tag === 'button')),
+    querySelectorAll: sel => (['[data-site]', '#about a'].includes(sel) ? [] : (assert.equal(sel, '.t-home button'), made.filter(e => e.tag === 'button'))),
   };
   vm.runInNewContext(code, { window, document, URL, console: { warn: t => warned.push(t) } });
   return { ...window.MapGame, warned };
@@ -147,6 +147,48 @@ test('without the game nothing is sent or marked, and the console says so', () =
     assert.equal(mars.attrs['aria-pressed'], 'false');
   }
   assert.deepEqual(sent, []);
+});
+
+// ---------- in a frame ----------
+// the page of the package as it is, in a frame of the character setup; tell(): a message of the window around it
+function framed(ctx = '%STARMAP_CTX%') {
+  const sent = [], pulses = [], hears = [], closed = [], parent = { postMessage: (m, to) => sent.push([plain(m), to]) };
+  const G = load({ parent, addEventListener: (type, fn) => { assert.equal(type, 'message'); hears.push(fn); } });
+  const g = G.create(ctx, data);
+  g.page();
+  g.attach({ setPulse: p => pulses.push(plain(p)) }, () => closed.push(1));
+  const buttons = id => { const box = g.worlds(id, true); return box && box.kids.filter(e => e.tag === 'button'); };
+  return { g, sent, pulses, closed, hears, buttons, warned: G.warned, tell: (d, source = parent) => hears.forEach(fn => fn({ source, data: d })) };
+}
+
+test('in a frame the character comes in messages, and the choice goes back in one', () => {
+  const f = framed();
+  // it asks for the character, and has nothing to mark or to warn of until then
+  assert.deepEqual([f.sent, plain(f.g.mapOptions.pulse), f.buttons('sol'), f.warned], [[[{ starmap: { ready: true } }, '*']], {}, null, []]);
+  f.tell({ starmap: { available, current: 'Earth' } });
+  assert.deepEqual(f.pulses, [{ sol: '#ffd800', sestris: '#ffffff', bratis: '#ffffff', aneech: '#ffffff' }]);
+  const amelia = f.buttons('sestris')[0], earth = f.buttons('sol')[0];
+  amelia.on.click();
+  f.g.openWiki('https://wiki.example/');
+  assert.deepEqual(f.sent.slice(1), [[{ starmap: { set_homeworld: 'Amelia' } }, '*'], [{ starmap: { open_wiki: 'https://wiki.example/' } }, '*']]);
+  assert.deepEqual([amelia, earth].map(b => b.attrs['aria-pressed']), ['true', 'false']);
+  // refused: the answer has the homeworld there was, and the card on the screen follows it
+  f.tell({ starmap: { available, current: 'Earth' } });
+  assert.deepEqual([amelia, earth].map(b => b.attrs['aria-pressed']), ['false', 'true']);
+  assert.deepEqual([f.pulses.length, f.pulses.at(-1).sestris, f.closed.length, f.warned], [3, '#ffffff', 1, []]);
+  // another character: the card with the homeworlds of the last one closes
+  f.tell({ starmap: { available: { aneech: ['Eremus'] }, current: null } });
+  assert.deepEqual([f.closed.length, f.buttons('sol'), f.buttons('aneech').map(b => b.value), f.pulses.at(-1)], [2, null, ['Eremus'], { aneech: '#ffffff' }]);
+});
+
+test('a frame hears only the window around it, and only messages for the map', () => {
+  const f = framed();
+  for (const d of [null, 'starmap', 5, {}, { type: 'update' }]) f.tell(d);
+  f.tell({ starmap: { available, current: 'Earth' } }, {});
+  assert.deepEqual([f.pulses, f.warned], [[], []]);
+  // a character put into the page goes before the frame
+  const own = framed({ ref: REF, available, current: 'Earth' });
+  assert.deepEqual([own.hears.length, own.sent, own.buttons('sol').length], [0, [], 2]);
 });
 
 // ---------- the page ----------

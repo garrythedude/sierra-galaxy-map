@@ -126,7 +126,7 @@
   }
   sideBtn.onclick = () => toggleSide(!sideOpen);
   view$.addEventListener('pointerdown', () => { if (narrow()) toggleSide(false); });
-  if (game) game.attach(map);
+  if (game) game.attach(map, () => { if (pinned) deselect(); else hideTip(); });
   map.on('frame', function first(e) {
     if (e.drawn) { map.off('frame', first); loaded(); }
   });

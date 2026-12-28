@@ -20,8 +20,8 @@
    MapCore.drawMarker(ctx, node, font)     a marker's still look on a Canvas2D context, CSS px about its origin
    MapCore.frameDue(now, last, fps)        decorFps's pacing: whether to draw the frame at `now` when the last one drawn
                                            was at `last` (ms)
-   MapCore.quality(renderer, options)      -> { antialias, decorFps } as create() uses them with WebGL2 of this name
-                                           (UNMASKED_RENDERER_WEBGL); decorFps 0: no limit
+   MapCore.quality(renderer, options)      -> { antialias, decorFps, maxFps } as create() uses them with WebGL2 of this name
+                                           (UNMASKED_RENDERER_WEBGL); 0: no limit
 
    commands
      zoomIn(), zoomOut(), reset()
@@ -1998,7 +1998,7 @@ void main() {
 
     // ---------- WebGL ----------
     // no WebGL2 (switched off, or not supported): create() returns null and the shell shows its fallback
-    const { antialias, decorFps } = quality(rendererName(), options);
+    const { antialias, decorFps, maxFps } = quality(rendererName(), options);
     const gl = canvas.getContext('webgl2', { antialias, alpha: false, depth: false, stencil: true, premultipliedAlpha: true });
     if (!gl) return null;
 
@@ -2483,7 +2483,8 @@ void main() {
     // (a fly-to or an eased zoom, the intro fade, a system fading in or out, an animated marker in view). Without an
     // animated marker in view the stars twinkle at ~10 frames a second
     let raf = 0, inFrame = false, dirty = false, lost = false, twinkleTimer = 0;
-    // decorFps: while only the markers' animation wants frames, the loop runs on but draws just those that are due
+    // decorFps: while only the markers' animation wants frames, the loop runs on but draws just those that are due;
+    // maxFps: the same for every frame
     let paced = false, drawnAt = -Infinity;
     let anim = null; // the step of a running fly-to or eased zoom, called with the frame time before drawing
     let dpr = 1, cw = 0, ch = 0;
@@ -2520,7 +2521,7 @@ void main() {
       try {
         if (anim) anim(now);
         if (paced && frameDue(now, drawnAt, decorFps)) dirty = true;
-        if (dirty && !lost && !gl.isContextLost()) { dirty = false; render(now); drawn = true; }
+        if (dirty && !lost && !gl.isContextLost() && (!maxFps || frameDue(now, drawnAt, maxFps))) { dirty = false; render(now); drawn = true; }
       } finally { inFrame = false; }
       // told once the frame is drawn, outside it: a handler may move the camera, which requests the next frame. A new
       // canvas size moves what is on screen too (a pinned card's anchor), whatever the view
@@ -2610,6 +2611,7 @@ void main() {
     function sizeCanvas() {
       const r = devicePixelRatio || 1;
       cw = Math.max(1, Math.round(rect.width * r)); ch = Math.max(1, Math.round(rect.height * r));
+      if (canvas.width !== cw || canvas.height !== ch) drawnAt = -Infinity; // a new size clears the canvas: no waiting for maxFps
       if (canvas.width !== cw) canvas.width = cw;
       if (canvas.height !== ch) canvas.height = ch;
       dpr = cw / Math.max(1, rect.width);
@@ -3124,11 +3126,12 @@ void main() {
 
   // Without a video card, or with hardware acceleration switched off, the processor draws every pixel (WARP on Windows,
   // SwiftShader, Mesa's llvmpipe and softpipe): the map goes without multisampling, some 30% of a frame's cost, and draws
-  // its decorative motion 10 times a second at most
+  // its decorative motion 10 times a second at most. Moving the map would take every core for as many frames as they can
+  // make: 30 a second are enough, and leave the rest of the processor to the game
   function quality(renderer, options) {
     const software = /basic render|swiftshader|llvmpipe|softpipe|software/i.test(renderer);
     const fps = options.decorFps > 0 ? +options.decorFps : 0;
-    return { antialias: options.antialias !== false && !software, decorFps: software ? Math.min(fps || 10, 10) : fps };
+    return { antialias: options.antialias !== false && !software, decorFps: software ? Math.min(fps || 10, 10) : fps, maxFps: software ? 30 : 0 };
   }
 
   window.MapCore = { create, drawMarker, frameDue, quality };

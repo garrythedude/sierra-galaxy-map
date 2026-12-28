@@ -42,14 +42,14 @@ test('a screen slower than the limit draws every refresh', () => {
   for (const d of gaps(24, 30)) assert.ok(Math.abs(d - 1000 / 24) < 0.5);
 });
 
-test('software WebGL2 gets no multisampling and at most 10 decorative frames a second', () => {
+test('software WebGL2 gets no multisampling and at most 10 decorative frames a second of 30', () => {
   for (const name of [
     'ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)',
     'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
     'llvmpipe (LLVM 15.0.7, 256 bits)',
   ]) {
     for (const [decorFps, fps] of [[undefined, 10], [30, 10], [5, 5]]) {
-      assert.deepEqual({ ...quality(name, { decorFps }) }, { antialias: false, decorFps: fps }, name);
+      assert.deepEqual({ ...quality(name, { decorFps }) }, { antialias: false, decorFps: fps, maxFps: 30 }, name);
     }
   }
 });
@@ -60,7 +60,7 @@ test('a video card gets what the options ask for', () => {
     'ANGLE (AMD, AMD Radeon(TM) Graphics (0x000013C0) Direct3D11 vs_5_0 ps_5_0, D3D11)',
     'Mesa Intel(R) UHD Graphics 620 (KBL GT2)', 'Apple M1', '',
   ]) {
-    assert.deepEqual({ ...quality(name, {}) }, { antialias: true, decorFps: 0 }, name);
-    assert.deepEqual({ ...quality(name, { antialias: false, decorFps: 30 }) }, { antialias: false, decorFps: 30 }, name);
+    assert.deepEqual({ ...quality(name, {}) }, { antialias: true, decorFps: 0, maxFps: 0 }, name);
+    assert.deepEqual({ ...quality(name, { antialias: false, decorFps: 30 }) }, { antialias: false, decorFps: 30, maxFps: 0 }, name);
   }
 });

@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the game mode (js/game.js), on top of css/map.css. Everything is under .game, which also
+/* Galactic map of SierraBay12: the game mode (js/game.js), on top of css/map.css. Everything is under .game, which also
    makes it win whichever of the two stylesheets comes first. The game's window is about 1000 × 700 CSS px, less with the
    system's scaling. */
 

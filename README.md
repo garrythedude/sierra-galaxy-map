@@ -51,8 +51,8 @@ Run `node --test tests/*.test.js`, `node tools/check.js --wiki` and `node tools/
 
 ## Licenses
 
-- Code — [GNU AGPL v3](LICENSE), as in SierraBay12.
-- Data and texts (`data/`) — [CC BY-SA 3.0](LICENSE-DATA.md), as the assets of Baystation12 and SierraBay12.
+- Code: [GNU AGPL v3](LICENSE), as in SierraBay12.
+- Data and texts (`data/`): [CC BY-SA 3.0](LICENSE-DATA.md), as the assets of Baystation12 and SierraBay12.
 
 The lore and the original map are by the authors of [Baystation12](https://github.com/Baystation12/Baystation12) and [SierraBay12](https://github.com/SierraBay/SierraBay12).
 

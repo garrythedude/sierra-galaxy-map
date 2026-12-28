@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — what a change says in words: MapData.diff()'s entries with their titles, verbs and
+/* Galactic map of SierraBay12: what a change says in words: MapData.diff()'s entries with their titles, verbs and
    rows «было → стало», in Russian. One copy for the editor's panel «Изменения» and the review of a version
    (js/review-data.js). No DOM: whoever shows the words puts them into the page as text.
 
@@ -48,7 +48,7 @@
     const at = p => `(${p.join(', ')})`;
 
     const valueText = v => {
-      if (v === undefined) return '—';
+      if (v === undefined) return '(пусто)';
       if (typeof v === 'string') return v.length > 120 && !opts.review ? v.slice(0, 117) + '…' : v;
       if (Array.isArray(v) && v.length && typeof v[0] === 'object') return v.map(w => w.name + (w.wiki ? ` [${w.wiki}]` : '')).join(' • ');
       if (Array.isArray(v)) return v.join(v.every(x => typeof x === 'number') ? ', ' : ' / ');
@@ -58,7 +58,7 @@
     function entryTitle(e) {
       if (e.op === 'order') return 'порядок в легенде';
       const o = e.to || e.from, ver = e.to ? now : before;
-      if (e.name === 'gateways') return `${nameOf('systems', o.a, ver)} — ${nameOf('systems', o.b, ver)}`;
+      if (e.name === 'gateways') return `${nameOf('systems', o.a, ver)} - ${nameOf('systems', o.b, ver)}`;
       if (e.name === 'stubs') return `${nameOf('systems', o.a, ver)} → ${at(o.to)}`;
       return o.name || o.id;
     }
@@ -66,7 +66,7 @@
     function valueRu(name, k, v, ver = now) {
       const f = schema.files[name] && schema.files[name].fields[k];
       if (f && f.type === 'flag') return v ? 'да' : 'нет';
-      if (v === undefined) return '—';
+      if (v === undefined) return '(пусто)';
       if (f && f.type === 'ref') return nameOf(f.to, v, ver);
       if (f && f.type === 'enum') {
         const names = k === 'type' ? TYPE_RU : k === 'mult' ? MULT_RU : k === 'label' ? LABEL_RU : k === 'kind' ? KIND_RU : null;
@@ -132,7 +132,7 @@
         } else if (e.name === 'territories' && field === 'dashed') rows.push({ label: 'Граница', text: to ? 'теперь пунктирная' : 'теперь сплошная' });
         else {
           const row = { label: labelOf(e.name, field), from: valueRu(e.name, field, from, before), to: valueRu(e.name, field, to) };
-          if (opts.review && row.from === row.to) Object.assign(row, { from: JSON.stringify(from) || '—', to: JSON.stringify(to) || '—' });
+          if (opts.review && row.from === row.to) Object.assign(row, { from: JSON.stringify(from) || '(пусто)', to: JSON.stringify(to) || '(пусто)' });
           rows.push(row);
         }
       }

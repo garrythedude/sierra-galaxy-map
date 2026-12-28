@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the page around the WebGL map core (js/gl-core.js): hover and pinned cards (drawn by
+/* Galactic map of SierraBay12: the page around the WebGL map core (js/gl-core.js): hover and pinned cards (drawn by
    js/card.js), the faction highlight, the menu on the left (search, the legend with its filters, the layers), anchors, keys, keyboard
    access to the map, the fallback without WebGL2, the ?fps meter, and the «Редактор карты» button, which loads the editor
    (js/editor.js) only when it is used or the address has ?edit. Talks to the map only through the core's interface.
@@ -521,7 +521,7 @@
       const b = h('button', null, null, li);
       b.type = 'button';
       b.setAttribute('aria-pressed', String(focusFid === f.id));
-      b.title = f.full + ' — показать только эту фракцию';
+      b.title = f.full + ': показать только эту фракцию';
       const chip = h('span', 'chip', null, b);
       chip.style.color = f.color;
       b.append(f.name);
@@ -580,7 +580,7 @@
     const b = h('button', null, null, li);
     b.type = 'button';
     b.setAttribute('aria-pressed', 'false');
-    b.title = `${text} — показать только такие системы`;
+    b.title = `${text}: показать только такие системы`;
     markerIcon(marker, b);
     b.append(text);
     b.onclick = () => setTypeFilter(typeFilter === key ? null : key);
@@ -1015,7 +1015,7 @@
     const box = h('div', 'panel stale-notice', null, app);
     box.id = 'stale';
     box.setAttribute('role', 'alertdialog');
-    h('b', null, 'Сайт обновился — обновите страницу', box);
+    h('b', null, 'Вышла новая версия сайта, обновите страницу', box);
     h('p', null, 'Браузер показал сохранённую старую страницу, а файлы редактора на сервере уже новые. После обновления всё заработает.', box);
     const b = h('button', null, 'Обновить', box);
     b.type = 'button';

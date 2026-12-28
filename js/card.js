@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the card of a system or a territory: its name, tags, description, populated worlds and
+/* Galactic map of SierraBay12: the card of a system or a territory: its name, tags, description, populated worlds and
    wiki link. Only draws it into a box; when it shows and where it stands is the page's part (js/site-shell.js).
 
    MapCard.render(box, kind, obj, options)   kind: 'node' (a system) or 'terr'; obj: the system or territory, as in the

@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the map's data files (data/*.json): loading, checking against data/schema.json,
+/* Galactic map of SierraBay12: the map's data files (data/*.json): loading, checking against data/schema.json,
    writing in their stable form, putting together the object the map core draws (window.MAP_DATA), asking the wiki
    whether linked articles exist and listing what changed between two versions.
    Shared by the site, the editor, the build and the checks (tools/build.js, tools/check.js) and the game.
@@ -179,7 +179,7 @@
       if (f.missing) list.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `статьи «${l.title}» на вики нет` }));
       else if (f.to) {
         const real = wikiRedirected(l.title, f.to);
-        list.push(Object.assign(w, { msg: `"${l.title}" is a redirect; write the real title "${real}"`, ru: `«${l.title}» — перенаправление, пишите настоящее название «${real}»` }));
+        list.push(Object.assign(w, { msg: `"${l.title}" is a redirect; write the real title "${real}"`, ru: `«${l.title}» перенаправляет на «${real}», пишите настоящее название` }));
       }
     }
     return { errors, warnings, unreachable: false };
@@ -326,7 +326,7 @@
           break;
         case 'line': case 'text':
           if (typeof v !== 'string') { err(w, k, M(`${n.en}: must be a string`, `${n.ru}: должна быть строка`)); break; }
-          if (!v) err(w, k, M(`${n.en}: empty value; remove the field or fill it in`, `${n.ru}: пустое значение — уберите поле или заполните его`));
+          if (!v) err(w, k, M(`${n.en}: empty value; remove the field or fill it in`, `${n.ru}: пустое значение, уберите поле или заполните его`));
           else if (hasCtrl(v) || v !== cleanText(v)) err(w, k, M(`${n.en}: one paragraph, without line breaks, double spaces or spaces at the ends`, `${n.ru}: один абзац без переносов строк, двойных пробелов и пробелов по краям`));
           if (f.max && len(v) > f.max) err(w, k, tooLong(n, v, f.max));
           break;
@@ -351,7 +351,7 @@
           else if (typeof v !== 'string' || !ids[f.to].has(v)) err(w, k, M(`${n.en}: no object "${v}" in ${schema.files[f.to].file}`, `${n.ru}: нет такого объекта «${v}» в ${schema.files[f.to].file}`));
           break;
         case 'enum':
-          if (!f.values.includes(v)) err(w, k, M(`${n.en}: "${v}"; allowed: ${f.values.join(', ')}`, `${n.ru}: «${v}» — допустимо ${f.values.join(', ')}`));
+          if (!f.values.includes(v)) err(w, k, M(`${n.en}: "${v}"; allowed: ${f.values.join(', ')}`, `${n.ru}: «${v}», а допустимо ${f.values.join(', ')}`));
           break;
         case 'flag':
           if (v !== true) err(w, k, M(`${n.en}: only true is written; otherwise remove the field`, `${n.ru}: пишется только true, иначе поле убирают`));
@@ -370,7 +370,7 @@
           else v.forEach((r, i) => checkRing(w, k, r, M(`${n.en} ${i + 1}`, `${n.ru} ${i + 1}`)));
           break;
         case 'list': {
-          if (!Array.isArray(v) || !v.length) { err(w, k, M(`${n.en}: a non-empty list, or remove the field`, `${n.ru}: непустой список — или уберите поле`)); break; }
+          if (!Array.isArray(v) || !v.length) { err(w, k, M(`${n.en}: a non-empty list, or remove the field`, `${n.ru}: непустой список, или уберите поле`)); break; }
           if (f.maxItems && v.length > f.maxItems) err(w, k, M(`${n.en}: ${v.length}, at most ${f.maxItems}`, `${n.ru}: ${v.length}, можно не больше ${f.maxItems}`));
           const seen = new Set();
           v.forEach((it, i) => {
@@ -402,7 +402,7 @@
           return;
         }
         if (p.length === 3) {
-          if (typeof p[2] !== 'string' || !LABEL_RE.test(p[2])) err(w, k, M(`${n.en}, vertex ${i + 1}: a label is lowercase Latin letters, digits and hyphens`, `${n.ru}, вершина ${i + 1}: метка — строчные латинские буквы, цифры и дефисы`));
+          if (typeof p[2] !== 'string' || !LABEL_RE.test(p[2])) err(w, k, M(`${n.en}, vertex ${i + 1}: a label is lowercase Latin letters, digits and hyphens`, `${n.ru}, вершина ${i + 1}: в метке можно только строчные латинские буквы, цифры и дефисы`));
           else if (labels.has(p[2])) err(w, k, M(`${n.en}: label "${p[2]}" is repeated`, `${n.ru}: метка «${p[2]}» повторяется`));
           labels.add(p[2]);
         }
@@ -415,7 +415,7 @@
           if (f.required && !partial) err(w, parentKey || k, M(`${pre.en}missing required field "${k}"`, `${pre.ru}нет обязательного поля «${k}»`));
           continue;
         }
-        if (obj[k] === null) { err(w, parentKey || k, M(`${pre.en}${k}: null is not written; remove the field`, `${pre.ru}${k}: null не пишут — уберите поле`)); continue; }
+        if (obj[k] === null) { err(w, parentKey || k, M(`${pre.en}${k}: null is not written; remove the field`, `${pre.ru}${k}: null не пишут, уберите поле`)); continue; }
         checkField(w, parentKey || k, f, obj[k], ctx ? sub(ctx, fieldName(k, f)) : undefined);
       }
       for (const k of Object.keys(obj)) if (!Object.hasOwn(fields, k)) err(w, parentKey || k, M(`${pre.en}unknown field "${k}"`, `${pre.ru}неизвестное поле «${k}»`));
@@ -434,7 +434,7 @@
   function validate(col, schema) {
     const errors = [], warnings = [];
     const geo = schema.geometry;
-    const where = (name, obj, i) => ({ file: schema.files[name].file, id: obj && typeof obj === 'object' && obj.id ? obj.id : (name === 'gateways' || name === 'stubs') && obj ? [obj.a, obj.b || (Array.isArray(obj.to) && obj.to.join(','))].filter(Boolean).join(' — ') : '#' + (i + 1) });
+    const where = (name, obj, i) => ({ file: schema.files[name].file, id: obj && typeof obj === 'object' && obj.id ? obj.id : (name === 'gateways' || name === 'stubs') && obj ? [obj.a, obj.b || (Array.isArray(obj.to) && obj.to.join(','))].filter(Boolean).join(' - ') : '#' + (i + 1) });
     const err = (w, field, m, extra) => errors.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }, extra));
     const warn = (w, field, m) => warnings.push(Object.assign({}, w, { field, msg: m.en, ru: m.ru }));
     const ids = {};

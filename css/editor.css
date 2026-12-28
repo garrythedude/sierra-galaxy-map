@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the editor's panels (js/editor.js); loaded with it, only in edit mode */
+/* Galactic map of SierraBay12: the editor's panels (js/editor.js); loaded with it, only in edit mode */
 :root { --ed-w: 392px; --ed-bad: #ff4b55; --ed-warn: #ffb020; --ed-ok: #54ff65; }
 
 /* the site's own furniture makes room for the dock */
@@ -45,12 +45,12 @@ body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor:
 .ed-bar [data-tool] { min-width: 0; }
 .ed-gwkind { width: 112px; }
 .ed-bar .ed-row:first-child .ed-btn:not([data-tool]) { width: 30px; padding: 4px 0; }
-.ed-gwkind, .ed-dock select, .ed-cl select, .ed-dock input[type="text"], .ed-dock input[type="number"], .ed-dock textarea, .ed-cl input[type="text"] {
+.ed-gwkind, .ed-dock select, .ed-cl select, .ed-dock input[type="text"], .ed-dock input[type="number"], .ed-dock textarea, .ed-cl input[type="text"], .ed-cl textarea {
   font: inherit; font-size: 13px; color: var(--text); background: var(--field);
   border: 1px solid var(--line); border-radius: 4px; padding: 4px 7px; min-width: 0;
 }
 .ed-dock textarea { resize: vertical; width: 100%; line-height: 1.4; }
-.ed-dock :is(input, textarea, select):focus, .ed-cl :is(input, select):focus, .ed-gwkind:focus { outline: none; border-color: var(--accent); }
+.ed-dock :is(input, textarea, select):focus, .ed-cl :is(input, select, textarea):focus, .ed-gwkind:focus { outline: none; border-color: var(--accent); }
 .ed-dock :is(input, textarea).bad, .ed-field.has-err :is(input[type="text"], textarea) { border-color: var(--ed-bad); }
 .ed-cl select.bad { border-color: var(--ed-bad); }
 
@@ -166,10 +166,19 @@ body.ed-on[data-ed-tool="frontier"] #view.ed-h[data-ed-handle="fixed"] { cursor:
 }
 .ed-cl[hidden] { display: none; }
 .ed-cl .ed-field > input { width: 100%; }
-.ed-cl-lines { display: grid; gap: 4px; }
-.ed-cl-lines select { width: 104px; flex: none; }
+.ed-cl-lines { display: grid; gap: 8px; }
+.ed-cl-line { flex-wrap: wrap; }
+.ed-cl-line textarea { order: 1; flex: 0 0 100%; box-sizing: border-box; min-height: 46px; line-height: 1.4; resize: none; overflow: hidden; field-sizing: content; }
+.ed-cl-line .ed-icon { margin-left: auto; }
+.ed-cl-lines select { width: 120px; flex: none; }
 .ed-cl .ed-line + .ed-line { margin-top: 4px; }
 .ed-cl .ed-field .ed-line:last-child { margin-top: 6px; justify-content: space-between; }
+.ed-cl-ex { margin-top: 10px; font-size: 12px; }
+.ed-cl-ex summary { cursor: pointer; color: var(--muted); }
+.ed-cl-ex summary:hover, .ed-cl-ex summary:focus-visible { color: var(--text); }
+.ed-cl-exrow { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 3px 8px; border-radius: 4px; cursor: pointer; }
+.ed-cl-exrow:hover, .ed-cl-exrow:focus-visible { background: var(--field); }
+.ed-cl-exrow b { color: var(--accent); font-weight: 600; }
 .ed-cl-check { margin-top: 10px; padding: 6px 8px; border-radius: 4px; font-size: 12px; background: var(--field); }
 .ed-cl-check.bad { color: #ff8a90; }
 .ed-cl-check.ok { color: #9be8a4; }

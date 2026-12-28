@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the WebGL2 map core. No dependencies.
+/* Galactic map of SierraBay12: the WebGL2 map core. No dependencies.
    The map itself: drawing, camera, zoom and what is under the pointer. It knows nothing of the page around it (no
    elements of its own, no address, no panels, no links): that is the shell's part (js/site-shell.js), which in turn
    never touches WebGL.

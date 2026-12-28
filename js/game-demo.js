@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — ?game on the site: a made-up character for the game mode (js/game.js), and a stand-in for
+/* Galactic map of SierraBay12: ?game on the site: a made-up character for the game mode (js/game.js), and a stand-in for
    the game that shows the messages it would get. Not a part of the game's own package. */
 (() => {
   'use strict';

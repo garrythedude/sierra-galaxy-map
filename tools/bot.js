@@ -6,6 +6,7 @@ const MD = require('../js/data.js');
 const S = require('../js/submission.js');
 
 const SITE = 'https://garrythedude.github.io/sierra-galaxy-map/';
+const editor = issue => `${SITE}?edit&issue=${issue}`;
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const id = n => Number.isSafeInteger(n) && n > 0;
@@ -146,7 +147,7 @@ async function checkLimit(api, issue) {
     const n = linked(other, api);
     if (!n || n === issue.number || other.state !== 'open') continue;
     const source = await api.issue(n);
-    requireValid(source.user?.id !== issue.user.id, `Only one open submission is allowed per author. See #${other.number}.`);
+    requireValid(source.user?.id !== issue.user.id, `Only one open submission is allowed per author. [Edit #${n} instead](${editor(n)}), its pull request is #${other.number}.`);
   }
 }
 
@@ -212,7 +213,7 @@ async function publish(api, issue, pr, head, main, submission) {
     pr = await api.pull(pr.number);
   }
   if (pr.head.sha !== head || !sameDescription(pr, description)) throw new Error('Pull request update has not propagated yet.');
-  await api.comment(n, `Tracking this submission in #${pr.number}. To revise it, update this issue using the map editor.`);
+  await api.comment(n, `Tracking this submission in #${pr.number}. To revise it, [open it in the map editor](${editor(n)}).`);
   await guard(api, issue, pr, head, main);
   await verify(pr, api);
   await api.status(head, 'success', 'Map matches the latest authorized submission and main', pr);
@@ -273,7 +274,7 @@ async function reconcile(api, n, event) {
     const fresh = await api.issue(n);
     if (fresh.state !== 'open' || body(fresh) !== body(issue) || fresh.editorId !== issue.editorId) return;
     if (pr) await api.status(pr.head.sha, 'failure', 'Submission needs attention. See the linked issue.');
-    const link = pr ? ` [Continue editing](${SITE}?edit&issue=${n}).` : '';
+    const link = pr ? ` [Continue editing](${editor(n)}).` : '';
     await api.comment(n, `Could not apply this submission. ${e.message}${link}`);
   }
 }

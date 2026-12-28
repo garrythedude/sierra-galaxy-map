@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — plane geometry shared by the site, the editor, the checks (tools/*.js) and the game:
+/* Galactic map of SierraBay12: plane geometry shared by the site, the editor, the checks (tools/*.js) and the game:
    distances, polygon tests and the frontiers (double lines between neighbouring states).
 
    A frontier: where two territories run side by side, the follower's edge is an exact parallel of the master's

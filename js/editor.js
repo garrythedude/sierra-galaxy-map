@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the map editor: systems, gateways, boundaries, factions and the cards' texts, on the
+/* Galactic map of SierraBay12: the map editor: systems, gateways, boundaries, factions and the cards' texts, on the
    site's own WebGL map. Loaded by js/site-shell.js only when the «Редактор карты» button is used or the address has
    ?edit; needs js/geometry.js, js/data.js and js/changes.js (MapGeometry, MapData, MapChanges) and the shell
    (window.MapShell).
@@ -29,11 +29,22 @@
       'removed old things', 'added new things', 'added some icons and images', 'deleted some icons and images', 'edited some maps',
       'fixed a few typos', 'implemented experiment things', 'rebalanced something', 'messed with admin stuff'],
   };
-  const TAG_RU = {
-    rscadd: 'добавлено', rscdel: 'удалено', tweak: 'изменено', maptweak: 'карта', spellcheck: 'опечатки', bugfix: 'исправление',
-    balance: 'баланс', experiment: 'эксперимент', wip: 'в работе', soundadd: 'звук +', sounddel: 'звук −', imageadd: 'спрайты +',
-    imagedel: 'спрайты −', admin: 'админка',
-  };
+  // The tags offered here, whatever else SierraBay12 has or adds (a line that already has another one keeps it)
+  const CL_TAGS = ['tweak', 'spellcheck', 'experiment'];
+  const TAG_RU = { tweak: 'изменения на карте', spellcheck: 'тексты и опечатки', experiment: 'эксперимент' };
+  // Example lines of the changelog for work on the map
+  const CL_EXAMPLES = [
+    ['tweak', 'Добавлена новая система'],
+    ['tweak', 'Изменено положение системы'],
+    ['tweak', 'Обновлены заселённые миры системы'],
+    ['tweak', 'Добавлен гейтвей между системами'],
+    ['tweak', 'Изменена граница территории'],
+    ['tweak', 'Добавлена новая фракция и её территория'],
+    ['spellcheck', 'Изменено описание системы'],
+    ['spellcheck', 'Исправлены опечатки в описании фракции'],
+    ['experiment', 'Пробная схема гейтвеев'],
+    ['experiment', 'Пробные границы территории'],
+  ];
   // magnets, CSS px on screen (rescaled by the zoom: the same feel at any zoom); capture at R, release at 1.3 R
   const MAG = { system: 24, point: 10, release: 1.3 };
   const NEAR_SYSTEM = 3; // a gateway passing closer than this (map units) to a third system: a warning hint
@@ -212,6 +223,7 @@
     const S = {
       base: site, col: site, sel: null, tool: 'select', gwKind: 'working', tab: 'object',
       baseSha: siteSha, pair: null, // pair = { issue, pr, head }, the loaded PR commit (not its moving branch)
+      sent: null, // the block of the form this draft was last sent with, to find its Issue again (GH.find)
       changelog: { author: '', title: '', lines: [] },
       baseStale: false, // the draft started from another version of the data than the site has now
     };
@@ -292,7 +304,7 @@
     })();
     const sysName = id => (ix().sys.get(id) || { name: id }).name;
     const facName = id => (ix().fac.get(id) || { name: id }).name;
-    const gwName = g => `${sysName(g.a)} — ${sysName(g.b)}`;
+    const gwName = g => `${sysName(g.a)} - ${sysName(g.b)}`;
     // territories' rings with the frontiers expanded, for «which territory is this point in»
     let ringsCache = { t: null, r: null };
     function rings() {
@@ -462,6 +474,7 @@
       // Old drafts have the actual base files but no SHA. Keep them for the same three-way merge.
       S.baseSha = GH.sha(d.baseSha) ? d.baseSha : S.baseStale ? null : siteSha;
       S.pair = d.pair ? { issue: d.pair.issue, pr: d.pair.pr, head: d.pair.head } : null;
+      S.sent = !S.pair && typeof d.sent === 'string' ? d.sent : null;
       const cl = d.changelog || {};
       S.changelog = {
         author: typeof cl.author === 'string' ? cl.author : '',
@@ -475,7 +488,7 @@
     function draftObject() {
       return {
         format: 'sierra-galaxy-map-draft', version: 2, savedAt: new Date().toISOString(),
-        baseSha: S.baseSha, pair: S.pair,
+        baseSha: S.baseSha, pair: S.pair, ...(S.sent && { sent: S.sent }),
         base: filesOf(S.base), data: filesOf(S.col), changelog: clone(S.changelog),
       };
     }
@@ -486,6 +499,7 @@
       saveTimer = 0;
       try {
         const key = draftKey(S.pair);
+        if (!dirty()) S.sent = null; // reset or merged: what comes next is another submission
         if (!S.pair && !dirty() && !S.changelog.lines.length && !S.changelog.title) localStorage.removeItem(key);
         else localStorage.setItem(key, JSON.stringify(draftObject()));
         setSaved(true);
@@ -598,14 +612,14 @@
       }
       return o;
     }
-    // an error's object: { coll, key } or null (validate names gateways "a — b" and stubs "a — x,y")
+    // an error's object: { coll, key } or null (validate names gateways "a - b" and stubs "a - x,y")
     function targetOf(e) {
       if (!e.id) return null;
       if (e.file === SPEC.systems.file) return { coll: 'systems', key: e.id };
       if (e.file === SPEC.factions.file) return { coll: 'factions', key: e.id };
       if (e.file === SPEC.territories.file) return { coll: 'territories', key: e.id };
       if (e.file === SPEC.gateways.file) {
-        const [a, b] = e.id.split(' — ');
+        const [a, b] = e.id.split(' - ');
         if (b && b.includes(',')) return { coll: 'stubs', key: a + '|' + b };
         return { coll: 'gateways', key: [a, b].sort().join('|') };
       }
@@ -672,7 +686,7 @@
         const w = { file: l.file, id: l.id, field: l.name === 'systems' && l.world !== undefined ? 'worlds' : l.field, wiki: true };
         const list = wikiKept(l) ? warnings : errors;
         if (st.kind === 'missing') list.push(Object.assign(w, { msg: `the wiki has no article "${l.title}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}статьи «${l.title}» на вики нет` }));
-        else if (st.kind === 'redirect') list.push(Object.assign(w, { msg: `"${l.title}" is a redirect to "${st.to}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}«${l.title}» — перенаправление, настоящее название «${st.to}»`,
+        else if (st.kind === 'redirect') list.push(Object.assign(w, { msg: `"${l.title}" is a redirect to "${st.to}"`, ru: `${l.world !== undefined ? 'мир «' + l.field.slice(8) + '»: ' : ''}«${l.title}» перенаправляет на «${st.to}», нужно настоящее название`,
           fix: { name: l.name, id: l.id, world: l.world, to: st.to } }));
         else if (st.kind === 'pending' || st.kind === 'down') pending++;
       }
@@ -708,7 +722,7 @@
       if (col !== S.col) {
         commit(col, { merge: hist.merge || 'redirect' });
         refreshInputs(true);
-        toast(subs.map(([a, b]) => `«${a}» — перенаправление, подставлено «${b}»`).join('\n'));
+        toast(subs.map(([a, b]) => `«${a}» перенаправляет на «${b}», название заменено`).join('\n'));
       }
     }
 
@@ -945,7 +959,7 @@
         col.territories = col.territories.map(x => (x.faction === id ? patch(x, { faction: to }) : x));
       }
       commit(col, { sel: null, rerender: true });
-      toast(`Удалена фракция ${f.name}${to ? `, её системы и территории — у фракции ${facName(to)}` : ''}. Отменить: Ctrl+Z`);
+      toast(`Удалена фракция ${f.name}${to ? `, её системы и территории перешли фракции ${facName(to)}` : ''}. Отменить: Ctrl+Z`);
     }
     // a link that is a redirect, replaced by the real title (one step); fix: { name, id, world, to }
     function replaceWiki(f) {
@@ -1017,7 +1031,7 @@
       const n = MD.cleanText(name || '').toLowerCase();
       return n ? col.factions.find(f => f.id !== except && ((f.name || '').toLowerCase() === n || (f.full || '').toLowerCase() === n || (f.name || '').toLowerCase() === facShort(n))) || null : null;
     }
-    const clashText = f => `Такое имя уже у фракции ${f.name}: получатся две фракции с одним именем. Если территория её — выберите «${f.name}» в поле «Фракция».`;
+    const clashText = f => `Такое имя уже у фракции ${f.name}: получатся две фракции с одним именем. Если территория её, выберите «${f.name}» в поле «Фракция».`;
     // «Новая фракция», «Новая фракция 2», …: the first no faction and no territory is named
     function newFacName(col = S.col) {
       const taken = new Set(col.factions.flatMap(f => [f.name, f.full]).concat(col.territories.map(t => t.name)).filter(Boolean).map(s => s.toLowerCase()));
@@ -1062,7 +1076,7 @@
       // link): its fresh faction, or a «Новая фракция N» picked for it
       const prev = ix().fac.get(t.faction), blank = prev && isNewFaction(prev.id) && !prev.desc && !prev.wiki ? prev : null;
       const old = freshFaction(t) || blank;
-      if (faction === NEW_PICK && old && old === freshFaction(t)) { toast(`У территории уже своя новая фракция «${old.name}»: её имя — название территории, цвет и описание — во вкладке «Фракции»`); return; }
+      if (faction === NEW_PICK && old && old === freshFaction(t)) { toast(`У территории уже своя новая фракция «${old.name}»: её имя совпадает с названием территории, цвет и описание меняются во вкладке «Фракции»`); return; }
       let col = S.col, fid = faction, fname = '', clash = null;
       if (faction === NEW_PICK) {
         clash = nameClash(t.name, null);
@@ -1077,8 +1091,8 @@
       commit(col, { rerender: S.tab === 'object' });
       hist.merge = null;
       const notes = [];
-      if (faction === NEW_PICK) notes.push(fname === t.name ? `Создана фракция «${facShort(fname)}»: её имя следует за названием территории, цвет и описание — во вкладке «Фракции»`
-        : `Создана фракция «${fname}»${clash ? ` (имя «${t.name}» уже у фракции ${clash.name})` : ''}: её имя, цвет и описание — во вкладке «Фракции»; название территории не меняется`);
+      if (faction === NEW_PICK) notes.push(fname === t.name ? `Создана фракция «${facShort(fname)}»: её имя следует за названием территории, цвет и описание меняются во вкладке «Фракции»`
+        : `Создана фракция «${fname}»${clash ? ` (имя «${t.name}» уже у фракции ${clash.name})` : ''}: её имя, цвет и описание меняются во вкладке «Фракции»; название территории не меняется`);
       if (gone) notes.push(`фракция «${old.name}», созданная для территории, больше не нужна и удалена`);
       else if (old) notes.push(`фракция «${old.name}» осталась: у неё есть системы`);
       if (notes.length) { const n = notes.join('; '); toast(n[0].toUpperCase() + n.slice(1) + '. Отменить: Ctrl+Z'); }
@@ -1340,9 +1354,9 @@
           const b = baseIx().territories.get(t.id), fr = freshFaction(t);
           if (b && b.faction !== e.key && ix().fac.has(b.faction)) backs.push([t.id, b.faction]);
           else if (!b && fr && fr.id === e.key) drops.push(t);
-          else { toast(`Фракцию «${facName(e.key)}» не вернуть: её территория «${t.name || t.id}» — сначала дайте территории другую фракцию или удалите её`); return; }
+          else { toast(`Фракцию «${facName(e.key)}» не вернуть из-за территории «${t.name || t.id}»: сначала дайте ей другую фракцию или удалите её`); return; }
         }
-        if (drops.some(t => followersOf(t.id).length)) { toast(`Фракцию «${facName(e.key)}» не вернуть: за границей её территории следует сосед — сначала отвяжите его`); return; }
+        if (drops.some(t => followersOf(t.id).length)) { toast(`Фракцию «${facName(e.key)}» не вернуть: за границей её территории следует сосед, сначала отвяжите его`); return; }
       }
       const fresh = e.name === 'territories' && e.op === 'add' ? freshFaction(ix().terr.get(e.key)) : null;
       if (e.op === 'add') arr = arr.filter(o => MD.keyOf(e.name, o) !== e.key);
@@ -1364,7 +1378,7 @@
       let tied = null;
       if (e.name === 'territories' && (e.op !== 'change' || e.fields.some(f => f.field === 'points' || f.field === 'holes'))) {
         tied = borderPartners(e.key);
-        if (tied.fresh.length) { toast(`«${terrNameAny(e.key)}» не вернуть: к ней привязана новая территория ${namesRu(tied.fresh)} — сначала отвяжите её («Отвязать» в панели «Граница»)`); return; }
+        if (tied.fresh.length) { toast(`«${terrNameAny(e.key)}» не вернуть: к ней привязана новая территория ${namesRu(tied.fresh)}, сначала отвяжите её («Отвязать» в панели «Граница»)`); return; }
         const B = baseIx().territories, have = new Set(col.territories.map(t => t.id));
         if (tied.restored.length && col.territories.length + tied.restored.length > MAX_TERR) return toast(`Территорий уже ${col.territories.length}: больше карта не рисует`);
         col.territories = col.territories.map(t => (tied.borders.includes(t.id) ? patch(t, { points: B.get(t.id).points, holes: B.get(t.id).holes }) : t))
@@ -1378,7 +1392,7 @@
     }
     // The territories a border's revert takes along: tied to territory `id` by a double line (either way) in the base
     // or now, and so on from them, whose border is not as in the base: { borders (changed: their rings go back to the
-    // base, the rest of them stays), restored (removed: back whole), fresh (new: no base to go back to — the revert is
+    // base, the rest of them stays), restored (removed: back whole), fresh (new: no base to go back to; the revert is
     // refused) }. One of a pair reverted alone would not fit the other (a broken frontier, or a border at 3.9x where
     // the double line kept 4)
     function borderPartners(id) {
@@ -1440,7 +1454,7 @@
         group(labelOf('systems', 'mult') + multNote, 'mults',
           SPEC.systems.fields.mult.values.map(v => opt('mult.' + v, o.mult === v, MULT_RU[v] || String(v),
             [markerIcon({ type: plusType, mult: v }), h('span', { text: MULT_RU[v] || String(v) })], { mult: v }))),
-        group('Особенности — можно вместе', 'traits', [
+        group('Особенности (можно вместе)', 'traits', [
           opt('capital', o.capital, o.capital ? 'Столица фракции: снять' : 'Столица фракции: пульсирует, крупная подпись видна всегда, «столица» в легенде',
             [markerIcon({ id: o.id, type: o.type, mult: o.mult, capital: true }, 22, 20), h('span', { text: 'столица' })], { capital: o.capital ? undefined : true }),
           opt('dyson', o.dyson, o.dyson ? 'Сфера Дайсона: снять' : 'Сфера Дайсона: система рисуется сферой',
@@ -1475,7 +1489,7 @@
       const pick = id => { closeFacPicker(); if (terr) setTerritoryFaction(o.id, id); else applyLook(o.id, { faction: id }); };
       const chips = factionChips(o.faction, pick, 'pick.', terr ? S.col.factions.filter(f => f.id !== 'independent') : S.col.factions);
       if (terr) chips.push(h('button', { type: 'button', class: 'ed-opt ed-facchip ed-facnew', 'data-key': 'pick.' + NEW_PICK,
-        title: 'Новая фракция с именем территории (её цвет и описание — во вкладке «Фракции»)', onclick: () => pick(NEW_PICK) }, h('span', { text: '+ Новая фракция' })));
+        title: 'Новая фракция с именем территории (её цвет и описание меняются во вкладке «Фракции»)', onclick: () => pick(NEW_PICK) }, h('span', { text: '+ Новая фракция' })));
       facPick.append(h('div', { class: 'ed-look-h', text: title }), h('div', { class: 'ed-look-row facs' }, chips),
         terr ? h('div', { class: 'ed-note', text: 'Независимым территорию не отдают.' }) : null);
       facPick.hidden = false;
@@ -2051,7 +2065,7 @@
     }
 
     // A question with buttons next to a point on the map (not modal; Esc, a press on the map or, for a deletion, the
-    // next edit, another selection or focus going elsewhere closes it). o.del: a deletion's confirmation — its first
+    // next edit, another selection or focus going elsewhere closes it). o.del: a deletion's confirmation, its first
     // button deletes (focused: Enter), Esc cancels; the focus goes back where it was
     const ask = h('div', { class: 'ed-ask', hidden: true, role: 'dialog' });
     app.appendChild(ask);
@@ -2206,21 +2220,21 @@
         const I = ix(), from = GT.from && I.sys.get(GT.from), tgt = GT.target && I.sys.get(GT.target);
         let text = null, tone = '';
         if (!from) {
-          if (tgt) text = `Клик — начать гейтвей от ${tgt.name}`;
-          else text = 'Гейтвей: клик по системе — начало линии';
+          if (tgt) text = `Клик: начать гейтвей от ${tgt.name}`;
+          else text = 'Гейтвей: клик по системе начинает линию';
         } else if (tgt && tgt.id === from.id) {
           text = 'Гейтвей из системы в неё же невозможен'; tone = 'bad';
         } else if (tgt) {
-          if (gwExists(from.id, tgt.id)) { GT.exists = true; text = `Гейтвей ${from.name} — ${tgt.name} уже есть · клик — выбрать его`; tone = 'muted'; }
+          if (gwExists(from.id, tgt.id)) { GT.exists = true; text = `Гейтвей ${from.name} - ${tgt.name} уже есть · клик: выбрать его`; tone = 'muted'; }
           else {
             GT.through = through(from, tgt);
-            text = `Клик — гейтвей ${from.name} — ${tgt.name} (${KIND_RU[S.gwKind]})`;
+            text = `Клик: гейтвей ${from.name} - ${tgt.name} (${KIND_RU[S.gwKind]})`;
             if (GT.through.length) { text += `\nпроходит через ${GT.through.map(sysName).join(', ')}`; tone = 'warn'; }
           }
         } else if (P.shift) {
-          text = `Клик — обрывающийся гейтвей из ${from.name} (${KIND_RU[S.gwKind]})`;
+          text = `Клик: обрывающийся гейтвей из ${from.name} (${KIND_RU[S.gwKind]})`;
         } else {
-          text = `От ${from.name}: наведите на систему · Shift+клик — обрыв · Esc, правая кнопка — закончить`; tone = 'muted';
+          text = `От ${from.name}: наведите на систему · Shift+клик: обрыв · Esc или правая кнопка: закончить`; tone = 'muted';
         }
         showHint(text, { x: cx, y: cy }, tone);
         setLit();
@@ -2237,7 +2251,7 @@
         const near = S.col.systems.find(s => Math.hypot(s.x - x, s.y - y) < GEOM.minSystemDistance - 1e-9);
         AT.p = { x, y }; AT.ok = !near;
         const home = homeOf(x, y);
-        showHint(near ? `Слишком близко к ${near.name} (меньше ${GEOM.minSystemDistance})` : `Клик — новая система (${x}, ${y})${home ? ' · ' + home.name : ''}`, { x: cx, y: cy }, near ? 'bad' : '');
+        showHint(near ? `Слишком близко к ${near.name} (меньше ${GEOM.minSystemDistance})` : `Клик: новая система (${x}, ${y})${home ? ' · ' + home.name : ''}`, { x: cx, y: cy }, near ? 'bad' : '');
         drawSoon();
         return;
       }
@@ -2264,18 +2278,18 @@
       FP.b = null; FP.plan = null;
       let text, tone = '';
       if (hd && hd.type === 'vertex' && hd.r === 0) {
-        if (FP.a == null) text = 'Клик — первый конец участка вдоль соседа';
-        else if (hd.k === FP.a) { text = 'Клик — снять первый конец'; tone = 'muted'; }
+        if (FP.a == null) text = 'Клик: первый конец участка вдоль соседа';
+        else if (hd.k === FP.a) { text = 'Клик: снять первый конец'; tone = 'muted'; }
         else {
           FP.b = hd.k;
           FP.plan = frontierPlan(FP.tid, FP.a, hd.k);
           const pl = FP.plan;
-          if (pl.ok) text = `Клик — граница «${terrName(FP.tid)}» будет повторять «${terrName(pl.masterId)}» · ${shiftWords(pl.shift)}${pl.reversed ? '\nпорядок вершин развернётся' : ''}`;
+          if (pl.ok) text = `Клик: граница «${terrName(FP.tid)}» будет повторять «${terrName(pl.masterId)}» · ${shiftWords(pl.shift)}${pl.reversed ? '\nпорядок вершин развернётся' : ''}`;
           else { text = 'Не получится: ' + pl.ru; tone = 'bad'; }
         }
       } else if (hd && hd.type === 'follow') { text = `Здесь граница уже привязана к «${terrName(hd.master)}»`; tone = 'muted'; }
-      else if (hd && hd.type === 'vertex') { text = 'Двойная линия — только по внешнему контуру, не по вырезу'; tone = 'muted'; }
-      else text = FP.a == null ? 'Двойная линия: клик по вершине — один конец участка вдоль соседа · Esc — отмена' : 'Клик по вершине — второй конец участка · Esc — выбрать заново';
+      else if (hd && hd.type === 'vertex') { text = 'Двойная линия идёт только по внешнему контуру, не по вырезу'; tone = 'muted'; }
+      else text = FP.a == null ? 'Двойная линия: клик по вершине задаёт один конец участка вдоль соседа · Esc: отмена' : 'Клик по вершине задаёт второй конец участка · Esc: выбрать заново';
       view$.classList.toggle('ed-h', !!hd);
       if (hd) view$.dataset.edHandle = hd.type === 'vertex' && hd.r === 0 ? 'vertex' : 'fixed';
       else delete view$.dataset.edHandle;
@@ -2532,9 +2546,9 @@
     const sameHandle = (a, b) => !!a && !!b && a.type === b.type && a.r === b.r && a.k === b.k && (a.type !== 'follow' || (a.pos[0] === b.pos[0] && a.pos[1] === b.pos[1]));
     const ptText = p => `(${+p[0].toFixed(2)}, ${+p[1].toFixed(2)})`;
     function handleHint(hd) {
-      if (hd.type === 'mid') return 'Тянуть или клик — новая вершина';
+      if (hd.type === 'mid') return 'Тянуть или клик: новая вершина';
       if (hd.type === 'follow') return `Повторяет «${terrName(hd.master)}»: двигается с её границей`;
-      const del = 'правая кнопка или Delete — удалить';
+      const del = 'правая кнопка или Delete: удалить';
       if (hd.locked.length) return `«${hd.label}» ${ptText(hd.pos)}: к ней привязана граница «${hd.locked.join('», «')}»\nтянуть можно, удалить нельзя`;
       if (hd.end) return `Конец привязанного участка ${ptText(hd.pos)}: скользит вдоль соседа · ${del}`;
       return `${hd.label ? `«${hd.label}» ` : 'Вершина '}${ptText(hd.pos)} · тянуть · ${del}`;
@@ -2580,7 +2594,7 @@
     // (Magnets.directions); stage 3c adds the first vertex of the ring it draws as a point target
     function magnetLines(others) {
       const out = [];
-      for (const v of others) out.push(...Magnets.parallels(v.id, v.rings, GEOM.gap, `∥ ${GEOM.gap} — ${v.name}`, p => GEO.pointInShape(p, v.rings)));
+      for (const v of others) out.push(...Magnets.parallels(v.id, v.rings, GEOM.gap, `∥ ${GEOM.gap} · ${v.name}`, p => GEO.pointInShape(p, v.rings)));
       return out.concat(Magnets.mapEdges(MW, MH));
     }
     // the magnets for a vertex at point w (map units) at the current zoom: Magnets.snap's list, best first
@@ -2687,7 +2701,7 @@
       pointerHint();
     }
     // A drag that comes to nothing worth a step of undo: every vertex within NOOP of where it was (the rings' structure
-    // and labels the same), or the border as drawn (with its followers') within NOOP everywhere — a frontier's end
+    // and labels the same), or the border as drawn (with its followers') within NOOP everywhere: a frontier's end
     // pushed across its line lands where it was
     const NOOP = 0.05;
     function sameBorder(d, was) {
@@ -2711,9 +2725,9 @@
       const L = layoutRing(raw, byIdWith(), t.id), pos = L ? L.pts[L.at[v.k]] : p;
       const q = sp(pos[0] + 0.5, pos[1] + 0.5), at = { x: q.x, y: q.y };
       const label = GEO.labelOf(p), users = label ? labelUsers(t.id, label) : [];
-      if (users.length) return holdHint(`Вершину «${label}» удалить нельзя: на неё опирается фронтир — за этой границей следует «${users.map(u => u.name).join('», «')}»`, at);
+      if (users.length) return holdHint(`Вершину «${label}» удалить нельзя, на неё опирается фронтир: за этой границей следует «${users.map(u => u.name).join('», «')}»`, at);
       const next = raw.filter((x, i) => i !== v.k);
-      if (next.filter(GEO.isVertex).length < 3) return holdHint(`Вершину удалить нельзя: в ${v.r ? 'вырезе' : 'контуре'} должно остаться не меньше 3 вершин${v.r ? '. Вырез целиком — «Удалить вырез» в панели «Граница»' : ''}`, at);
+      if (next.filter(GEO.isVertex).length < 3) return holdHint(`Вершину удалить нельзя: в ${v.r ? 'вырезе' : 'контуре'} должно остаться не меньше 3 вершин${v.r ? '. Вырез целиком убирает кнопка «Удалить вырез» в панели «Граница»' : ''}`, at);
       const nt = withRing(t, v.r, next), res = shapeCheck(nt, gapEnv(t));
       if (!res.ok) return holdHint('Вершину удалить нельзя: ' + (res.long || res.why), at);
       VS = null;
@@ -2867,13 +2881,13 @@
       // the hint
       // short: the point and its magnet, what stops it, how to close; the keys only for the first vertices
       const lines = [];
-      if (!n) lines.push(`${D.hole ? `Вырез в «${terrName(D.hole)}»` : 'Новая территория'}: клик — первая вершина · Esc — выйти`);
-      if (D.close) lines.push('клик — замкнуть контур');
+      if (!n) lines.push(`${D.hole ? `Вырез в «${terrName(D.hole)}»` : 'Новая территория'}: клик ставит первую вершину · Esc: выйти`);
+      if (D.close) lines.push('клик: замкнуть контур');
       else if (D.cur) lines.push(`${ptText(D.cur)}${snapped ? ' · ' + snapped.label : alt ? ' · без магнитов' : ''}`);
       if (D.block) lines.push((D.cur ? 'упор: ' : 'нельзя: ') + D.block);
       if (D.closeWhy) lines.push('замкнуть нельзя: ' + D.closeWhy);
-      else if (n >= 3 && !D.close) lines.push(`вершин: ${n} · Enter — замкнуть`);
-      if (n && n < 3) lines.push('Backspace — убрать последнюю · Esc — отменить');
+      else if (n >= 3 && !D.close) lines.push(`вершин: ${n} · Enter: замкнуть`);
+      if (n && n < 3) lines.push('Backspace: убрать последнюю · Esc: отменить');
       if (performance.now() >= hintHold) showHint(lines.join('\n'), { x: cx, y: cy }, !D.cur && D.block ? 'bad' : D.block || D.closeWhy ? 'warn' : 'muted');
       drawSoon();
     }
@@ -2950,7 +2964,7 @@
       select({ kind: 'territory', id: t.id });
       const el = panel.querySelector('[data-key="name"]');
       if (el) { el.focus(); el.select(); }
-      toast(`Добавлена территория «${name}» (вершин: ${D.pts.length}) и её новая фракция. Название территории — имя фракции, id следуют за ним; другую фракцию — в поле «Фракция». Отменить: Ctrl+Z`);
+      toast(`Добавлена территория «${name}» (вершин: ${D.pts.length}) и её новая фракция. Имя фракции и id следуют за названием территории; другую фракцию можно выбрать в поле «Фракция». Отменить: Ctrl+Z`);
     }
 
     // clicks: the core tells them (not the one a pan ends with); ours after a drag are dropped
@@ -3089,9 +3103,9 @@
     const bar = h('div', { class: 'ed-bar' },
       h('div', { class: 'ed-row' },
         tbtn('select', 'Выбор', 'Выбор и перетаскивание (V)'),
-        tbtn('gateway', 'Гейтвей', 'Гейтвеи: клик по системе, затем по следующей; цепочки; Shift+клик — обрыв (G)'),
+        tbtn('gateway', 'Гейтвей', 'Гейтвеи: клик по системе, затем по следующей; цепочки; Shift+клик: обрыв (G)'),
         tbtn('system', 'Система', 'Новая система: клик на карте (N)'),
-        tbtn('territory', 'Территория', 'Новая территория: клики на карте — вершины; клик по первой вершине или Enter — замкнуть (T)'),
+        tbtn('territory', 'Территория', 'Новая территория: клики на карте ставят вершины; клик по первой вершине или Enter замыкает контур (T)'),
         gwKindSel,
         h('span', { class: 'ed-sep' }), undoBtn, redoBtn),
       h('div', { class: 'ed-row' },
@@ -3176,7 +3190,7 @@
       const el = panel.querySelector('[data-desc-hint]');
       if (!el) return;
       const o = selObj();
-      el.textContent = S.sel && S.sel.kind === 'system' && descRepeats(o).length >= 2 ? '⚠ Миры уже перечислены в строке «Заселённые миры» — в описании их можно не повторять' : '';
+      el.textContent = S.sel && S.sel.kind === 'system' && descRepeats(o).length >= 2 ? '⚠ Миры уже перечислены в строке «Заселённые миры», в описании их можно не повторять' : '';
     }
     function refreshLive() {
       updateDescHint();
@@ -3264,7 +3278,7 @@
         if (s.kind === 'bad') { st.textContent = '✗ ' + s.msg; st.classList.add('bad'); st._el.classList.add('bad'); }
         else if (s.kind === 'pending') st.textContent = WK.busy ? 'проверяю на вики…' : 'проверка на вики…';
         else if (s.kind === 'down') {
-          st.append('вики недоступна — не проверено ', h('button', { type: 'button', class: 'ed-link', text: 'проверить снова', onclick: e => { e.preventDefault(); wikiRetry(); } }));
+          st.append('вики недоступна, не проверено ', h('button', { type: 'button', class: 'ed-link', text: 'проверить снова', onclick: e => { e.preventDefault(); wikiRetry(); } }));
           st.classList.add('warn');
         } else if (s.kind === 'missing' && kept) { st.textContent = '⚠ такой статьи на вики нет (ссылка уже была на карте)'; st.classList.add('warn'); }
         else if (s.kind === 'missing') { st.textContent = '✗ такой статьи на вики нет'; st.classList.add('bad'); st._el.classList.add('bad'); }
@@ -3342,11 +3356,11 @@
         panel.append(h('div', { class: 'ed-empty' },
           h('p', { text: 'Выберите систему, гейтвей или территорию на карте.' }),
           h('ul', { class: 'ed-keys' },
-            h('li', {}, 'Выбор (V)', infoTip('Клик — выбрать, перетаскивание системы — переместить (шаг 0,5; Alt — без сетки).')),
-            h('li', {}, 'Гейтвей (G)', infoTip('Клик по системе, затем по следующей — гейтвей, дальше цепочкой. Shift+клик в пустоте — обрывающийся гейтвей. Esc или правая кнопка — закончить.')),
-            h('li', {}, 'Система (N)', infoTip('Клик на карте — новая система.')),
-            h('li', {}, 'Территория (T)', infoTip('Клики — вершины, клик по первой или Enter — замкнуть. Backspace или правая кнопка — убрать последнюю, Esc — отменить контур.')),
-            h('li', {}, 'Delete, Ctrl+Z / Ctrl+Y, Esc', infoTip('Delete — удалить выбранное (с подтверждением), Ctrl+Z / Ctrl+Y — отмена и повтор, Esc — снять выбор. Черновик сохраняется в браузере. «Отправить» готовит заявку на GitHub, «Экспорт» сохраняет копию в файл.'))),
+            h('li', {}, 'Выбор (V)', infoTip('Клик выбирает, перетаскивание двигает систему (шаг 0,5; с Alt без сетки).')),
+            h('li', {}, 'Гейтвей (G)', infoTip('Клик по системе, затем по следующей создаёт гейтвей, дальше цепочкой. Shift+клик в пустоте создаёт обрывающийся гейтвей. Esc или правая кнопка: закончить.')),
+            h('li', {}, 'Система (N)', infoTip('Клик на карте создаёт новую систему.')),
+            h('li', {}, 'Территория (T)', infoTip('Клики ставят вершины, клик по первой или Enter замыкает контур. Backspace или правая кнопка: убрать последнюю, Esc: отменить контур.')),
+            h('li', {}, 'Delete, Ctrl+Z / Ctrl+Y, Esc', infoTip('Delete: удалить выбранное (с подтверждением), Ctrl+Z / Ctrl+Y: отмена и повтор, Esc: снять выбор. Черновик сохраняется в браузере. «Отправить» готовит заявку на GitHub, «Экспорт» сохраняет копию в файл.'))),
           S.baseStale ? h('p', { class: 'ed-note warn', text: 'Данные на сайте изменились после начала черновика: изменения считаются от версии, с которой он начат.' }) : null));
         return;
       }
@@ -3374,7 +3388,7 @@
       const fo = ix().fac.get(o.faction);
       const facBtn = h('button', { type: 'button', class: 'ed-facbtn', 'data-key': 'faction', title: 'Сменить фракцию',
         onclick: () => openFacPicker(facBtn) }, swatch(fo ? fo.color : '#fff'),
-      h('span', { text: fo ? `${fo.name}${fo.full && fo.full !== fo.name ? ' — ' + fo.full : ''}` : o.faction }), h('span', { class: 'ed-sub', text: '▾' }));
+      h('span', { text: fo ? `${fo.name}${fo.full && fo.full !== fo.name ? ' (' + fo.full + ')' : ''}` : o.faction }), h('span', { class: 'ed-sub', text: '▾' }));
       panel.append(row(labelOf('systems', 'faction'), facBtn, { err: err('faction') }));
       panel.append(preview());
       const card = h('fieldset', { class: 'ed-group' }, h('legend', { text: 'Карточка' }));
@@ -3442,7 +3456,7 @@
     // the populated worlds: add, remove, reorder; each a name and an optional wiki link
     function worldsEditor(o) {
       const f = SPEC.systems.fields.worlds, ws = o.worlds || [];
-      const box = h('div', { class: 'ed-field wide ed-worlds' }, h('span', { class: 'ed-label', text: `${f.labelRu} (${ws.length} / ${f.maxItems}; первым — главный)` }));
+      const box = h('div', { class: 'ed-field wide ed-worlds' }, h('span', { class: 'ed-label', text: `${f.labelRu} (${ws.length} / ${f.maxItems}; первым идёт главный)` }));
       const cur = () => ((selObj() || {}).worlds || []).slice();
       const put = (arr, merge, lazy = true) => setField(S.sel, 'worlds', arr.length ? arr : undefined, { merge, lazyMap: lazy });
       ws.forEach((w, i) => {
@@ -3467,7 +3481,7 @@
       return box;
     }
     function renderGateway(o) {
-      const id = `${o.a} — ${o.b}`;
+      const id = `${o.a} - ${o.b}`;
       const a = ix().sys.get(o.a), b = ix().sys.get(o.b);
       panel.append(head('Гейтвей', gwName(o), null, [
         h('button', { type: 'button', class: 'ed-btn', text: 'Показать', onclick: flyToSel }),
@@ -3476,7 +3490,7 @@
       const g = h('fieldset', { class: 'ed-group' }, h('legend', { text: 'Гейтвей' }));
       g.append(row(labelOf('gateways', 'kind'), select$('kind', Object.entries(KIND_RU), () => (selObj() || {}).kind, v => setField(S.sel, 'kind', v)), { err: `${SPEC.gateways.file}|${id}|kind` }));
       const go = sid => h('button', { type: 'button', class: 'ed-link', text: sysName(sid), onclick: () => select({ kind: 'system', id: sid }, { fly: true }) });
-      g.append(h('div', { class: 'ed-note' }, 'Концы: ', go(o.a), ' — ', go(o.b), a && b ? ` · длина ${Math.hypot(a.x - b.x, a.y - b.y).toFixed(1)}` : ''));
+      g.append(h('div', { class: 'ed-note' }, 'Концы: ', go(o.a), ' - ', go(o.b), a && b ? ` · длина ${Math.hypot(a.x - b.x, a.y - b.y).toFixed(1)}` : ''));
       if (a && b) {
         const th = through(a, b);
         if (th.length) g.append(h('div', { class: 'ed-note warn', text: `Проходит через ${th.map(sysName).join(', ')} (ближе ${NEAR_SYSTEM}).` }));
@@ -3485,7 +3499,7 @@
       panel.append(g);
     }
     function renderStub(o) {
-      const id = `${o.a} — ${o.to.join(',')}`, file = SPEC.stubs.file;
+      const id = `${o.a} - ${o.to.join(',')}`, file = SPEC.stubs.file;
       panel.append(head('Обрывающийся гейтвей', `${sysName(o.a)} → (${o.to[0]}, ${o.to[1]})`, null, [
         h('button', { type: 'button', class: 'ed-btn', text: 'Показать', onclick: flyToSel }),
         h('button', { type: 'button', class: 'ed-btn danger', text: 'Удалить', title: 'Удалить (Delete)', onclick: e => askDelete(S.sel, e.currentTarget) }),
@@ -3524,18 +3538,18 @@
       const fo = ix().fac.get(o.faction), fresh = freshFaction(o);
       const facBtn = h('button', { type: 'button', class: 'ed-facbtn', 'data-key': 'faction', title: 'Сменить фракцию',
         onclick: () => openFacPicker(facBtn) }, swatch(fo ? fo.color : '#fff'),
-      h('span', { class: 'ed-facbtn-name', text: fresh ? fo.name || '(без имени)' : fo ? `${fo.name}${fo.full && fo.full !== fo.name ? ' — ' + fo.full : ''}` : o.faction }),
+      h('span', { class: 'ed-facbtn-name', text: fresh ? fo.name || '(без имени)' : fo ? `${fo.name}${fo.full && fo.full !== fo.name ? ' (' + fo.full + ')' : ''}` : o.faction }),
       fresh ? h('span', { class: 'ed-sub', text: 'новая' }) : null, h('span', { class: 'ed-sub', text: '▾' }));
       panel.append(row(labelOf('territories', 'faction'), facBtn, { err: `${file}|${id}|faction` }));
       if (fresh) { // named with the territory; the rest of it is in «Фракции»
         const clash = nameClash(o.name, fresh.id);
-        panel.append(h('div', { class: 'ed-note' }, 'Новая фракция: имя — название территории. ',
+        panel.append(h('div', { class: 'ed-note' }, 'Новая фракция: имя совпадает с названием территории. ',
           h('button', { type: 'button', class: 'ed-link', text: 'Цвет и описание', onclick: () => { const t = selObj(); if (!t) return; select({ kind: 'faction', id: t.faction }); const d = panel.querySelector('.ed-fac[open]'); if (d) d.scrollIntoView({ block: 'start' }); } }),
           ' ', infoTip('Фракция создана вместе с территорией: её короткое и полное имя меняются вместе с названием территории. Связь кончится, если переименовать фракцию во вкладке «Фракции» или отдать её другой территории.')),
         h('div', { class: 'ed-note warn ed-fresh-clash', hidden: !clash, text: clash ? clashText(clash) : '' }));
       }
       panel.append(preview());
-      const g = h('fieldset', { class: 'ed-group' }, legend('Тексты', 'Описание в карточке территории — описание её фракции (вкладка «Фракции»).'));
+      const g = h('fieldset', { class: 'ed-group' }, legend('Тексты', 'В карточке территории показано описание её фракции (вкладка «Фракции»).'));
       const mk = `terr:${id}:name`; // one step of undo for the typing, whatever the id becomes meanwhile
       const nm = textInput('name', { max: maxOf('territories', 'name'), required: true, get: get('name'), set: v => setTerritoryName(S.sel.id, v || '', mk) });
       g.append(row(labelOf('territories', 'name'), nm.el, { count: nm.count, err: `${file}|${id}|name` }));
@@ -3557,11 +3571,11 @@
       const m = h('fieldset', { class: 'ed-group' }, h('legend', { text: 'На карте' }));
       m.append(h('div', { class: 'ed-checks' }, h('label', { class: 'ed-check' },
         check$('dashed', get('dashed'), v => { hist.merge = null; setField(S.sel, 'dashed', v); hist.merge = null; }), labelOf('territories', 'dashed')),
-        infoTip('Зона без твёрдой границы (как запретная зона Восхождения): граница — пунктиром, системы внутри не считаются системами территории.')));
+        infoTip('Зона без твёрдой границы (как запретная зона Восхождения): граница рисуется пунктиром, системы внутри не считаются системами территории.')));
       m.append(h('span', { class: 'ed-err', 'data-err': `${file}|${id}|dashed` }));
       panel.append(m);
       // the border: what it holds, its holes, how to edit it on the map
-      const b = h('fieldset', { class: 'ed-group' }, legend('Граница', 'Тяните вершину. Середина ребра — новая вершина. Правая кнопка или Delete — удалить вершину. Esc при перетаскивании — вернуть. Alt — без магнитов.\nМагниты: параллель соседа на ' + GEOM.gap + ', углы 0/45/90/135°, край карты, сетка. Ближе ' + GEOM.gap + ' к соседу нельзя (штриховка).'));
+      const b = h('fieldset', { class: 'ed-group' }, legend('Граница', 'Тяните вершину. Середина ребра даёт новую вершину. Правая кнопка или Delete: удалить вершину. Esc при перетаскивании: вернуть. Alt отключает магниты.\nМагниты: параллель соседа на ' + GEOM.gap + ', углы 0/45/90/135°, край карты, сетка. Ближе ' + GEOM.gap + ' к соседу нельзя (штриховка).'));
       const nv = r => r.filter(GEO.isVertex).length;
       b.append(h('div', { class: 'ed-note', text: `Вершин в контуре: ${nv(o.points)}` }));
       const holes = o.holes || [];
@@ -3573,7 +3587,7 @@
           h('button', { type: 'button', class: 'ed-btn danger', text: 'Удалить вырез', onclick: e => askDelete({ kind: 'hole', tid: S.sel.id, r: i + 1 }, e.currentTarget) }))));
         b.append(list);
       }
-      b.append(h('div', { class: 'ed-line' }, h('button', { type: 'button', class: 'ed-btn', text: '+ Вырез', title: 'Нарисовать вырез внутри территории: клики — вершины, клик по первой или Enter — замкнуть',
+      b.append(h('div', { class: 'ed-line' }, h('button', { type: 'button', class: 'ed-btn', text: '+ Вырез', title: 'Нарисовать вырез внутри территории: клики ставят вершины, клик по первой или Enter замыкает контур',
         onclick: () => setTool('territory', { hole: S.sel.id }) })));
       b.append(frontiersBox(o, fol));
       b.append(h('span', { class: 'ed-err', 'data-err': `${file}|${id}|points` }), h('span', { class: 'ed-err', 'data-err': `${file}|${id}|holes` }));
@@ -3593,15 +3607,15 @@
       const own = o.points.some(GEO.isFollow);
       if (S.tool === 'frontier' && FP && FP.tid === o.id) {
         box.append(h('div', { class: 'ed-note warn', text: FP.a == null
-          ? 'Кликните по вершине — первому концу участка.'
-          : 'Кликните по второму концу. Голубая — как пройдёт граница, оранжевая — сосед. Esc — заново.' }),
+          ? 'Кликните по вершине, первому концу участка.'
+          : 'Кликните по второму концу. Голубая линия показывает, как пройдёт граница, оранжевая показывает соседа. Esc: заново.' }),
         h('div', { class: 'ed-line' }, h('button', { type: 'button', class: 'ed-btn', text: 'Отмена', onclick: () => setTool('select') })));
       } else {
         box.append(h('div', { class: 'ed-line' }, h('button', { type: 'button', class: 'ed-btn', text: 'Привязать к соседу',
           onclick: () => {
             if (fol.length) { toast(`К границе «${o.name}» уже привязан сосед (${fol.map(t => `«${t.name}»`).join(', ')}): такую границу саму привязать нельзя. Сначала отвяжите соседа.`); return; }
             setTool('frontier');
-          } }), infoTip('Участок границы между двумя выбранными вершинами станет точной копией границы соседа на расстоянии ' + GEOM.gap + ' и будет двигаться вместе с ней. Удобно, где границы идут вплотную. Привязанные точки — полые, концы участка — голубые ромбы (скользят по линии соседа). «Отвязать» превращает участок в обычные вершины.')));
+          } }), infoTip('Участок границы между двумя выбранными вершинами станет точной копией границы соседа на расстоянии ' + GEOM.gap + ' и будет двигаться вместе с ней. Удобно, где границы идут вплотную. Привязанные точки показаны полыми, концы участка голубыми ромбами (они скользят по линии соседа). «Отвязать» превращает участок в обычные вершины.')));
       }
       return box;
     }
@@ -3616,7 +3630,7 @@
       const file = SPEC.factions.file;
       const cur = S.sel && S.sel.kind === 'faction' ? S.sel.id : null;
       panel.append(h('div', { class: 'ed-head' },
-        h('p', { class: 'ed-note' }, 'Порядок — как в легенде. ', infoTip('Меняйте порядок, перетаскивая фракцию за ⠿, или кнопками ↑ ↓. Описание фракции — текст карточки её территорий.')),
+        h('p', { class: 'ed-note' }, 'Порядок как в легенде. ', infoTip('Меняйте порядок, перетаскивая фракцию за ⠿, или кнопками ↑ ↓. Описание фракции показывается в карточках её территорий.')),
         h('div', { class: 'ed-actions' }, h('button', { type: 'button', class: 'ed-btn', text: '+ Фракция', title: 'Новая фракция', onclick: addFaction }))));
       const list = h('div', { class: 'ed-facs' });
       let dragId = null;
@@ -3664,13 +3678,13 @@
       const go = t ? h('button', { type: 'button', class: 'ed-link', text: `«${t.name || t.id}»`, onclick: () => select({ kind: 'territory', id: t.id }, { fly: true }) }) : '';
       el.textContent = '';
       if (fr && f && fr.id === f.id) el.append('Создана вместе с территорией ', go, ': короткое и полное имя меняются вместе с её названием. Правка имени здесь отвяжет фракцию от названия территории.');
-      else el.append('Создана вместе с территорией ', go, ': имя фракции теперь своё — название территории его больше не меняет.');
+      else el.append('Создана вместе с территорией ', go, ': имя фракции теперь своё, название территории его больше не меняет.');
       el.classList.toggle('warn', !(fr && f && fr.id === f.id));
     }
     // «Нарисовать территорию» for a faction with none: the territory tool, whose outline goes to this faction
     const drawFor = f => h('button', { type: 'button', class: 'ed-btn', text: 'Нарисовать территорию',
-      title: 'Нарисовать на карте территорию этой фракции: клики — вершины, клик по первой или Enter — замкнуть, Esc — отмена',
-      onclick: () => { const id = S.sel && S.sel.kind === 'faction' ? S.sel.id : f.id; setTool('territory', { faction: id }); if (DT) toast(`Рисуйте территорию фракции «${facName(id)}»: клики — вершины, клик по первой или Enter — замкнуть, Esc — отмена`); } });
+      title: 'Нарисовать на карте территорию этой фракции: клики ставят вершины, клик по первой или Enter замыкает контур, Esc: отмена',
+      onclick: () => { const id = S.sel && S.sel.kind === 'faction' ? S.sel.id : f.id; setTool('territory', { faction: id }); if (DT) toast(`Рисуйте территорию фракции «${facName(id)}»: клики ставят вершины, клик по первой или Enter замыкает контур, Esc: отмена`); } });
     // the open faction's fields; they follow S.sel, whose id a new faction's name may change
     function factionFields(f, file) {
       const out = [];
@@ -3747,7 +3761,7 @@
       };
       if (!issues.errors.length && !issues.warnings.length) panel.append(h('p', { class: 'ed-note ok', text: 'Ошибок и предупреждений нет.' }));
       if (issues.errors.length) {
-        panel.append(h('div', { class: 'ed-h3 bad', text: `Ошибки (${issues.errors.length}) — с ними правки не принять` }));
+        panel.append(h('div', { class: 'ed-h3 bad', text: `Ошибки (${issues.errors.length}): с ними правки не принять` }));
         issues.errors.forEach(e => panel.append(item(e, 'bad')));
       }
       if (issues.warnings.length) {
@@ -3755,7 +3769,7 @@
         issues.warnings.forEach(e => panel.append(item(e, 'warn')));
       }
       if (WK.down) panel.append(h('button', { type: 'button', class: 'ed-btn', text: 'Проверить ссылки на вики снова', onclick: wikiRetry }));
-      panel.append(h('p', { class: 'ed-note' }, 'Те же проверки, что в CI. ', infoTip('Поля и лимиты, связи, расстояния (системы не ближе ' + GEOM.minSystemDistance + ' друг к другу и ' + GEOM.minBorderToSystem + ' к границам, границы не ближе ' + GEOM.gap + ' друг к другу), ссылки на вики. Битая ссылка, которая уже была на карте, — предупреждение: отправке она не мешает.')));
+      panel.append(h('p', { class: 'ed-note' }, 'Те же проверки, что в CI. ', infoTip('Поля и лимиты, связи, расстояния (системы не ближе ' + GEOM.minSystemDistance + ' друг к другу и ' + GEOM.minBorderToSystem + ' к границам, границы не ближе ' + GEOM.gap + ' друг к другу), ссылки на вики. Битая ссылка, которая уже была на карте, даёт только предупреждение и отправке не мешает.')));
     }
     // A change on the map: the camera frames where it is (where it was, for a removed object, which shows as a
     // ghost there for a moment) and the place flashes once it lands. The selection stays as it is
@@ -3876,6 +3890,27 @@
       box.textContent = is.length ? '✗ ' + is.join('; ') : '✓ чейнджлог в порядке (как проверяет SierraBay12)';
       box.className = 'ed-cl-check ' + (is.length ? 'bad' : 'ok');
     }
+    // The examples: open while there are no lines, folded after that, unless the author has folded or opened them.
+    // A click adds the line with its text selected, ready to be typed over
+    let clExOpen = null;
+    function clExamples() {
+      const c = S.changelog, open = clExOpen === null ? !c.lines.length : clExOpen;
+      const add = (tag, text) => {
+        c.lines.push({ tag, text });
+        clChanged(true);
+        const el = [...cl$.querySelectorAll('.ed-cl-lines textarea')].pop();
+        if (el) { el.focus(); el.select(); }
+      };
+      const box = h('details', { class: 'ed-cl-ex' }, h('summary', { text: 'Примеры строк' }));
+      box.open = open;
+      box.firstChild.addEventListener('click', () => { clExOpen = !box.open; });
+      box.append(h('p', { class: 'ed-note', text: 'Нажмите на пример, чтобы добавить строку, и допишите, что именно изменилось.' }));
+      for (const [tag, text] of CL_EXAMPLES.filter(([t]) => TAGS.tags.includes(t)))
+        box.append(h('button', { type: 'button', class: 'ed-cl-exrow', title: `Добавить строку. Тег ${tag}: ${TAG_RU[tag]}`, onclick: () => add(tag, text) }, h('b', { text: tag + ':' }), ' ' + text));
+      return box;
+    }
+    // the stylesheet's field-sizing does it where the browser knows it
+    const fitText = el => { if (!CSS.supports('field-sizing', 'content')) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 2 + 'px'; } };
     function renderChangelog() {
       cl$.textContent = '';
       const c = S.changelog;
@@ -3887,35 +3922,42 @@
       // Written by the lore editor, in any language
       const title = h('input', { type: 'text', value: c.title, placeholder: 'коротко: что изменено (на любом языке)', 'data-cl': 'title' });
       title.addEventListener('input', () => { c.title = title.value; clChanged(); });
-      cl$.append(row('Заголовок ПР (если пусто — первая строка чейнджлога)', title));
+      cl$.append(row('Заголовок ПР (если пусто, берётся первая строка чейнджлога)', title));
       const list = h('div', { class: 'ed-cl-lines' });
       c.lines.forEach((l, i) => {
         const known = TAGS.tags.includes(l.tag);
         const tag = h('select', { title: 'Тег SierraBay12' },
-          (known ? [] : [h('option', { value: l.tag, text: `${l.tag || '(пусто)'} — неизвестный` })]).concat(TAGS.tags.map(t => h('option', { value: t, text: t, title: TAG_RU[t] || '' }))));
+          (known ? [] : [h('option', { value: l.tag, text: `${l.tag || '(пусто)'} (неизвестный)` })]).concat(TAGS.tags.filter(t => t === l.tag || CL_TAGS.includes(t)).map(t => h('option', { value: t, text: t, title: TAG_RU[t] || '' }))));
         tag.title = TAG_RU[l.tag] ? `${l.tag}: ${TAG_RU[l.tag]}` : 'Тег SierraBay12';
         tag.value = l.tag;
         tag.classList.toggle('bad', !known);
         tag.addEventListener('change', () => { l.tag = tag.value; delete l.auto; clChanged(true); });
-        const text = h('input', { type: 'text', value: l.text, placeholder: 'что изменилось' });
+        // under the tag, as wide as the panel and as tall as its text; still one line of the changelog: no line breaks
+        const text = h('textarea', { rows: 2, placeholder: 'что изменилось', 'aria-label': 'Текст строки' });
+        text.value = l.text;
+        text.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
         text.addEventListener('input', () => {
-          l.text = text.value.replace(/[\r\n]+/g, ' ');
+          if (/[\r\n]/.test(text.value)) { const p = text.selectionStart; text.value = text.value.replace(/[\r\n]/g, ' '); text.setSelectionRange(p, p); }
+          l.text = text.value;
+          fitText(text);
           if (l.auto) { delete l.auto; const b = text.parentNode.querySelector('.ed-auto'); if (b) b.remove(); }
           clChanged();
         });
-        list.append(h('div', { class: 'ed-line' }, tag, text,
+        list.append(h('div', { class: 'ed-line ed-cl-line' }, tag, text,
           l.auto ? h('span', { class: 'ed-auto', text: 'авто', title: 'Подсказано по изменениям; уйдёт само, если изменения не станет. Правка делает строку вашей' }) : null,
           h('button', { type: 'button', class: 'ed-icon', title: 'Убрать строку', text: '✕', onclick: () => { c.lines.splice(i, 1); clChanged(true); } })));
       });
-      cl$.append(h('div', { class: 'ed-field wide' }, h('span', { class: 'ed-label', text: 'Строки «тег — текст»' }), list,
+      cl$.append(h('div', { class: 'ed-field wide' }, h('span', { class: 'ed-label', text: 'Строки «тег: текст»' }), list,
         h('div', { class: 'ed-line' },
-          h('button', { type: 'button', class: 'ed-link', text: '+ строка', onclick: () => { c.lines.push({ tag: 'maptweak', text: '' }); clChanged(true); const ins = cl$.querySelectorAll('.ed-cl-lines input'); if (ins.length) ins[ins.length - 1].focus(); } }),
+          h('button', { type: 'button', class: 'ed-link', text: '+ строка', onclick: () => { c.lines.push({ tag: 'tweak', text: '' }); clChanged(true); const ins = cl$.querySelectorAll('.ed-cl-lines textarea'); if (ins.length) ins[ins.length - 1].focus(); } }),
           h('button', { type: 'button', class: 'ed-link', text: 'Подсказать по изменениям', title: 'Добавить черновые строки из списка изменений', onclick: suggest }))));
+      cl$.append(clExamples());
       const check = h('div', { class: 'ed-cl-check' });
       fillClCheck(check);
       cl$.append(check);
       cl$.append(h('div', { class: 'ed-h3', text: 'Как это будет в ПР' }), h('pre', { class: 'ed-cl-pre', text: clText() }));
       cl$.append(h('p', { class: 'ed-note', text: `Теги: ${tagsFrom}. Строки с текстом по умолчанию из tags.yml не считаются.` }));
+      list.querySelectorAll('textarea').forEach(fitText); // once in the page, with their width known
     }
     // draft lines from the changes, in Russian as SierraBay12's changelog is; ones already there are skipped
     function suggest() {
@@ -3926,9 +3968,10 @@
         const name = entryTitle(e), fs = e.fields.map(f => f.field);
         const src = `${e.name}|${e.key}|${e.op}`; // the change a line comes from
         const out0 = out.length;
+        const onlyDesc = fs.length === 1 && fs[0] === 'desc'; // the card's text alone: spellcheck
         if (e.name === 'systems') {
-          if (e.op === 'add') out.push(['rscadd', `Добавлена система ${name}.`]);
-          else if (e.op === 'remove') out.push(['rscdel', `Удалена система ${name}.`]);
+          if (e.op === 'add') out.push(['tweak', `Добавлена система ${name}`]);
+          else if (e.op === 'remove') out.push(['tweak', `Удалена система ${name}`]);
           else {
             const what = [];
             if (fs.includes('name') || fs.includes('ru')) what.push('новое название');
@@ -3938,37 +3981,37 @@
             if (fs.includes('x') || fs.includes('y')) what.push('перемещена');
             if (fs.includes('faction')) what.push(`теперь ${facName(e.to.faction)}`);
             if (fs.some(f => LOOK.includes(f))) what.push('вид на карте');
-            const tag = fs.some(f => ['x', 'y', 'faction'].concat(LOOK).includes(f)) ? 'maptweak' : 'tweak';
-            out.push([tag, `Система ${name}: ${what.join(', ')}.`]);
+            const tag = onlyDesc ? 'spellcheck' : 'tweak';
+            out.push([tag, `${name}: ${what.join(', ')}`]);
           }
         } else if (e.name === 'gateways') {
-          if (e.op === 'add') out.push(['maptweak', `Добавлен гейтвей ${name}${e.to.kind !== 'working' ? ` (${KIND_RU[e.to.kind]})` : ''}.`]);
-          else if (e.op === 'remove') out.push(['maptweak', `Убран гейтвей ${name}.`]);
-          else out.push(['maptweak', `Гейтвей ${name} теперь ${KIND_RU[e.to.kind]}.`]);
+          if (e.op === 'add') out.push(['tweak', `Добавлен гейтвей ${name}${e.to.kind !== 'working' ? ` (${KIND_RU[e.to.kind]})` : ''}`]);
+          else if (e.op === 'remove') out.push(['tweak', `Убран гейтвей ${name}`]);
+          else out.push(['tweak', `Гейтвей ${name} теперь ${KIND_RU[e.to.kind]}`]);
         } else if (e.name === 'stubs') {
-          if (e.op === 'add') out.push(['maptweak', `Добавлен обрывающийся гейтвей из ${sysName(e.to.a)}.`]);
-          else if (e.op === 'remove') out.push(['maptweak', `Убран обрывающийся гейтвей из ${sysName(e.from.a)}.`]);
-          else out.push(['maptweak', `Изменён обрывающийся гейтвей из ${sysName(e.to.a)}.`]);
+          if (e.op === 'add') out.push(['tweak', `Добавлен обрывающийся гейтвей из ${sysName(e.to.a)}`]);
+          else if (e.op === 'remove') out.push(['tweak', `Убран обрывающийся гейтвей из ${sysName(e.from.a)}`]);
+          else out.push(['tweak', `Изменён обрывающийся гейтвей из ${sysName(e.to.a)}`]);
         } else if (e.name === 'factions' && e.op === 'order') {
-          out.push(['tweak', 'Изменён порядок фракций в легенде.']);
+          out.push(['tweak', 'Изменён порядок фракций в легенде']);
         } else if (e.name === 'factions' && e.op === 'add') {
           // with its new territories: one line (theirs say nothing then)
           const ts = d.filter(x => x.name === 'territories' && x.op === 'add' && x.to.faction === e.key).map(x => x.to);
           const fn = e.to.full || name, tn = ts.filter(t => t.name && t.name !== fn && t.name !== e.to.name).map(t => `«${t.name}»`);
-          out.push(['rscadd', !ts.length ? `Добавлена фракция ${fn}.` : `Добавлена фракция «${fn}» и ${ts.length > 1 ? 'её территории' : 'её территория'}${tn.length ? ' ' + tn.join(', ') : ''}.`]);
+          out.push(['tweak', !ts.length ? `Добавлена фракция ${fn}` : `Добавлена фракция «${fn}» и ${ts.length > 1 ? 'её территории' : 'её территория'}${tn.length ? ' ' + tn.join(', ') : ''}`]);
         } else if (e.name === 'factions' && e.op === 'remove') {
-          out.push(['rscdel', `Удалена фракция ${e.from.full || name}.`]);
+          out.push(['tweak', `Удалена фракция ${e.from.full || name}`]);
         } else if (e.name === 'factions') {
           const what = [];
           if (fs.includes('name') || fs.includes('full')) what.push('название');
           if (fs.includes('color')) what.push('цвет');
           if (fs.includes('desc')) what.push('описание');
           if (fs.includes('wiki')) what.push('ссылка на вики');
-          out.push(['tweak', `Фракция ${name}: обновлены ${what.join(', ')}.`]);
+          out.push(onlyDesc ? ['spellcheck', `Фракция ${name}: обновлено описание`] : ['tweak', `Фракция ${name}: обновлены ${what.join(', ')}`]);
         } else if (e.name === 'territories' && e.op === 'add') {
-          if (!d.some(x => x.name === 'factions' && x.op === 'add' && x.key === e.to.faction)) out.push(['maptweak', `Добавлена территория ${name} (${facName(e.to.faction)}).`]);
+          if (!d.some(x => x.name === 'factions' && x.op === 'add' && x.key === e.to.faction)) out.push(['tweak', `Добавлена территория ${name} (${facName(e.to.faction)})`]);
         } else if (e.name === 'territories' && e.op === 'remove') {
-          out.push(['maptweak', `Убрана территория ${name}.`]);
+          out.push(['tweak', `Убрана территория ${name}`]);
         } else if (e.name === 'territories') {
           const f = k => e.fields.find(x => x.field === k);
           // the border: holes only added or removed (the outline and the other holes as they were) read as such
@@ -3981,14 +4024,14 @@
             const c = ph ? MD.ringChanges(e.from.points, e.to.points) : null;
             const fr = c && (c.followed.length || c.parted.length);
             const onlyLabels = c && !hh && !fr && !c.moved && !c.added && !c.removed && !c.frontiers;
-            const text = fr ? [c.followed.length ? `Граница «${name}» теперь повторяет границу ${namesRu(c.followed)}.` : '', c.parted.length ? `Граница «${name}» отделена от ${namesRu(c.parted)}.` : ''].filter(Boolean).join(' ')
-              : onlyHoles && added ? `Территория ${name}: ${added > 1 ? 'добавлены вырезы' : 'добавлен вырез'}.` : onlyHoles && gone ? `Территория ${name}: ${gone > 1 ? 'убраны вырезы' : 'убран вырез'}.` : `Изменена граница территории ${name}.`;
-            if (!onlyLabels) out.push(['maptweak', text, src + '|border']);
+            const text = fr ? [c.followed.length ? `Граница «${name}» теперь повторяет границу ${namesRu(c.followed)}` : '', c.parted.length ? `Граница «${name}» отделена от ${namesRu(c.parted)}` : ''].filter(Boolean).join('; ')
+              : onlyHoles && added ? `Территория ${name}: ${added > 1 ? 'добавлены вырезы' : 'добавлен вырез'}` : onlyHoles && gone ? `Территория ${name}: ${gone > 1 ? 'убраны вырезы' : 'убран вырез'}` : `Изменена граница территории ${name}`;
+            if (!onlyLabels) out.push(['tweak', text, src + '|border']);
           }
-          if (f('dashed')) out.push(['maptweak', `Граница территории ${name} теперь ${e.to.dashed ? 'пунктирная' : 'сплошная'}.`, src + '|dashed']);
-          if (f('faction')) out.push(['maptweak', `Территория ${name} теперь принадлежит фракции ${facName(e.to.faction)}.`, src + '|faction']);
+          if (f('dashed')) out.push(['tweak', `Граница территории ${name} теперь ${e.to.dashed ? 'пунктирная' : 'сплошная'}`, src + '|dashed']);
+          if (f('faction')) out.push(['tweak', `Территория ${name} теперь принадлежит фракции ${facName(e.to.faction)}`, src + '|faction']);
           const rest = fs.filter(x => !['points', 'holes', 'dashed', 'faction'].includes(x));
-          if (rest.length) out.push(['tweak', `Территория ${name}: обновлены ${rest.map(x => labelOf('territories', x).toLowerCase()).join(', ')}.`, src + '|text']);
+          if (rest.length) out.push(['tweak', `Территория ${name}: обновлены ${rest.map(x => labelOf('territories', x).toLowerCase()).join(', ')}`, src + '|text']);
         }
         for (let k = out0; k < out.length; k++) if (!out[k][2]) out[k][2] = src;
       }
@@ -4031,12 +4074,15 @@
         h('div', { class: 'ed-row' }, issueButton('Экспорт', exportFile),
           issueButton('Вернуться в редактор', () => issueDialog.close(), true)));
     }
-    function switchDraft(d) {
-      loadDraft(d);
+    function showPair() { // in the address, so that a reload opens the same draft
       const url = new URL(location.href);
       if (S.pair) url.searchParams.set('issue', S.pair.issue);
       else url.searchParams.delete('issue');
       try { history.replaceState(null, '', url.href); } catch { /* file:// */ }
+    }
+    function switchDraft(d) {
+      loadDraft(d);
+      showPair();
       issueDialog.close();
       setTool('select');
       S.tab = 'changes';
@@ -4110,6 +4156,22 @@
       toast('Перед отправкой исправьте ошибки ' + [issues.errors.length && 'в проверках', cl.length && 'в чейнджлоге'].filter(Boolean).join(' и '));
       return false;
     }
+    // The main draft was sent already: it becomes the draft of that submission. Without a pull request (the bot has
+    // refused it or has not answered yet) it stays the main one, and only the text of the Issue is replaced
+    async function linkSent(issue, active) {
+      let remote;
+      try { remote = await GH.resolve(issue); } catch (e) { if (e.noPull) return null; throw e; }
+      if (!active()) return null;
+      let own;
+      try { own = localStorage.getItem(draftKey(remote.pair)); } catch { /* no saved draft */ }
+      if (own) { openPair(issue); return null; } // that draft may have edits of its own: the author chooses
+      S.pair = { ...remote.pair };
+      S.sent = null;
+      showPair();
+      if (saveNow()) localStorage.removeItem(DRAFT_KEY);
+      updateBar();
+      return S.pair;
+    }
     async function submitDraft(pair) {
       if (!canSubmit) return toast('Заявки временно не принимаются. Черновик можно сохранить в файл: «Экспорт».');
       if (!checkDraft()) return;
@@ -4117,9 +4179,12 @@
       saveNow();
       const active = showIssue('Проверка заявки', note('Сверяем правки с актуальной картой и проверяем ссылки…'));
       try {
-        const current = await GH.latest(schema);
+        const [current, issue] = await Promise.all([GH.latest(schema), !S.pair && S.sent ? GH.find(S.sent) : null]);
         if (!active()) return;
-        if (pair) {
+        if (issue) {
+          pair = await linkSent(issue, active);
+          if (!active()) return;
+        } else if (pair) {
           const remote = await GH.resolve(pair.issue);
           if (!active()) return;
           if (remote.pair.head !== pair.head || remote.pair.pr !== pair.pr) {
@@ -4133,16 +4198,16 @@
         if (WK.queue.size && !WK.down) await wikiFlush();
         if (!active() || !checkDraft()) return;
         const merged = SUB.merge(S.base, S.col, current.col, schema);
-        if (merged.conflicts.length) resolveConflicts(current, pair, merged.conflicts);
-        else prepareIssue(current, pair, merged.col);
+        if (merged.conflicts.length) resolveConflicts(current, pair, merged.conflicts, issue);
+        else prepareIssue(current, pair, merged.col, issue);
       } catch (e) { if (active()) failure(e); }
     }
-    function resolveConflicts(current, pair, conflicts) {
+    function resolveConflicts(current, pair, conflicts, again) {
       const choices = {};
       const apply = issueButton('Применить выбор', () => {
         try {
           const merged = SUB.merge(S.base, S.col, current.col, schema, choices);
-          prepareIssue(current, pair, merged.col);
+          prepareIssue(current, pair, merged.col, again);
         } catch (e) { failure(e); }
       }, true);
       apply.disabled = true;
@@ -4166,7 +4231,7 @@
       showIssue('Конфликты с картой · ' + conflicts.length, note('Выберите версию каждого поля. Можно закрыть окно, изменить черновик и повторить отправку.'),
         ...list, apply);
     }
-    function prepareIssue(current, pair, col) {
+    function prepareIssue(current, pair, col, again) { // again: the number of the Issue the main draft was sent as
       const errors = MD.validate(col, schema).errors;
       if (errors.length) {
         // Cross-object constraints can fail even without shared fields. Keep the original draft editable.
@@ -4177,7 +4242,7 @@
       const form = GH.form(current.col, col, current.sha, S.changelog, schema, pair, TAGS);
       const rebased = MD.diff(S.base, current.col, schema).length > 0;
       if (rebased) {
-        switchDraft({ base: filesOf(current.col), data: filesOf(col), baseSha: current.sha, pair: S.pair, changelog: S.changelog });
+        switchDraft({ base: filesOf(current.col), data: filesOf(col), baseSha: current.sha, pair: S.pair, sent: S.sent, changelog: S.changelog });
         if (!checkDraft()) return;
       } else {
         S.baseSha = current.sha;
@@ -4195,15 +4260,20 @@
           feedback.textContent = 'Скопируйте выделенный текст вручную (Ctrl+C или ⌘C).';
         }
       });
-      const link = h('a', { class: 'ed-btn primary', href: form.url, target: '_blank', rel: 'noopener noreferrer',
-        text: pair ? 'Открыть Issue #' + pair.issue : 'Создать Issue на GitHub' });
-      const instructions = pair ? 'Скопируйте текст и откройте исходную Issue. Нажмите Edit, замените текст заявки и сохраните. Обновить её может автор или владелец репозитория.'
+      const issue = pair?.issue || again;
+      const link = h('a', { class: 'ed-btn primary', href: issue ? GH.page(issue) : form.url, target: '_blank', rel: 'noopener noreferrer',
+        text: issue ? 'Открыть Issue #' + issue : 'Создать Issue на GitHub',
+        onclick: () => { if (!S.pair) { S.sent = GH.block(form.body); saveNow(); } } });
+      const instructions = issue ? 'Скопируйте текст и откройте исходную Issue. Нажмите Edit, замените текст заявки и сохраните. Обновить её может автор или владелец репозитория.'
         : form.copy ? 'Текст слишком длинный для ссылки. Скопируйте его, откройте GitHub и замените шаблон в описании Issue.'
         : 'Откройте заполненную форму GitHub и подтвердите создание Issue. Если текст не подставился, скопируйте его отсюда.';
-      showIssue(pair ? 'Обновить заявку #' + pair.issue : 'Новая заявка',
+      showIssue(issue ? 'Обновить заявку #' + issue : 'Новая заявка',
         rebased && note('Черновик объединён с актуальной картой. Проверьте результат перед отправкой.', true),
+        again && note('Эта правка уже отправлена, поэтому обновляем ту же заявку, а не создаём новую.'),
+        again && !pair && note('ПР у неё пока нет. Прочтите ответ бота в Issue. Если ответа ещё нет, подождите пару минут и нажмите «Отправить» снова.', true),
         note(instructions), h('div', { text: form.title }), body, feedback,
-        h('div', { class: 'ed-row' }, copy, link), note('Черновик останется в редакторе.'));
+        h('div', { class: 'ed-row' }, copy, link), note(issue ? 'Черновик останется в редакторе.'
+          : 'Черновик останется в редакторе. Чтобы исправить отправленное, измените его и снова нажмите «Отправить»: редактор сам найдёт заявку.'));
     }
 
     // ---------- files ----------
@@ -4216,7 +4286,7 @@
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
       const n = issues.errors.length;
-      toast(`Черновик выгружен${n ? `. В нём ошибок: ${n} — такие правки не примут` : ''}. Владелец карты проверяет его: node tools/check.js --draft <файл>`);
+      toast(`Черновик выгружен${n ? `. В нём ошибок: ${n}, такие правки не примут` : ''}. Владелец карты проверяет его: node tools/check.js --draft <файл>`);
     }
     async function importFile(file) {
       let d;

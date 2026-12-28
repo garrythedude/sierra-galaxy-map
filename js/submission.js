@@ -37,8 +37,8 @@
     const line = (s, key, min) => {
       const max = CL_LIMITS[key];
       check(typeof s === 'string' && MD.len(s) >= min && MD.len(s) <= max && s === MD.cleanText(s),
-        'Changelog ' + key + ' must be plain text (' + min + '–' + max + ' characters)',
-        'Чейнджлог: ' + ({ author: 'ник', title: 'заголовок', text: 'текст строки' })[key] + ' — от ' + min + ' до ' + max + ' символов');
+        'Changelog ' + key + ' must be plain text (' + min + ' to ' + max + ' characters)',
+        'Чейнджлог: ' + ({ author: 'ник', title: 'заголовок', text: 'текст строки' })[key] + ': от ' + min + ' до ' + max + ' символов');
       check(!/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069@<>\x60]|🆑|#\d|:\/\/|\bwww\.|\]\s*\(|^\//iu.test(s),
         'Use plain changelog text without links, commands, mentions or delimiters',
         'В чейнджлоге недопустимы ссылки, команды, упоминания и служебные символы');
@@ -46,7 +46,7 @@
     line(cl.author, 'author', 1);
     line(cl.title, 'title', 0);
     check(Array.isArray(cl.lines) && cl.lines.length > 0 && cl.lines.length <= CL_LIMITS.lines,
-      'Changelog needs 1–200 entries', 'В чейнджлоге нужно от 1 до 200 строк');
+      'Changelog needs 1 to 200 entries', 'В чейнджлоге нужно от 1 до 200 строк');
     for (const l of cl.lines) {
       fields(l, ['tag', 'text']);
       check(known.has(l.tag) && typeof l.tag === 'string' && /^[a-z0-9_-]+$/i.test(l.tag),

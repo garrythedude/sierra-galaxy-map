@@ -73,7 +73,7 @@ test('load: one version, two versions, the same version; the schema is never req
   assert.deepEqual(calls, MD.FILES.map(f => RAW + sha + '/data/' + f));
 
   const two = await RD.load({ ref: sha, diff: 'main' }, schema, fetchFn);
-  assert.deepEqual(two.changes.map(c => [c.title, c.rows]), [['sol', [{ label: 'Описание', from: '—', to: 'Новое описание.' }]]]);
+  assert.deepEqual(two.changes.map(c => [c.title, c.rows]), [['sol', [{ label: 'Описание', from: '(пусто)', to: 'Новое описание.' }]]]);
   assert.equal(two.baseData.nodes[1].desc, undefined);
   assert.equal(calls.length, 12);
   assert.ok(calls.every(u => !u.includes('schema')));

@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the data behind the review of a version (?ref=, ?diff=): the address's parameters, the
+/* Galactic map of SierraBay12: the data behind the review of a version (?ref=, ?diff=): the address's parameters, the
    versions fetched from GitHub and what differs between them, in words (js/changes.js) and as marks for the map.
    No DOM: js/review.js draws it.
 

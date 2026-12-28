@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the game mode: the map in a window of the character setup, where a system's card picks
+/* Galactic map of SierraBay12: the game mode: the map in a window of the character setup, where a system's card picks
    the character's homeworld. The page around the map (js/site-shell.js) runs in this mode when this file is loaded
    before it; on the site ?game loads it, with a made-up character (js/game-demo.js).
 
@@ -171,12 +171,12 @@
       }
       document.getElementById('legend').prepend(part);
       const about = h('p', null, 'Белым кольцом отмечены системы с мирами, доступными персонажу, '
-        + 'золотым — система выбранного мира. Чтобы сменить родной мир, откройте карточку системы и нажмите на название мира.');
+        + 'золотым отмечена система выбранного мира. Чтобы сменить родной мир, откройте карточку системы и нажмите на название мира.');
       document.querySelector('#about p').after(about);
       explain = () => {
         part.hidden = about.hidden = !worlds.size;
         hint.textContent = !known ? '' : worlds.size ? 'Чтобы выбрать мир, откройте карточку системы с кольцом'
-          : 'На карте нет миров, доступных персонажу. Список миров — на вкладке Background';
+          : 'На карте нет миров, доступных персонажу. Список миров есть на вкладке Background';
       };
       explain();
     }

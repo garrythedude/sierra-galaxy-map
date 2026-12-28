@@ -19,21 +19,21 @@ test('added and removed objects of every collection: titles, gender of the verb,
   });
   const added = describe(base, col);
   assert.deepEqual(added.map(head), ['+ Фракция Новая добавлена', '+ Территория FAR добавлена', '+ Система Vega добавлена',
-    '+ Гейтвей sol — Vega добавлен', '+ Обрывающийся гейтвей Vega → (900, 10) добавлен']);
+    '+ Гейтвей sol - Vega добавлен', '+ Обрывающийся гейтвей Vega → (900, 10) добавлен']);
   // only a territory says something about itself in rows: the editor shows no more than that
   assert.deepEqual(added.map(e => e.rows), [[], [{ label: 'Новая', text: 'gcc · вершин: 3 · пунктир' }], [], [], []]);
   const details = e => e.details.map(d => d.label + ': ' + d.text);
   assert.deepEqual(details(added[1]), ['id: far', 'Статья вики: Статья']);
   assert.deepEqual(details(added[2]), ['id: vega', 'Фракция: Новая', 'Тип: мёртвая', 'Кратность звезды: двойная', 'Столица: да',
-    'Подпись: a — над, b — под: под системой', 'Положение: (700, 710.5)']);
+    'Подпись: a над, b под: под системой', 'Положение: (700, 710.5)']);
   assert.deepEqual(details(added[4]), ['Статус: нестабильный', 'Подпись: в пустоту']);
 
   const removed = describe(col, base, { review: true });
   assert.deepEqual(removed.map(head), ['− Фракция Новая удалена', '− Территория FAR удалена', '− Система Vega удалена',
-    '− Гейтвей sol — Vega удалён', '− Обрывающийся гейтвей Vega → (900, 10) удалён']);
+    '− Гейтвей sol - Vega удалён', '− Обрывающийся гейтвей Vega → (900, 10) удалён']);
   assert.equal(removed[1].rows[0].label, 'Была');
   assert.ok(details(removed[2]).includes('Фракция: Новая'), 'a removed object is named by the base');
-  assert.equal(describe(col, base)[3].title, 'sol — vega', 'the editor keeps showing the id');
+  assert.equal(describe(col, base)[3].title, 'sol - vega', 'the editor keeps showing the id');
 });
 
 test('changed fields: values by name, x and y as one move, no details', () => {
@@ -48,11 +48,11 @@ test('changed fields: values by name, x and y as one move, no details', () => {
     { label: 'Фракция', from: 'scg', to: 'gcc' },
     { label: 'Тип', from: 'заселённая', to: 'чёрная дыра' },
     { label: 'Сфера Дайсона', from: 'нет', to: 'да' },
-    { label: 'Заселённые миры', from: '—', to: 'Земля [Земля] • Марс' },
+    { label: 'Заселённые миры', from: '(пусто)', to: 'Земля [Земля] • Марс' },
     { label: 'Положение', from: '(150, 120)', to: '(160, 120)' },
   ]);
-  assert.deepEqual([head(gw), gw.rows], ['~ Гейтвей a-centauri — sol изменён', [{ label: 'Статус', from: 'рабочий', to: 'нестабильный' }]]);
-  assert.deepEqual([head(stub), stub.rows], ['~ Обрывающийся гейтвей sol → (300, 180) изменён', [{ label: 'Подпись', from: '—', to: 'край' }]]);
+  assert.deepEqual([head(gw), gw.rows], ['~ Гейтвей a-centauri - sol изменён', [{ label: 'Статус', from: 'рабочий', to: 'нестабильный' }]]);
+  assert.deepEqual([head(stub), stub.rows], ['~ Обрывающийся гейтвей sol → (300, 180) изменён', [{ label: 'Подпись', from: '(пусто)', to: 'край' }]]);
 });
 
 test('a change at the end of a long text is visible in a review', () => {

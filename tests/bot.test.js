@@ -177,7 +177,7 @@ test('read-only checks do not publish; serialized near-simultaneous issues respe
   await f.send(4);
   assert.equal(calls, 3);
   assert.equal(f.pr(4), undefined);
-  assert.match(f.comments.at(-1).body, /#103/);
+  assert.match(f.comments.at(-1).body, /one open submission.*\[Edit #3 instead\]\(\S+\?edit&issue=3\).*#103/);
   await f.close(false);
   await f.send(4);
   assert.ok(f.pr(4));

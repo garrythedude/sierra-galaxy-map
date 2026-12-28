@@ -1,4 +1,4 @@
-/* Galactic map of SierraBay12 — the review of another version of the map (?ref, ?diff): the panel that names the
+/* Galactic map of SierraBay12: the review of another version of the map (?ref, ?diff): the panel that names the
    versions and lists the changes, the «Было / Стало» switch and the highlights over the map. Loaded by js/site-shell.js
    only when the address asks for it; the data comes ready from js/review-data.js.
 
@@ -74,7 +74,7 @@
 
     // ---------- the panel ----------
     const heading = comparing ? 'Сравнение версий' : 'Просмотр версии';
-    document.title = `${heading} ${RD.short(result.ref)} — ${document.title}`;
+    document.title = `${heading} ${RD.short(result.ref)} · ${document.title}`;
     document.body.classList.add('rv-on');
     const panel = h('aside', 'panel rv-panel');
     panel.setAttribute('aria-label', heading);
@@ -127,7 +127,7 @@
       const a = h('a', null, RD.short(ref), h('dd', null, null, versions));
       a.href = REPO + (/^[0-9a-f]{40}$/i.test(ref) ? 'commit/' : 'tree/') + ref.split('/').map(encodeURIComponent).join('/');
       a.target = '_blank'; a.rel = 'noopener';
-      a.title = ref + ' — на GitHub';
+      a.title = ref + ' на GitHub';
     };
     if (comparing) version('Было', result.diff);
     version(comparing ? 'Стало' : 'Версия', result.ref);

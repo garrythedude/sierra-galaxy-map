@@ -108,6 +108,33 @@ test('updating an issue keeps old PR edits alongside new edits and changelog-onl
   }
 });
 
+test('a sent form is found again by its block among the open issues', async () => {
+  const { body } = GH.form(base, edited, sha, log, schema), sent = GH.block(body);
+  assert.deepEqual(JSON.parse(sent).changelog, log);
+  const issue = (number, body, more) => ({ number, body, ...more });
+  const list = [
+    issue(9, body), // a copy in a later one
+    issue(8, body.replaceAll('Новый текст.', 'Другой текст.')),
+    issue(7, body, { pull_request: {} }),
+    issue(6, null),
+    issue(5, 'Пояснение автора\r\n\r\n' + body.replace(/\n/g, '\r\n') + '\r\n\r\nСкриншот'), // as GitHub returns it
+  ];
+  const at = answer => async (address, opts) => {
+    assert.equal(address, api + '/issues?state=open&per_page=100');
+    assert.equal(opts.credentials, 'omit');
+    return { ok: true, json: async () => answer };
+  };
+  assert.equal(await GH.find(sent, at(list)), 5);
+  assert.equal(await GH.find(sent, at(list.slice(1, 4))), null);
+  assert.equal(await GH.find(sent, at([])), null);
+  assert.equal(GH.block('Просто вопрос'), null);
+  assert.equal(GH.page(5), url + '/issues/5');
+  await assert.rejects(GH.find(sent, async () => ({ status: 403 })), /ограничил/);
+  // the bot has refused it or has not answered yet: the editor then replaces the text of the same Issue
+  const f = fixture(), none = async (address, opts) => address.includes('/pulls?') ? { ok: true, json: async () => [] } : f.request(address, opts);
+  await assert.rejects(GH.resolve(5, none), e => e.noPull && /нет открытого ПР/.test(e.message));
+});
+
 test('long text uses the clipboard path and oversized issues are stopped before navigation', () => {
   const line = { tag: 'tweak', text: 'Я'.repeat(800) };
   const form = GH.form(base, edited, sha, { ...log, lines: [line] }, schema);

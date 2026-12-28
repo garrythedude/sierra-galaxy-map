@@ -8,7 +8,7 @@ An interactive galactic map of the SierraBay12 setting: factions, star systems, 
 
 Open the [editor](https://garrythedude.github.io/sierra-galaxy-map/?edit), edit the map, fill in the changelog and select **Отправить**. Check the preview and submit the Issue from your own GitHub account. If the editor asks you to copy the text, replace the template with the entire submission. Add any notes or screenshots outside the editor block. Your draft stays in the browser. **Экспорт** saves a local copy.
 
-When the [submission bot](.github/MAP-BOT.md) is enabled, it posts a pull request link or validation feedback in the Issue. While it is disabled, **Отправить** is inactive and a draft can only be saved to a file. Each author can have one open submission PR. Use **Продолжить правки** with the Issue or PR number or URL to load it. **Обновить заявку** prepares replacement text for the original Issue. Edit the Issue description to apply it. Closing the Issue withdraws an open proposal.
+When the [submission bot](.github/MAP-BOT.md) is enabled, it posts a pull request link or validation feedback in the Issue. While it is disabled, **Отправить** is inactive and a draft can only be saved to a file. Each author can have one open submission PR. To revise a submission, change the same draft and select **Отправить** again: the editor finds the open Issue it was sent as. From another browser, follow the link in the bot's reply or use **Продолжить правки** with the Issue or PR number or URL. **Обновить заявку** prepares replacement text for the original Issue. Edit the Issue description to apply it. Closing the Issue withdraws an open proposal.
 
 ## Review a version
 

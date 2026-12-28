@@ -223,6 +223,7 @@
     const S = {
       base: site, col: site, sel: null, tool: 'select', gwKind: 'working', tab: 'object',
       baseSha: siteSha, pair: null, // pair = { issue, pr, head }, the loaded PR commit (not its moving branch)
+      sent: null, // the block of the form this draft was last sent with, to find its Issue again (GH.find)
       changelog: { author: '', title: '', lines: [] },
       baseStale: false, // the draft started from another version of the data than the site has now
     };
@@ -473,6 +474,7 @@
       // Old drafts have the actual base files but no SHA. Keep them for the same three-way merge.
       S.baseSha = GH.sha(d.baseSha) ? d.baseSha : S.baseStale ? null : siteSha;
       S.pair = d.pair ? { issue: d.pair.issue, pr: d.pair.pr, head: d.pair.head } : null;
+      S.sent = !S.pair && typeof d.sent === 'string' ? d.sent : null;
       const cl = d.changelog || {};
       S.changelog = {
         author: typeof cl.author === 'string' ? cl.author : '',
@@ -486,7 +488,7 @@
     function draftObject() {
       return {
         format: 'sierra-galaxy-map-draft', version: 2, savedAt: new Date().toISOString(),
-        baseSha: S.baseSha, pair: S.pair,
+        baseSha: S.baseSha, pair: S.pair, ...(S.sent && { sent: S.sent }),
         base: filesOf(S.base), data: filesOf(S.col), changelog: clone(S.changelog),
       };
     }
@@ -497,6 +499,7 @@
       saveTimer = 0;
       try {
         const key = draftKey(S.pair);
+        if (!dirty()) S.sent = null; // reset or merged: what comes next is another submission
         if (!S.pair && !dirty() && !S.changelog.lines.length && !S.changelog.title) localStorage.removeItem(key);
         else localStorage.setItem(key, JSON.stringify(draftObject()));
         setSaved(true);
@@ -4071,12 +4074,15 @@
         h('div', { class: 'ed-row' }, issueButton('Экспорт', exportFile),
           issueButton('Вернуться в редактор', () => issueDialog.close(), true)));
     }
-    function switchDraft(d) {
-      loadDraft(d);
+    function showPair() { // in the address, so that a reload opens the same draft
       const url = new URL(location.href);
       if (S.pair) url.searchParams.set('issue', S.pair.issue);
       else url.searchParams.delete('issue');
       try { history.replaceState(null, '', url.href); } catch { /* file:// */ }
+    }
+    function switchDraft(d) {
+      loadDraft(d);
+      showPair();
       issueDialog.close();
       setTool('select');
       S.tab = 'changes';
@@ -4150,6 +4156,22 @@
       toast('Перед отправкой исправьте ошибки ' + [issues.errors.length && 'в проверках', cl.length && 'в чейнджлоге'].filter(Boolean).join(' и '));
       return false;
     }
+    // The main draft was sent already: it becomes the draft of that submission. Without a pull request (the bot has
+    // refused it or has not answered yet) it stays the main one, and only the text of the Issue is replaced
+    async function linkSent(issue, active) {
+      let remote;
+      try { remote = await GH.resolve(issue); } catch (e) { if (e.noPull) return null; throw e; }
+      if (!active()) return null;
+      let own;
+      try { own = localStorage.getItem(draftKey(remote.pair)); } catch { /* no saved draft */ }
+      if (own) { openPair(issue); return null; } // that draft may have edits of its own: the author chooses
+      S.pair = { ...remote.pair };
+      S.sent = null;
+      showPair();
+      if (saveNow()) localStorage.removeItem(DRAFT_KEY);
+      updateBar();
+      return S.pair;
+    }
     async function submitDraft(pair) {
       if (!canSubmit) return toast('Заявки временно не принимаются. Черновик можно сохранить в файл: «Экспорт».');
       if (!checkDraft()) return;
@@ -4157,9 +4179,12 @@
       saveNow();
       const active = showIssue('Проверка заявки', note('Сверяем правки с актуальной картой и проверяем ссылки…'));
       try {
-        const current = await GH.latest(schema);
+        const [current, issue] = await Promise.all([GH.latest(schema), !S.pair && S.sent ? GH.find(S.sent) : null]);
         if (!active()) return;
-        if (pair) {
+        if (issue) {
+          pair = await linkSent(issue, active);
+          if (!active()) return;
+        } else if (pair) {
           const remote = await GH.resolve(pair.issue);
           if (!active()) return;
           if (remote.pair.head !== pair.head || remote.pair.pr !== pair.pr) {
@@ -4173,16 +4198,16 @@
         if (WK.queue.size && !WK.down) await wikiFlush();
         if (!active() || !checkDraft()) return;
         const merged = SUB.merge(S.base, S.col, current.col, schema);
-        if (merged.conflicts.length) resolveConflicts(current, pair, merged.conflicts);
-        else prepareIssue(current, pair, merged.col);
+        if (merged.conflicts.length) resolveConflicts(current, pair, merged.conflicts, issue);
+        else prepareIssue(current, pair, merged.col, issue);
       } catch (e) { if (active()) failure(e); }
     }
-    function resolveConflicts(current, pair, conflicts) {
+    function resolveConflicts(current, pair, conflicts, again) {
       const choices = {};
       const apply = issueButton('Применить выбор', () => {
         try {
           const merged = SUB.merge(S.base, S.col, current.col, schema, choices);
-          prepareIssue(current, pair, merged.col);
+          prepareIssue(current, pair, merged.col, again);
         } catch (e) { failure(e); }
       }, true);
       apply.disabled = true;
@@ -4206,7 +4231,7 @@
       showIssue('Конфликты с картой · ' + conflicts.length, note('Выберите версию каждого поля. Можно закрыть окно, изменить черновик и повторить отправку.'),
         ...list, apply);
     }
-    function prepareIssue(current, pair, col) {
+    function prepareIssue(current, pair, col, again) { // again: the number of the Issue the main draft was sent as
       const errors = MD.validate(col, schema).errors;
       if (errors.length) {
         // Cross-object constraints can fail even without shared fields. Keep the original draft editable.
@@ -4217,7 +4242,7 @@
       const form = GH.form(current.col, col, current.sha, S.changelog, schema, pair, TAGS);
       const rebased = MD.diff(S.base, current.col, schema).length > 0;
       if (rebased) {
-        switchDraft({ base: filesOf(current.col), data: filesOf(col), baseSha: current.sha, pair: S.pair, changelog: S.changelog });
+        switchDraft({ base: filesOf(current.col), data: filesOf(col), baseSha: current.sha, pair: S.pair, sent: S.sent, changelog: S.changelog });
         if (!checkDraft()) return;
       } else {
         S.baseSha = current.sha;
@@ -4235,15 +4260,20 @@
           feedback.textContent = 'Скопируйте выделенный текст вручную (Ctrl+C или ⌘C).';
         }
       });
-      const link = h('a', { class: 'ed-btn primary', href: form.url, target: '_blank', rel: 'noopener noreferrer',
-        text: pair ? 'Открыть Issue #' + pair.issue : 'Создать Issue на GitHub' });
-      const instructions = pair ? 'Скопируйте текст и откройте исходную Issue. Нажмите Edit, замените текст заявки и сохраните. Обновить её может автор или владелец репозитория.'
+      const issue = pair?.issue || again;
+      const link = h('a', { class: 'ed-btn primary', href: issue ? GH.page(issue) : form.url, target: '_blank', rel: 'noopener noreferrer',
+        text: issue ? 'Открыть Issue #' + issue : 'Создать Issue на GitHub',
+        onclick: () => { if (!S.pair) { S.sent = GH.block(form.body); saveNow(); } } });
+      const instructions = issue ? 'Скопируйте текст и откройте исходную Issue. Нажмите Edit, замените текст заявки и сохраните. Обновить её может автор или владелец репозитория.'
         : form.copy ? 'Текст слишком длинный для ссылки. Скопируйте его, откройте GitHub и замените шаблон в описании Issue.'
         : 'Откройте заполненную форму GitHub и подтвердите создание Issue. Если текст не подставился, скопируйте его отсюда.';
-      showIssue(pair ? 'Обновить заявку #' + pair.issue : 'Новая заявка',
+      showIssue(issue ? 'Обновить заявку #' + issue : 'Новая заявка',
         rebased && note('Черновик объединён с актуальной картой. Проверьте результат перед отправкой.', true),
+        again && note('Эта правка уже отправлена, поэтому обновляем ту же заявку, а не создаём новую.'),
+        again && !pair && note('ПР у неё пока нет. Прочтите ответ бота в Issue. Если ответа ещё нет, подождите пару минут и нажмите «Отправить» снова.', true),
         note(instructions), h('div', { text: form.title }), body, feedback,
-        h('div', { class: 'ed-row' }, copy, link), note('Черновик останется в редакторе.'));
+        h('div', { class: 'ed-row' }, copy, link), note(issue ? 'Черновик останется в редакторе.'
+          : 'Черновик останется в редакторе. Чтобы исправить отправленное, измените его и снова нажмите «Отправить»: редактор сам найдёт заявку.'));
     }
 
     // ---------- files ----------

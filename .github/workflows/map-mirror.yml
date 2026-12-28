@@ -1,0 +1,54 @@
+name: Mirror the map
+
+# After a pull request with map changes is merged, opens a [MIRROR] pull request with starmap_data.js in SierraBay12.
+# One at a time: the hourly run opens the next when the last one is merged. See .github/MAP-MIRROR.md.
+# Off until the variable MAP_MIRROR_TARGET says where the mirrors go.
+on:
+  push:
+    branches: [main]
+    paths: ['data/**']
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+    inputs:
+      retry:
+        description: Number of the map pull request whose closed mirror is to be opened again
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: map-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror
+    if: vars.MAP_MIRROR_TARGET != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Holds MAP_MIRROR_TOKEN. Only main can use this environment, so a workflow on another branch cannot read the token.
+    environment:
+      name: map-mirror
+      deployment: false
+    permissions:
+      contents: read
+      issues: write # the comment on a map pull request the owner has to decide about
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          fetch-depth: 0 # the map as it was at every merge since the game's package
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/mirror.js
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MIRROR_TOKEN: ${{ secrets.MAP_MIRROR_TOKEN }}
+          MIRROR_TARGET: ${{ vars.MAP_MIRROR_TARGET }}
+          MIRROR_FORK: ${{ vars.MAP_MIRROR_FORK }}
+          MIRROR_RETRY: ${{ inputs.retry }}

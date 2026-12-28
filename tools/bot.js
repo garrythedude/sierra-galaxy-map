@@ -364,4 +364,4 @@ async function run(eventName, event, api) {
   }
 }
 
-module.exports = { run, verify, digest, metadata, record, sameEdit };
+module.exports = { run, verify, digest, metadata, record, sameEdit, plain, unlinked };

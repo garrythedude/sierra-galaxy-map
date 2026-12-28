@@ -11,7 +11,7 @@ Only the map data goes automatically. The code of the map (`starmap.html`, `star
 3. The mirror brings the map the game has plus this change. A change that was left out does not slip in with a later one.
 4. The description starts with `# Оригинальный PR: garrythedude/sierra-galaxy-map#N`, links to the changes on the map and carries one 🆑 block. For a submission from the editor the block comes from the submission. For any other pull request it is taken from its description, so **a pull request that changes `data/` needs a 🆑 block**.
 
-There is no stored state. The comment at the top of the game's `starmap.html` names the commit the package was built from. The script takes the map of that commit, adds every pull request whose mirror is merged, and compares the result with the file in the game. If they differ, somebody edited the file by hand or the package is too old. Then nothing is opened and the run fails.
+There is no stored state. The comment at the top of the game's `starmap.html` names the commit the package was built from. The script takes the map of that commit, adds every pull request whose mirror is merged, and compares the result with the file in the game. If they differ, somebody edited the file by hand or the package is too old. Then nothing is opened: the run fails when a change waits, and only warns when none does.
 
 ## What needs a decision
 

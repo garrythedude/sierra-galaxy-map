@@ -68,6 +68,10 @@ test('one mirror at a time, in the order the changes were merged', async () => {
   w.merge();
   assert.deepEqual(short(await w.go()), ['up to date', undefined, 'merged,merged']);
   assert.equal(nodeIn(w.inGame(), 'nyx').desc, 'Two.');
+  // edited by hand with nothing to open: it only says so
+  assert.equal((await w.go()).edited, false);
+  w.game.files[DATA] += ' ';
+  assert.equal((await w.go()).edited, true);
 });
 
 test('the mirror names the original, links to the changes and carries one changelog block', async () => {

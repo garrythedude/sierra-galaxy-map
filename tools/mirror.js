@@ -121,7 +121,7 @@ async function run(source, target, { retry = null, tags, schema }) {
     if (open) return { state: 'updated', number, url: mirror.html_url, done };
     return { state: 'opened', number, url: await target.open(branchOf(number), title, body), done };
   }
-  return { state: 'up to date', done };
+  return { state: 'up to date', done, edited: text(map) !== inGame };
 }
 
 // ---------- GitHub and git ----------
@@ -222,9 +222,11 @@ async function main(args, env) {
   const source = gitSource(env.GITHUB_TOKEN, env.MIRROR_SOURCE || 'main');
   const target = githubTarget(env.MIRROR_TOKEN, m[1], m[2], fork, { dry });
   try {
-    const { state, number, url, done } = await run(source, target, { retry: given ? Number(given) : null, tags: await loadTags(), schema: readData().schema });
+    const { state, number, url, done, edited } = await run(source, target, { retry: given ? Number(given) : null, tags: await loadTags(), schema: readData().schema });
     for (const d of done) console.log(`#${d.number}: ${d.state}`);
     console.log(number ? `#${number}: ${state}: ${url}` : state);
+    // nothing waits for it yet, so no failed run every hour
+    if (edited) console.log(`::warning::${DATA} in the game was edited by hand. The next mirror cannot be opened until the package there is updated.`);
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
     // the owner hears once: a comment where there is a pull request to put it on, and a failed run where there is none
